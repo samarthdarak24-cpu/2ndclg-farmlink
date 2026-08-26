@@ -17,7 +17,7 @@ try {
     React.createElement(AppProvider, null,
       React.createElement(MemoryRouter, null, React.createElement(HomePage))
     )
-  );
+  ); 
   console.log('HOME_OK len=', html.length);
 } catch (e) {
   console.error('HOME_ERROR:\n', e && e.stack ? e.stack : e);
