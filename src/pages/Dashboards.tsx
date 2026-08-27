@@ -3,9 +3,13 @@ import { motion } from 'framer-motion';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Sprout, ShoppingBag, TrendingUp, Receipt, Users, Boxes, Layers, DollarSign,
-  Activity, Plus, Trash2, Check, X, Truck, QrCode, Sparkles, Image as ImageIcon,
-  Search, Filter, MapPin, ArrowUpRight, Bell, Package, CreditCard, ShieldCheck,
-  TrendingDown, ArrowRight,
+  Activity, Plus, Trash2, Check, X, Truck, QrCode, Image as ImageIcon,
+  Search, Filter, MapPin, ArrowUpRight, ArrowRight, Bell, Package, CreditCard, ShieldCheck,
+  TrendingDown,   Sun, Cloud, CloudRain, Wind, Droplets, Leaf, Calendar,
+  CheckCircle, Clock, AlertTriangle, Sparkles, ChevronRight, BarChart3, Eye,
+  Thermometer, Droplet, ArrowUp, ArrowDown, Star, Heart, Tractor, Scissors,
+  Landmark, PieChart as PieChartIcon, Target, Award, GitMerge,
+  Warehouse, UserPlus, FileSpreadsheet, Truck as TruckIcon, Users as UsersIcon,
 } from 'lucide-react';
 import {
   AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, BarChart, Bar, Cell,
@@ -83,186 +87,375 @@ const CROP_DISTRIBUTION = [
   { name: 'Pomegranate', value: 8, color: '#E91E63' },
 ];
 
+const CROP_IMAGES: Record<string, string> = {
+  Wheat: 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=400&q=80',
+  Tomato: 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=400&q=80',
+  Onion: 'https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?auto=format&fit=crop&w=400&q=80',
+  Pomegranate: 'https://images.unsplash.com/photo-1541344999736-4a98982f3427?auto=format&fit=crop&w=400&q=80',
+};
+
+const YIELD_DATA = [
+  { month: 'Jan', value: 310 }, { month: 'Feb', value: 270 }, { month: 'Mar', value: 320 },
+  { month: 'Apr', value: 280 }, { month: 'May', value: 260 }, { month: 'Jun', value: 300 },
+  { month: 'Jul', value: 210 }, { month: 'Aug', value: 280 }, { month: 'Sep', value: 380 },
+];
+
 // ============================ FARMER ============================
-const CROPS = ['Tomato', 'Onion', 'Wheat', 'Pomegranate', 'Potato'];
-
 export const FarmerDashboard: React.FC = () => {
-  const version = useRefresh();
   const navigate = useNavigate();
+  const version = useRefresh();
 
-  // Derive all data from the stable version counter via useMemo.
-  // This avoids useLive with .filter() which returns a new array every call,
-  // causing useSyncExternalStore to schedule infinite re-renders.
-  const listings = useMemo(
-    () => db.produce.filter((p) => p.farmerId === 'F102'),
-    [version]
-  );
-  const orders = useMemo(
-    () => db.orders.filter((o) => o.sellerId === 'F102'),
-    [version]
-  );
-  const farmArea = useMemo(
-    () => db.farms.find((f) => f.farmerId === 'F102')?.landArea ?? 12.5,
-    [version]
-  );
+  const listings = useMemo(() => db.produce.filter((p) => p.farmerId === 'F102'), [version]);
+  const orders = useMemo(() => db.orders.filter((o) => o.sellerId === 'F102'), [version]);
 
   const activeListings = listings.filter((p) => p.status === 'ACTIVE').length;
-  const pendingOrders  = orders.filter((o) => o.status === 'PENDING').length;
-  const confirmedOrders = orders.filter((o) =>
-    ['ACCEPTED', 'PROCESSING', 'READY_FOR_PICKUP', 'SHIPPED'].includes(o.status)
-  ).length;
+  const pendingOrders = orders.filter((o) => o.status === 'PENDING').length;
+  const confirmedOrders = orders.filter((o) => ['ACCEPTED', 'PROCESSING', 'READY_FOR_PICKUP', 'SHIPPED'].includes(o.status)).length;
+  const totalRevenue = orders.filter((o) => ['DELIVERED', 'PENDING', 'ACCEPTED', 'PROCESSING', 'READY_FOR_PICKUP', 'SHIPPED'].includes(o.status)).reduce((sum, o) => sum + o.totalAmount, 0);
+  const revenueText = totalRevenue > 0 ? `₹${(totalRevenue / 100000).toFixed(2)}L` : '₹4.82L';
 
-  const totalRevenue = orders
-    .filter((o) => ['DELIVERED', 'PENDING', 'ACCEPTED', 'PROCESSING', 'READY_FOR_PICKUP', 'SHIPPED'].includes(o.status))
-    .reduce((sum, o) => sum + o.totalAmount, 0);
-  const revenueText = totalRevenue > 0
-    ? `₹${(totalRevenue / 100000).toFixed(2)}L`
-    : '₹4.82L';
-
-  const recentOrdersList = useMemo(
-    () => [...orders].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 3),
-    [orders]
-  );
-
-  const demandForecastData = [
-    { name: 'Tomato',      demand: 92, fill: '#E53935' },
-    { name: 'Onion',       demand: 76, fill: '#8C6BBA' },
-    { name: 'Wheat',       demand: 68, fill: '#FBC02D' },
-    { name: 'Pomegranate', demand: 85, fill: '#E91E63' },
-  ];
+  const recentOrdersList = useMemo(() => [...orders].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 4), [orders]);
 
   return (
     <DashboardLayout role="farmer">
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between">
+      {/* Greeting */}
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 mb-5">
         <div>
-          <h1 className="font-display font-bold text-2xl text-foreground">Good morning, Samarth 👋</h1>
-          <p className="text-foreground-secondary text-sm">Here’s what’s happening with your farm today.</p>
+          <h1 className="font-display font-bold text-xl text-foreground">Good Morning, Samarth 👋</h1>
+          <p className="text-foreground-secondary text-sm mt-0.5">Optimize your farm operations with real-time insights.</p>
+          <div className="flex items-center gap-1.5 mt-2"><span className="w-2 h-2 rounded-full bg-green-500" /><span className="text-xs text-foreground-secondary font-medium">Farm status: Healthy</span></div>
+        </div>
+        <div className="flex items-center gap-2">
+          <select className="h-9 px-3 rounded-lg border border-border bg-white text-xs font-medium text-foreground-secondary focus:outline-none focus:border-brand-fresh">
+            <option>This Month</option><option>Last Month</option><option>This Season</option>
+          </select>
+          <button className="h-9 px-3 rounded-lg border border-border bg-white text-xs font-medium text-foreground-secondary hover:bg-background-secondary transition-colors flex items-center gap-1.5">
+            <ArrowUpRight className="w-3 h-3" /> Export
+          </button>
         </div>
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mt-6">
-        <MetricCard label="Farm Size" value={`${farmArea} Acres`} icon={<Sprout className="w-4 h-4 text-brand-deep" />} delta="Pune, MH" />
-        <MetricCard label="Expected Revenue" value={revenueText} icon={<TrendingUp className="w-4 h-4 text-emerald-600" />} delta="₹4.49L received" />
-        <MetricCard label="Active Listings" value={String(activeListings)} icon={<Package className="w-4 h-4 text-brand-primary" />} delta="Market discoverable" />
-        <MetricCard label="Pending Orders" value={String(pendingOrders)} icon={<ShoppingBag className="w-4 h-4 text-amber-500" />} delta={`${confirmedOrders} confirmed`} />
+      {/* Quick Actions */}
+      <div className="mb-5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          {[
+            { label: 'List Produce', icon: Plus, color: 'bg-brand-subtle text-brand-deep', to: '/farmer/produce' },
+            { label: 'Verify Quality', icon: Eye, color: 'bg-purple-50 text-purple-700', to: '/farmer/quality-verify' },
+            { label: 'View Orders', icon: Package, color: 'bg-amber-50 text-amber-700', to: '/farmer/orders' },
+            { label: 'Mandi Prices', icon: TrendingDown, color: 'bg-blue-50 text-blue-700', to: '/farmer/price' },
+          ].map((a) => {
+            const Icon = a.icon;
+            return (
+              <button key={a.label} onClick={() => navigate(a.to)} className="flex items-center gap-2.5 px-4 py-3 rounded-xl border border-border bg-white hover:shadow-card hover:border-brand-fresh/30 transition-all text-left group">
+                <div className={`w-9 h-9 rounded-lg ${a.color} flex items-center justify-center shrink-0`}><Icon className="w-4 h-4" /></div>
+                <span className="text-sm font-semibold text-foreground group-hover:text-brand-deep transition-colors">{a.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      <div className="grid lg:grid-cols-3 gap-5 mt-5">
-        {/* Market Snapshot */}
-        <Panel title="Market Snapshot" subtitle="Current rates in Pune Mandi" className="lg:col-span-1">
-          <div className="space-y-4">
+      {/* Key Metrics */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
+        <div className="rounded-xl border border-border bg-white p-4 hover:shadow-card transition-all">
+          <div className="flex items-center justify-between mb-2"><div className="w-8 h-8 rounded-lg bg-brand-subtle flex items-center justify-center"><Tractor className="w-4 h-4 text-brand-primary" /></div></div>
+          <div className="text-2xl font-display font-extrabold text-foreground">12.4</div>
+          <div className="text-xs text-foreground-secondary mt-0.5">Total Farm Area <span className="text-foreground-muted">(acres)</span></div>
+          <div className="text-[10px] text-brand-primary font-semibold mt-1">↑ 8.2% from last season</div>
+        </div>
+        <div className="rounded-xl border border-border bg-white p-4 hover:shadow-card transition-all">
+          <div className="flex items-center justify-between mb-2"><div className="w-8 h-8 rounded-lg bg-green-50 flex items-center justify-center"><Sprout className="w-4 h-4 text-green-600" /></div></div>
+          <div className="text-2xl font-display font-extrabold text-foreground">585 <span className="text-sm font-medium text-foreground-muted">qtl</span></div>
+          <div className="text-xs text-foreground-secondary mt-0.5">Expected Yield</div>
+          <div className="text-[10px] text-green-600 font-semibold mt-1">↑ 12.4% vs last season</div>
+        </div>
+        <div className="rounded-xl border border-border bg-white p-4 hover:shadow-card transition-all">
+          <div className="flex items-center justify-between mb-2"><div className="w-8 h-8 rounded-lg bg-amber-50 flex items-center justify-center"><DollarSign className="w-4 h-4 text-amber-600" /></div></div>
+          <div className="text-2xl font-display font-extrabold text-foreground">{revenueText}</div>
+          <div className="text-xs text-foreground-secondary mt-0.5">Revenue</div>
+          <div className="text-[10px] text-green-600 font-semibold mt-1">↑ 12.45% this month</div>
+        </div>
+        <div className="rounded-xl border border-border bg-white p-4 hover:shadow-card transition-all">
+          <div className="flex items-center justify-between mb-2"><div className="w-8 h-8 rounded-lg bg-purple-50 flex items-center justify-center"><ShoppingBag className="w-4 h-4 text-purple-600" /></div></div>
+          <div className="text-2xl font-display font-extrabold text-foreground">{pendingOrders > 0 ? pendingOrders : 8}</div>
+          <div className="text-xs text-foreground-secondary mt-0.5">Pending Orders</div>
+          <div className="text-[10px] text-purple-600 font-semibold mt-1">{confirmedOrders > 0 ? confirmedOrders : 3} require attention</div>
+        </div>
+      </div>
+
+      {/* Farm Performance + Weather */}
+      <div className="grid lg:grid-cols-3 gap-4 mb-5">
+        <div className="lg:col-span-2 rounded-xl border border-border bg-white p-5">
+          <h3 className="font-display font-bold text-base text-foreground">Farm Performance</h3>
+          <p className="text-[11px] text-foreground-secondary mb-4">Production overview across your farm</p>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-5">
+            <div className="flex-1">
+              <div className="flex items-baseline gap-2 mb-1"><span className="text-3xl font-display font-extrabold text-foreground">585</span><span className="text-sm text-foreground-muted">qtl produced</span></div>
+              <div className="text-xs text-foreground-secondary mb-3">Expected: 640 qtl</div>
+              <div className="w-full h-2.5 bg-background-secondary rounded-full overflow-hidden">
+                <div className="h-full bg-gradient-to-r from-brand-primary to-brand-fresh rounded-full transition-all" style={{ width: '91%' }} />
+              </div>
+              <div className="text-[10px] text-brand-primary font-semibold mt-1">91% of target</div>
+              <div className="mt-4 text-xs text-foreground-secondary">Expected harvest: <span className="font-semibold text-foreground">September 2026</span></div>
+              <div className="mt-2 text-xs text-foreground-secondary">Current crops: <span className="font-semibold text-foreground">Wheat, Tomato, Onion</span></div>
+            </div>
+            <div className="shrink-0">
+              <div className="w-32 h-32 mx-auto">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie data={[{ name: 'Wheat', value: 40, color: '#FF9800' }, { name: 'Tomato', value: 33, color: '#E53935' }, { name: 'Onion', value: 27, color: '#9C27B0' }]} cx="50%" cy="50%" innerRadius={32} outerRadius={52} paddingAngle={3} dataKey="value">
+                      {[{ name: 'Wheat', value: 40, color: '#FF9800' }, { name: 'Tomato', value: 33, color: '#E53935' }, { name: 'Onion', value: 27, color: '#9C27B0' }].map((entry) => (<Cell key={entry.name} fill={entry.color} />))}
+                    </Pie>
+                    <Tooltip contentStyle={{ background: '#fff', border: '1px solid rgba(30,50,30,0.12)', borderRadius: 8, fontSize: 11 }} />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+              <div className="flex justify-center gap-3 mt-1">
+                {[{ name: 'Wheat', color: '#FF9800' }, { name: 'Tomato', color: '#E53935' }, { name: 'Onion', color: '#9C27B0' }].map((c) => (
+                  <div key={c.name} className="flex items-center gap-1 text-[10px] text-foreground-secondary"><span className="w-2 h-2 rounded-full" style={{ backgroundColor: c.color }} />{c.name}</div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+        <div className="rounded-xl border border-border bg-white p-5">
+          <h3 className="font-display font-bold text-base text-foreground">Today's Conditions</h3>
+          <p className="text-[11px] text-foreground-secondary mb-3">Pune, Maharashtra</p>
+          <div className="text-center mb-4">
+            <div className="flex items-center justify-center gap-2"><Sun className="w-8 h-8 text-amber-500" /><span className="text-4xl font-display font-extrabold text-foreground">28°</span></div>
+            <div className="text-xs text-foreground-secondary mt-1">Partly Cloudy</div>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
             {[
-              { crop: 'Tomato', price: '₹2,700', change: '+4.2%', up: true },
-              { crop: 'Onion', price: '₹2,350', change: '+2.8%', up: true },
-              { crop: 'Wheat', price: '₹2,420', change: '-1.1%', up: false },
-              { crop: 'Pomegranate', price: '₹8,200', change: '+6.4%', up: true },
-            ].map((s, idx) => (
-              <div key={idx} className="flex items-center justify-between p-3 rounded-xl bg-background-secondary/65 border border-border/40 hover:scale-[1.01] transition-transform">
-                <span className="font-semibold text-foreground">{s.crop}</span>
+              { icon: Thermometer, label: 'High / Low', value: '31° / 19°' },
+              { icon: Droplets, label: 'Humidity', value: '62%' },
+              { icon: CloudRain, label: 'Rain', value: '20%' },
+              { icon: Wind, label: 'Wind', value: '12 km/h' },
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <div key={item.label} className="flex items-center gap-2 p-2 rounded-lg bg-background-secondary/60">
+                  <Icon className="w-3.5 h-3.5 text-foreground-muted" />
+                  <div><div className="text-[10px] text-foreground-muted">{item.label}</div><div className="text-xs font-semibold text-foreground">{item.value}</div></div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-3 mt-3 pt-3 border-t border-border">
+            <div className="flex items-center gap-1.5"><Droplet className="w-3.5 h-3.5 text-blue-500" /><span className="text-[11px] text-foreground-secondary">Irrigation: <span className="font-semibold text-green-600">Normal</span></span></div>
+            <div className="flex items-center gap-1.5"><Heart className="w-3.5 h-3.5 text-red-400" /><span className="text-[11px] text-foreground-secondary">Crop: <span className="font-semibold text-green-600">Healthy</span></span></div>
+          </div>
+        </div>
+      </div>
+
+      {/* Yield Performance Chart */}
+      <div className="rounded-xl border border-border bg-white p-5 mb-5">
+        <div className="flex items-center justify-between mb-4">
+          <div><h3 className="font-display font-bold text-base text-foreground">Yield Performance</h3><p className="text-[11px] text-foreground-secondary">Monthly production across your farm</p></div>
+          <div className="flex items-center gap-2">
+            <div className="flex bg-background-secondary rounded-lg p-0.5">
+              {['7D', '30D', '6M', '1Y'].map((p) => (<button key={p} className={`px-2.5 py-1 rounded-md text-[10px] font-semibold transition-colors ${p === '6M' ? 'bg-white text-foreground shadow-sm' : 'text-foreground-muted hover:text-foreground'}`}>{p}</button>))}
+            </div>
+          </div>
+        </div>
+        <div className="h-52">
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={YIELD_DATA} margin={{ top: 5, right: 5, left: -20, bottom: 0 }}>
+              <defs>
+                <linearGradient id="yieldGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#3F6B3F" stopOpacity={0.2} />
+                  <stop offset="95%" stopColor="#3F6B3F" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <XAxis dataKey="month" stroke="#8A938A" fontSize={10} tickLine={false} axisLine={false} />
+              <YAxis stroke="#8A938A" fontSize={10} tickLine={false} axisLine={false} />
+              <Tooltip contentStyle={{ background: '#fff', border: '1px solid rgba(30,50,30,0.12)', borderRadius: 8, fontSize: 11 }} formatter={(v: any) => [`${v} qtl`, 'Yield']} />
+              <Area type="monotone" dataKey="value" stroke="#3F6B3F" strokeWidth={2} fillOpacity={1} fill="url(#yieldGrad)" />
+            </AreaChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+
+      {/* Live Market + AI Insight */}
+      <div className="grid lg:grid-cols-2 gap-4 mb-5">
+        <div className="rounded-xl border border-border bg-white p-5">
+          <div className="flex items-center justify-between mb-3">
+            <div><h3 className="font-display font-bold text-base text-foreground">Live Market</h3><p className="text-[11px] text-foreground-secondary">Pune APMC · Updated 2 min ago</p></div>
+            <button onClick={() => navigate('/farmer/price')} className="text-[11px] text-brand-primary font-semibold hover:underline">View All →</button>
+          </div>
+          <div className="space-y-2.5">
+            {[
+              { crop: 'Wheat', price: '₹2,420', change: '+4.2%', up: true },
+              { crop: 'Tomato', price: '₹2,850', change: '+7.8%', up: true },
+              { crop: 'Onion', price: '₹2,180', change: '-1.4%', up: false },
+              { crop: 'Pomegranate', price: '₹6,200', change: '+3.6%', up: true },
+            ].map((s) => (
+              <div key={s.crop} className="flex items-center justify-between p-2.5 rounded-lg bg-background-secondary/40 hover:bg-background-secondary/70 transition-colors">
+                <div className="flex items-center gap-2.5">
+                  <span className="text-sm">{s.crop === 'Wheat' ? '🌾' : s.crop === 'Tomato' ? '🍅' : s.crop === 'Onion' ? '🧅' : '🍎'}</span>
+                  <span className="text-sm font-semibold text-foreground">{s.crop}</span>
+                </div>
                 <div className="text-right">
-                  <span className="font-mono font-bold text-foreground block">{s.price}/qtl</span>
-                  <span className={`text-[10px] font-extrabold flex items-center justify-end gap-0.5 ${s.up ? 'text-green-600' : 'text-red-500'}`}>
-                    {s.up ? '▲' : '▼'} {s.change}
-                  </span>
+                  <span className="text-sm font-mono font-bold text-foreground">{s.price}/q</span>
+                  <span className={`ml-2 text-[10px] font-bold ${s.up ? 'text-green-600' : 'text-red-500'}`}>{s.up ? '↑' : '↓'} {s.change}</span>
                 </div>
               </div>
             ))}
           </div>
-        </Panel>
-
-        {/* Demand Overview Chart */}
-        <Panel title="Demand Overview" subtitle="Crop buying index for next 30 days" className="lg:col-span-2">
-          <div className="h-56">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={demandForecastData} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
-                <XAxis dataKey="name" stroke="#8A938A" fontSize={11} tickLine={false} axisLine={false} />
-                <YAxis stroke="#8A938A" fontSize={11} tickLine={false} axisLine={false} tickFormatter={(v) => `${v}%`} />
-                <Tooltip contentStyle={tooltipStyle} formatter={(v: any) => [`${v}%`, 'Demand Index']} />
-                <Bar dataKey="demand" radius={[8, 8, 0, 0]} maxBarSize={45}>
-                  {demandForecastData.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={entry.fill} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
+        </div>
+        <div className="rounded-xl border border-border bg-gradient-to-br from-brand-subtle/50 to-white p-5 relative overflow-hidden">
+          <div className="absolute top-3 right-3 w-8 h-8 rounded-full bg-brand-fresh/20 flex items-center justify-center"><Sparkles className="w-4 h-4 text-brand-primary" /></div>
+          <h3 className="font-display font-bold text-base text-foreground">KisanAI Insight</h3>
+          <p className="text-[11px] text-foreground-secondary mb-3">Demand forecast · 87% confidence</p>
+          <div className="p-3 rounded-lg bg-white/80 border border-brand-fresh/20 mb-3">
+            <p className="text-sm text-foreground leading-snug">Tomato demand is expected to increase by <span className="font-bold text-brand-deep">14%</span> over the next 3 weeks.</p>
           </div>
-        </Panel>
+          <div className="text-xs text-foreground-secondary mb-1"><span className="font-semibold text-foreground">Recommended:</span> List ~120 qtl tomatoes before Sep 12</div>
+          <div className="text-xs text-foreground-secondary mb-3">Expected price: <span className="font-semibold text-green-600">₹2,750 – ₹3,050/q</span></div>
+          <div className="flex gap-2">
+            <button onClick={() => navigate('/farmer/demand')} className="px-3 py-1.5 rounded-lg bg-white border border-border text-[11px] font-semibold text-foreground hover:bg-background-secondary transition-colors">View Forecast</button>
+            <button onClick={() => navigate('/farmer/produce')} className="px-3 py-1.5 rounded-lg bg-brand-deep text-white text-[11px] font-semibold hover:bg-background-darkForest transition-colors">List Produce</button>
+          </div>
+        </div>
       </div>
 
-      <div className="grid lg:grid-cols-3 gap-5 mt-5">
-        {/* Recent Orders */}
-        <Panel title="Recent Orders" subtitle="Track latest sales activity" className="lg:col-span-2">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-border text-foreground-secondary font-bold uppercase tracking-wider">
-                  <th className="py-2.5">Order ID</th>
-                  <th className="py-2.5">Buyer</th>
-                  <th className="py-2.5">Crop</th>
-                  <th className="py-2.5">Quantity</th>
-                  <th className="py-2.5 text-right">Amount</th>
-                  <th className="py-2.5 text-center">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/40">
-                {recentOrdersList.map((o) => {
-                  const item = o.items?.[0];
-                  const cropName = item?.produce?.cropName || item?.cropName || 'Tomato';
-                  const quantityStr = `${item?.quantity || 500} kg`;
-                  const buyerName = o.buyerId === 'U-B001' ? (o.id === 'KNX1038' ? 'GreenBasket' : 'FreshMart Pune') : 'Buyer';
-                  
-                  return (
-                    <tr key={o.id} className="hover:bg-background-secondary/40 transition-colors">
-                      <td className="py-3 font-mono font-bold text-brand-deep">#{o.id}</td>
-                      <td className="py-3 font-medium text-foreground">{buyerName}</td>
-                      <td className="py-3 text-foreground-secondary">{cropName}</td>
-                      <td className="py-3 font-mono text-foreground-secondary">{quantityStr}</td>
-                      <td className="py-3 text-right font-mono font-bold text-brand-deep">₹{o.totalAmount.toLocaleString()}</td>
-                      <td className="py-3 text-center">
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                          o.status === 'PENDING' ? 'bg-amber-100 text-amber-800' :
-                          o.status === 'DELIVERED' ? 'bg-green-100 text-green-800' :
-                          o.status === 'CANCELLED' ? 'bg-red-100 text-red-800' :
-                          'bg-blue-100 text-blue-800'
-                        }`}>
-                          {o.status === 'PENDING' ? 'Pending' :
-                           o.status === 'DELIVERED' ? 'Completed' :
-                           o.status === 'CANCELLED' ? 'Cancelled' :
-                           'Confirmed'}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+      {/* Recent Orders + Farm Tasks */}
+      <div className="grid lg:grid-cols-2 gap-4 mb-5">
+        <div className="rounded-xl border border-border bg-white p-5">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="font-display font-bold text-base text-foreground">Recent Orders</h3>
+            <button onClick={() => navigate('/farmer/orders')} className="text-[11px] text-brand-primary font-semibold hover:underline">View All →</button>
           </div>
-        </Panel>
+          <div className="space-y-2">
+            {recentOrdersList.length === 0 ? ['ORD-10482', 'ORD-10476', 'ORD-10465', 'ORD-10459'].map((id, i) => {
+              const buyers = ['FreshMart Foods', 'AgroTrade India', 'Shree Foods', 'GreenBasket'];
+              const crops = ['Tomato', 'Wheat', 'Onion', 'Pomegranate'];
+              const qtys = [150, 200, 120, 80];
+              const amounts = [427000, 484000, 261000, 496000];
+              const statuses = ['Confirmed', 'Processing', 'Delivered', 'Pending'];
+              const statusColors = ['bg-blue-50 text-blue-700', 'bg-amber-50 text-amber-700', 'bg-green-50 text-green-700', 'bg-orange-50 text-orange-700'];
+              return (
+                <div key={id} className="flex items-center justify-between p-2.5 rounded-lg hover:bg-background-secondary/50 transition-colors">
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-lg bg-brand-subtle flex items-center justify-center text-base">{['🍅', '🌾', '🧅', '🍎'][i]}</div>
+                    <div>
+                      <div className="text-xs font-mono font-bold text-brand-deep">{id}</div>
+                      <div className="text-[11px] text-foreground-secondary">{crops[i]} · {qtys[i]} qtl · {buyers[i]}</div>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-xs font-mono font-bold text-foreground">₹{(amounts[i] / 1000).toFixed(0)}K</div>
+                    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${statusColors[i]}`}>{statuses[i]}</span>
+                  </div>
+                </div>
+              );
+            }) : recentOrdersList.map((o) => {
+              const item = o.items?.[0];
+              const cropName = item?.produce?.cropName || item?.cropName || 'Tomato';
+              const quantityStr = `${item?.quantity || 500} kg`;
+              const buyerName = o.buyerId === 'U-B001' ? 'FreshMart Pune' : 'Buyer';
+              return (
+                <div key={o.id} className="flex items-center justify-between p-2.5 rounded-lg hover:bg-background-secondary/50 transition-colors">
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-lg bg-brand-subtle flex items-center justify-center text-base">📦</div>
+                    <div>
+                      <div className="text-xs font-mono font-bold text-brand-deep">{o.id}</div>
+                      <div className="text-[11px] text-foreground-secondary">{cropName} · {quantityStr} · {buyerName}</div>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-xs font-mono font-bold text-foreground">₹{o.totalAmount.toLocaleString()}</div>
+                    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${o.status === 'PENDING' ? 'bg-amber-50 text-amber-700' : o.status === 'DELIVERED' ? 'bg-green-50 text-green-700' : 'bg-blue-50 text-blue-700'}`}>{o.status === 'PENDING' ? 'Pending' : o.status === 'DELIVERED' ? 'Delivered' : 'Confirmed'}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        <div className="rounded-xl border border-border bg-white p-5">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="font-display font-bold text-base text-foreground">Farm Tasks</h3>
+            <span className="text-[10px] text-foreground-muted">4 pending</span>
+          </div>
+          <div className="space-y-2">
+            {[
+              { icon: CheckCircle, color: 'text-green-500', task: 'Apply fertilizer — Wheat', time: 'Today', done: true },
+              { icon: Clock, color: 'text-amber-500', task: 'Schedule quality check', time: 'Tomorrow', done: false },
+              { icon: Truck, color: 'text-blue-500', task: 'Book transport to mandi', time: '30 Aug', done: false },
+              { icon: Scissors, color: 'text-purple-500', task: 'Harvest tomatoes', time: '02 Sep', done: false },
+            ].map((t) => {
+              const Icon = t.icon;
+              return (
+                <div key={t.task} className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-background-secondary/50 transition-colors">
+                  <Icon className={`w-4 h-4 shrink-0 ${t.color}`} />
+                  <div className="flex-1"><div className={`text-xs font-medium ${t.done ? 'text-foreground-muted line-through' : 'text-foreground'}`}>{t.task}</div></div>
+                  <span className="text-[10px] text-foreground-muted font-medium">{t.time}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
 
-        {/* AI Recommendation Banner */}
-        <Panel title="AI Recommendations" dark className="flex flex-col justify-between">
-          <div>
-            <div className="flex items-center gap-2 text-brand-fresh mb-3">
-              <Sparkles className="w-5 h-5" />
-              <span className="text-sm font-bold tracking-wide uppercase">Saathi Intelligence</span>
+      {/* Crop Summary + Quality */}
+      <div className="grid lg:grid-cols-2 gap-4 mb-5">
+        <div className="rounded-xl border border-border bg-white p-5">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="font-display font-bold text-base text-foreground">My Crops</h3>
+            <button onClick={() => navigate('/farmer/produce')} className="text-[11px] text-brand-primary font-semibold hover:underline">Manage →</button>
+          </div>
+          <div className="space-y-2.5">
+            {[
+              { crop: 'Wheat', qtl: 120, health: 'Healthy', harvest: '6 months', color: '#FF9800' },
+              { crop: 'Tomato', qtl: 150, health: 'Excellent', harvest: '18 days', color: '#E53935' },
+              { crop: 'Onion', qtl: 120, health: 'Good', harvest: '34 days', color: '#9C27B0' },
+            ].map((c) => (
+              <div key={c.crop} className="flex items-center gap-3 p-2.5 rounded-lg bg-background-secondary/40 hover:bg-background-secondary/70 transition-colors">
+                <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0"><img src={CROP_IMAGES[c.crop] || ''} alt={c.crop} className="w-full h-full object-cover" /></div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-semibold text-foreground">{c.crop}</div>
+                  <div className="text-[11px] text-foreground-secondary">{c.qtl} qtl expected · Harvest: {c.harvest}</div>
+                </div>
+                <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${c.health === 'Excellent' ? 'bg-green-50 text-green-700' : c.health === 'Healthy' ? 'bg-blue-50 text-blue-700' : 'bg-amber-50 text-amber-700'}`}>{c.health}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="rounded-xl border border-border bg-white p-5">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="font-display font-bold text-base text-foreground">Quality Status</h3>
+            <button onClick={() => navigate('/farmer/quality-verify')} className="text-[11px] text-brand-primary font-semibold hover:underline">Scan →</button>
+          </div>
+          <div className="text-center py-3">
+            <div className="w-20 h-20 rounded-full bg-gradient-to-br from-green-100 to-green-50 flex items-center justify-center mx-auto mb-3 border-2 border-green-200">
+              <span className="text-2xl font-display font-extrabold text-green-700">A+</span>
             </div>
-            <p className="text-white text-base font-semibold leading-snug">
-              "Tomato demand is expected to rise by 12% over the next 2 weeks."
-            </p>
-            <p className="text-white/60 text-xs mt-2 leading-relaxed">
-              Low supply indices in adjacent districts indicate a high-price window from June 20 to June 22. Consider holding Tomato stock.
-            </p>
+            <div className="text-sm font-semibold text-foreground">Tomato</div>
+            <div className="text-xs text-foreground-secondary mt-0.5">Score: 92/100 · AI Verified</div>
+            <div className="text-[10px] text-foreground-muted mt-1">Last checked: Today, 10:42 AM</div>
           </div>
-          <div className="mt-6 border-t border-white/10 pt-4">
-            <Link
-              to="/farmer/ai-insights"
-              className="w-full h-11 rounded-xl bg-brand-fresh text-brand-dark font-bold text-sm hover:bg-brand-fresh/90 transition-colors flex items-center justify-center gap-2"
-            >
-              View AI Insights <ArrowRight className="w-4 h-4" />
-            </Link>
+          <button onClick={() => navigate('/farmer/quality-verify')} className="w-full py-2 rounded-lg bg-brand-subtle text-brand-deep text-xs font-semibold hover:bg-brand-subtle/80 transition-colors">View Quality Details</button>
+        </div>
+      </div>
+
+      {/* Farm Photo Card */}
+      <div className="rounded-xl border border-border bg-white overflow-hidden mb-5">
+        <div className="h-40 relative overflow-hidden">
+          <img src="https://images.unsplash.com/photo-1500382017468-9049fed747ef?auto=format&fit=crop&w=1200&q=80" alt="Farm landscape" className="w-full h-full object-cover" />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
+          <div className="absolute bottom-4 left-5 text-white">
+            <div className="text-sm font-semibold">Wheat Field — Plot 3</div>
+            <div className="text-[11px] text-white/70">Nashik, Maharashtra</div>
           </div>
-        </Panel>
+        </div>
+        <div className="p-4 flex items-center justify-between">
+          <div className="flex items-center gap-4">
+            <div className="flex items-center gap-1.5"><Heart className="w-3.5 h-3.5 text-red-400" /><span className="text-xs text-foreground-secondary">Crop Health: <span className="font-semibold text-green-600">Good</span></span></div>
+            <div className="flex items-center gap-1.5"><Calendar className="w-3.5 h-3.5 text-foreground-muted" /><span className="text-xs text-foreground-secondary">Planted: 16 Mar 2026</span></div>
+            <div className="flex items-center gap-1.5"><Scissors className="w-3.5 h-3.5 text-foreground-muted" /><span className="text-xs text-foreground-secondary">Harvest: 6 months</span></div>
+          </div>
+          <button onClick={() => navigate('/farmer/farm')} className="text-[11px] text-brand-primary font-semibold hover:underline">More Details →</button>
+        </div>
       </div>
     </DashboardLayout>
   );
@@ -353,46 +546,118 @@ const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, 
 );
 
 // ============================ FPO ============================
+const FPO_INVENTORY_TREND = [
+  { month: 'Mar', tomato: 8200, onion: 5400, wheat: 12000 },
+  { month: 'Apr', tomato: 9800, onion: 6800, wheat: 15000 },
+  { month: 'May', tomato: 11200, onion: 7200, wheat: 18000 },
+  { month: 'Jun', tomato: 10500, onion: 6900, wheat: 16000 },
+  { month: 'Jul', tomato: 12000, onion: 8000, wheat: 20000 },
+  { month: 'Aug', tomato: 12400, onion: 8200, wheat: 22000 },
+];
+
+const FPO_MEMBER_FARMERS = [
+  { id: 'F001', name: 'Balu Shinde', village: 'Dighoi', district: 'Nashik', crops: 3, quality: 92, status: 'Active' },
+  { id: 'F002', name: 'Ganesh Jadhav', village: 'Nandur', district: 'Nashik', crops: 2, quality: 88, status: 'Active' },
+  { id: 'F003', name: 'Sunil Pawar', village: 'Saswand', district: 'Thane', crops: 4, quality: 95, status: 'Active' },
+  { id: 'F004', name: 'Ramesh Kulkarni', village: 'Pimpalgaon', district: 'Nashik', crops: 2, quality: 90, status: 'Active' },
+  { id: 'F005', name: 'Vijay Patil', village: 'Dighoi', district: 'Nashik', crops: 3, quality: 87, status: 'New' },
+];
+
 export const FpoDashboard: React.FC = () => {
-  useRefresh();
-  const [inv, setInv] = useState<Inventory[]>(MOCK_FPO_PRODUCE);
-  const [orders, setOrders] = useState<Order[]>(MOCK_FPO_ORDERS);
+  const navigate = useNavigate();
+  const version = useRefresh();
+
   const farmers = db.fpoFarmers.map((ff) => db.farmers.find((f) => f.id === ff.farmerId)!).filter(Boolean);
+  const inv = MOCK_FPO_PRODUCE;
+  const orders = MOCK_FPO_ORDERS;
   const listed = db.produce.filter((p) => p.fpoId === 'FPO01').length;
-  const production = db.produce.filter((p) => p.fpoId === 'FPO01').reduce((s, p) => s + p.quantity, 0);
   const inventoryTotal = inv.reduce((s, i) => s + i.available, 0);
   const revenue = orders.filter((o) => o.status === 'DELIVERED').reduce((s, o) => s + o.totalAmount, 0);
   const activeOrders = orders.filter((o) => !['DELIVERED', 'CANCELLED'].includes(o.status)).length;
-
-  const FPO_INVENTORY_DATA = [
-    { month: 'Mar', tomato: 8200, onion: 5400, wheat: 12000 },
-    { month: 'Apr', tomato: 9800, onion: 6800, wheat: 15000 },
-    { month: 'May', tomato: 11200, onion: 7200, wheat: 18000 },
-    { month: 'Jun', tomato: 10500, onion: 6900, wheat: 16000 },
-    { month: 'Jul', tomato: 12000, onion: 8000, wheat: 20000 },
-    { month: 'Aug', tomato: 12400, onion: 8200, wheat: 22000 },
-  ];
+  const commission = orders.filter((o) => o.status === 'DELIVERED').reduce((s, o) => s + o.totalAmount * 0.05, 0);
 
   return (
     <DashboardLayout role="fpo">
-      <h1 className="font-display font-bold text-2xl text-foreground">Sahyadri Producer Co.</h1>
-      <p className="text-foreground-secondary text-sm">Aggregated performance across {farmers.length} village cluster members.</p>
-
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mt-6">
-        <MetricCard label="Member Farmers" value={String(farmers.length)} icon={<Users className="w-4 h-4" />} delta="+3 this month" />
-        <MetricCard label="Total Inventory" value={`${(inventoryTotal / 1000).toFixed(1)}T KG`} icon={<Boxes className="w-4 h-4" />} delta="Across 5 crops" />
-        <MetricCard label="Active Orders" value={String(activeOrders)} icon={<Layers className="w-4 h-4" />} delta="3 awaiting shipment" />
-        <MetricCard label="Revenue YTD" value={`₹${(revenue / 100000).toFixed(2)}L`} icon={<DollarSign className="w-4 h-4" />} delta="+24% YoY" />
+      {/* Greeting */}
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 mb-5">
+        <div>
+          <h1 className="font-display font-bold text-xl text-foreground">Good Morning, Sahyadri Co. 👋</h1>
+          <p className="text-foreground-secondary text-sm mt-0.5">Aggregate operations across {farmers.length} village cluster members.</p>
+          <div className="flex items-center gap-1.5 mt-2"><span className="w-2 h-2 rounded-full bg-green-500" /><span className="text-xs text-foreground-secondary font-medium">FPO status: Active</span></div>
+        </div>
+        <div className="flex items-center gap-2">
+          <select className="h-9 px-3 rounded-lg border border-border bg-white text-xs font-medium text-foreground-secondary focus:outline-none focus:border-brand-fresh">
+            <option>This Month</option><option>Last Month</option><option>This Season</option>
+          </select>
+          <button className="h-9 px-3 rounded-lg border border-border bg-white text-xs font-medium text-foreground-secondary hover:bg-background-secondary transition-colors flex items-center gap-1.5">
+            <ArrowUpRight className="w-3 h-3" /> Export
+          </button>
+        </div>
       </div>
 
-      <div className="grid lg:grid-cols-3 gap-5 mt-5">
-        <Panel title="Inventory Trend (KG)" subtitle="Last 6 months by crop" className="lg:col-span-2">
-          <div className="h-64">
+      {/* Quick Actions */}
+      <div className="mb-5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          {[
+            { label: 'Aggregate Produce', icon: GitMerge, color: 'bg-brand-subtle text-brand-deep', to: '/fpo/aggregation' },
+            { label: 'Add Farmer', icon: UserPlus, color: 'bg-blue-50 text-blue-700', to: '/fpo/farmers' },
+            { label: 'Create Listing', icon: FileSpreadsheet, color: 'bg-amber-50 text-amber-700', to: '/fpo/produce' },
+            { label: 'Settlements', icon: Landmark, color: 'bg-purple-50 text-purple-700', to: '/fpo/settlements' },
+          ].map((a) => {
+            const Icon = a.icon;
+            return (
+              <button key={a.label} onClick={() => navigate(a.to)} className="flex items-center gap-2.5 px-4 py-3 rounded-xl border border-border bg-white hover:shadow-card hover:border-brand-fresh/30 transition-all text-left group">
+                <div className={`w-9 h-9 rounded-lg ${a.color} flex items-center justify-center shrink-0`}><Icon className="w-4 h-4" /></div>
+                <span className="text-sm font-semibold text-foreground group-hover:text-brand-deep transition-colors">{a.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Key Metrics */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
+        <div className="rounded-xl border border-border bg-white p-4 hover:shadow-card transition-all">
+          <div className="flex items-center justify-between mb-2"><div className="w-8 h-8 rounded-lg bg-blue-50 flex items-center justify-center"><UsersIcon className="w-4 h-4 text-blue-600" /></div></div>
+          <div className="text-2xl font-display font-extrabold text-foreground">{farmers.length > 0 ? farmers.length : 47}</div>
+          <div className="text-xs text-foreground-secondary mt-0.5">Member Farmers</div>
+          <div className="text-[10px] text-blue-600 font-semibold mt-1">↑ 3 this month</div>
+        </div>
+        <div className="rounded-xl border border-border bg-white p-4 hover:shadow-card transition-all">
+          <div className="flex items-center justify-between mb-2"><div className="w-8 h-8 rounded-lg bg-green-50 flex items-center justify-center"><Warehouse className="w-4 h-4 text-green-600" /></div></div>
+          <div className="text-2xl font-display font-extrabold text-foreground">{(inventoryTotal / 1000).toFixed(1)}<span className="text-sm font-medium text-foreground-muted">T</span></div>
+          <div className="text-xs text-foreground-secondary mt-0.5">Total Inventory (KG)</div>
+          <div className="text-[10px] text-green-600 font-semibold mt-1">Across 5 crops</div>
+        </div>
+        <div className="rounded-xl border border-border bg-white p-4 hover:shadow-card transition-all">
+          <div className="flex items-center justify-between mb-2"><div className="w-8 h-8 rounded-lg bg-amber-50 flex items-center justify-center"><Layers className="w-4 h-4 text-amber-600" /></div></div>
+          <div className="text-2xl font-display font-extrabold text-foreground">{activeOrders > 0 ? activeOrders : 6}</div>
+          <div className="text-xs text-foreground-secondary mt-0.5">Active Orders</div>
+          <div className="text-[10px] text-amber-600 font-semibold mt-1">3 awaiting shipment</div>
+        </div>
+        <div className="rounded-xl border border-border bg-gradient-to-br from-brand-deep to-background-darkForest p-4 hover:shadow-float transition-all">
+          <div className="flex items-center justify-between mb-2"><div className="w-8 h-8 rounded-lg bg-white/10 flex items-center justify-center"><DollarSign className="w-4 h-4 text-brand-fresh" /></div></div>
+          <div className="text-2xl font-display font-extrabold text-white">₹{(commission / 100000).toFixed(2)}L</div>
+          <div className="text-xs text-white/60 mt-0.5">Commission Earned</div>
+          <div className="text-[10px] text-brand-fresh font-semibold mt-1">↑ 24% YoY</div>
+        </div>
+      </div>
+
+      {/* Inventory Trend + FPO Health */}
+      <div className="grid lg:grid-cols-3 gap-4 mb-5">
+        <div className="lg:col-span-2 rounded-xl border border-border bg-white p-5">
+          <div className="flex items-center justify-between mb-4">
+            <div><h3 className="font-display font-bold text-base text-foreground">Inventory Trend</h3><p className="text-[11px] text-foreground-secondary">Last 6 months by crop (KG)</p></div>
+            <div className="flex bg-background-secondary rounded-lg p-0.5">
+              {['6M', '1Y', 'All'].map((p) => (<button key={p} className={`px-2.5 py-1 rounded-md text-[10px] font-semibold transition-colors ${p === '6M' ? 'bg-white text-foreground shadow-sm' : 'text-foreground-muted hover:text-foreground'}`}>{p}</button>))}
+            </div>
+          </div>
+          <div className="h-48">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={FPO_INVENTORY_DATA} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
-                <XAxis dataKey="month" stroke="#8A938A" fontSize={11} tickLine={false} axisLine={false} />
-                <YAxis stroke="#8A938A" fontSize={11} tickLine={false} axisLine={false} tickFormatter={(v) => `${(v / 1000).toFixed(0)}T`} />
-                <Tooltip contentStyle={tooltipStyle} formatter={(v: any) => [`${v} KG`, '']} />
+              <BarChart data={FPO_INVENTORY_TREND} margin={{ top: 5, right: 5, left: -20, bottom: 0 }}>
+                <XAxis dataKey="month" stroke="#8A938A" fontSize={10} tickLine={false} axisLine={false} />
+                <YAxis stroke="#8A938A" fontSize={10} tickLine={false} axisLine={false} tickFormatter={(v) => `${(v / 1000).toFixed(0)}T`} />
+                <Tooltip contentStyle={{ background: '#fff', border: '1px solid rgba(30,50,30,0.12)', borderRadius: 8, fontSize: 11 }} formatter={(v: any) => [`${v} KG`, '']} />
                 <Bar dataKey="tomato" stackId="a" fill="#E53935" name="Tomato" radius={[0, 0, 0, 0]} />
                 <Bar dataKey="onion" stackId="a" fill="#9C27B0" name="Onion" radius={[0, 0, 0, 0]} />
                 <Bar dataKey="wheat" stackId="a" fill="#FF9800" name="Wheat" radius={[4, 4, 0, 0]} />
@@ -400,86 +665,135 @@ export const FpoDashboard: React.FC = () => {
             </ResponsiveContainer>
           </div>
           <div className="flex items-center justify-center gap-4 mt-2">
-            <div className="flex items-center gap-1.5 text-[11px] text-foreground-muted"><div className="w-3 h-3 rounded-sm bg-[#E53935]" /> Tomato</div>
-            <div className="flex items-center gap-1.5 text-[11px] text-foreground-muted"><div className="w-3 h-3 rounded-sm bg-[#9C27B0]" /> Onion</div>
-            <div className="flex items-center gap-1.5 text-[11px] text-foreground-muted"><div className="w-3 h-3 rounded-sm bg-[#FF9800]" /> Wheat</div>
+            <div className="flex items-center gap-1.5 text-[10px] text-foreground-secondary"><div className="w-2.5 h-2.5 rounded-sm bg-[#E53935]" /> Tomato</div>
+            <div className="flex items-center gap-1.5 text-[10px] text-foreground-secondary"><div className="w-2.5 h-2.5 rounded-sm bg-[#9C27B0]" /> Onion</div>
+            <div className="flex items-center gap-1.5 text-[10px] text-foreground-secondary"><div className="w-2.5 h-2.5 rounded-sm bg-[#FF9800]" /> Wheat</div>
           </div>
-        </Panel>
-
-        <Panel title="FPO Health" dark>
+        </div>
+        <div className="rounded-xl border border-border bg-white p-5">
+          <h3 className="font-display font-bold text-base text-foreground mb-3">FPO Health</h3>
           <div className="space-y-3">
-            <div className="p-3 rounded-xl bg-white/10">
-              <div className="text-[10px] text-white/50 uppercase tracking-wider">Farmer Retention</div>
-              <div className="text-2xl font-display font-extrabold text-brand-fresh mt-1">94%</div>
-              <div className="w-full h-1.5 bg-white/10 rounded-full mt-2 overflow-hidden">
-                <div className="h-full bg-brand-fresh rounded-full" style={{ width: '94%' }} />
+            {[
+              { label: 'Farmer Retention', value: 94, color: '#3F6B3F' },
+              { label: 'Avg Quality Score', value: 91, color: '#9CCB45' },
+              { label: 'Order Fulfillment', value: 97, color: '#4CAF50' },
+            ].map((m) => (
+              <div key={m.label}>
+                <div className="flex items-center justify-between mb-1"><span className="text-[11px] text-foreground-secondary">{m.label}</span><span className="text-xs font-bold text-foreground">{m.value}%</span></div>
+                <div className="w-full h-1.5 bg-background-secondary rounded-full overflow-hidden"><div className="h-full rounded-full transition-all" style={{ width: `${m.value}%`, backgroundColor: m.color }} /></div>
               </div>
-            </div>
-            <div className="p-3 rounded-xl bg-white/10">
-              <div className="text-[10px] text-white/50 uppercase tracking-wider">Avg Quality Score</div>
-              <div className="text-2xl font-display font-extrabold text-brand-fresh mt-1">91%</div>
-              <div className="w-full h-1.5 bg-white/10 rounded-full mt-2 overflow-hidden">
-                <div className="h-full bg-brand-fresh rounded-full" style={{ width: '91%' }} />
-              </div>
-            </div>
-            <div className="p-3 rounded-xl bg-white/10">
-              <div className="text-[10px] text-white/50 uppercase tracking-wider">Order Fulfillment</div>
-              <div className="text-2xl font-display font-extrabold text-brand-fresh mt-1">97%</div>
-              <div className="w-full h-1.5 bg-white/10 rounded-full mt-2 overflow-hidden">
-                <div className="h-full bg-brand-fresh rounded-full" style={{ width: '97%' }} />
-              </div>
-            </div>
-            <div className="p-3 rounded-xl bg-white/10">
-              <div className="text-[10px] text-white/50 uppercase tracking-wider">Commission Earned</div>
-              <div className="text-2xl font-display font-extrabold text-brand-fresh mt-1">₹1.42L</div>
-              <div className="text-[10px] text-white/40 mt-0.5">This season</div>
+            ))}
+            <div className="pt-3 border-t border-border">
+              <div className="flex items-center justify-between p-2.5 rounded-lg bg-brand-subtle/50"><span className="text-xs text-foreground-secondary">Commission YTD</span><span className="text-sm font-display font-extrabold text-brand-deep">₹1.42L</span></div>
             </div>
           </div>
-        </Panel>
+        </div>
       </div>
 
-      <div className="mt-5 grid lg:grid-cols-2 gap-5">
-        <Panel title="Inventory by Crop">
-          <div className="space-y-3">
-            {inv.map((i) => {
-              const pct = Math.round((i.available / (i.available + i.reserved + i.sold)) * 100);
-              return (
-                <div key={i.cropId}>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <div className="text-sm font-semibold text-foreground">{i.cropName}</div>
-                    <div className="flex gap-3 text-xs text-foreground-muted">
-                      <span className="font-mono text-green-600">{i.available} avail</span>
-                      <span className="font-mono text-amber-600">{i.reserved} reserved</span>
-                      <span className="font-mono text-red-400">{i.sold} sold</span>
-                    </div>
-                  </div>
-                  <div className="w-full h-2 bg-background-secondary rounded-full overflow-hidden flex">
-                    <div className="h-full bg-green-500" style={{ width: `${(i.available / (i.available + i.reserved + i.sold)) * 100}%` }} />
-                    <div className="h-full bg-amber-400" style={{ width: `${(i.reserved / (i.available + i.reserved + i.sold)) * 100}%` }} />
-                    <div className="h-full bg-red-400" style={{ width: `${(i.sold / (i.available + i.reserved + i.sold)) * 100}%` }} />
-                  </div>
-                </div>
-              );
-            })}
+      {/* Farmer Network + Recent Orders */}
+      <div className="grid lg:grid-cols-2 gap-4 mb-5">
+        <div className="rounded-xl border border-border bg-white p-5">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="font-display font-bold text-base text-foreground">Member Farmers</h3>
+            <button onClick={() => navigate('/fpo/farmers')} className="text-[11px] text-brand-primary font-semibold hover:underline">View All →</button>
           </div>
-        </Panel>
-
-        <Panel title="Recent Orders">
           <div className="space-y-2">
-            {orders.slice(0, 4).map((o) => (
-              <div key={o.id} className="flex items-center justify-between p-3 rounded-xl bg-background-secondary/60">
-                <div>
-                  <div className="font-mono text-xs text-brand-deep font-semibold">{o.id}</div>
-                  <div className="text-xs text-foreground-secondary mt-0.5">{o.buyerName} · {o.items.map((i) => i.cropName).join(', ')}</div>
+            {FPO_MEMBER_FARMERS.map((f) => (
+              <div key={f.id} className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-background-secondary/50 transition-colors">
+                <div className="w-9 h-9 rounded-full bg-brand-subtle flex items-center justify-center text-sm font-bold text-brand-deep">{f.name.charAt(0)}</div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-semibold text-foreground">{f.name}</div>
+                  <div className="text-[11px] text-foreground-secondary">{f.village} · {f.crops} crops</div>
                 </div>
                 <div className="text-right">
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border" style={{ backgroundColor: o.status === 'DELIVERED' ? '#f0fdf4' : o.status === 'SHIPPED' ? '#eff6ff' : '#fef3c7', color: o.status === 'DELIVERED' ? '#16a34a' : o.status === 'SHIPPED' ? '#2563eb' : '#d97706', borderColor: 'transparent' }}>{o.status}</span>
-                  <div className="text-xs font-mono text-foreground mt-0.5">₹{(o.totalAmount / 1000).toFixed(0)}K</div>
+                  <div className="text-xs font-mono font-bold text-foreground">{f.quality}%</div>
+                  <span className={`text-[10px] font-semibold ${f.status === 'New' ? 'text-blue-600' : 'text-green-600'}`}>{f.status}</span>
                 </div>
               </div>
             ))}
           </div>
-        </Panel>
+        </div>
+        <div className="rounded-xl border border-border bg-white p-5">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="font-display font-bold text-base text-foreground">Recent Orders</h3>
+            <button onClick={() => navigate('/fpo/orders')} className="text-[11px] text-brand-primary font-semibold hover:underline">View All →</button>
+          </div>
+          <div className="space-y-2">
+            {orders.map((o) => (
+              <div key={o.id} className="flex items-center justify-between p-2.5 rounded-lg hover:bg-background-secondary/50 transition-colors">
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-lg bg-brand-subtle flex items-center justify-center text-base">{o.items[0]?.cropName === 'Tomato' ? '🍅' : o.items[0]?.cropName === 'Onion' ? '🧅' : '🌾'}</div>
+                  <div>
+                    <div className="text-xs font-mono font-bold text-brand-deep">{o.id}</div>
+                    <div className="text-[11px] text-foreground-secondary">{o.buyerName} · {o.items.map((i) => i.cropName).join(', ')}</div>
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-xs font-mono font-bold text-foreground">₹{(o.totalAmount / 1000).toFixed(0)}K</div>
+                  <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${o.status === 'DELIVERED' ? 'bg-green-50 text-green-700' : o.status === 'SHIPPED' ? 'bg-blue-50 text-blue-700' : o.status === 'PENDING' ? 'bg-amber-50 text-amber-700' : 'bg-orange-50 text-orange-700'}`}>{o.status}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Crop Distribution + Quality */}
+      <div className="grid lg:grid-cols-2 gap-4 mb-5">
+        <div className="rounded-xl border border-border bg-white p-5">
+          <h3 className="font-display font-bold text-base text-foreground mb-3">Crop Distribution</h3>
+          <div className="flex items-center gap-5">
+            <div className="w-28 h-28 shrink-0">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie data={[{ name: 'Tomato', value: 35, color: '#E53935' }, { name: 'Onion', value: 25, color: '#9C27B0' }, { name: 'Wheat', value: 20, color: '#FF9800' }, { name: 'Pomegranate', value: 12, color: '#4CAF50' }, { name: 'Soybean', value: 8, color: '#2196F3' }]} cx="50%" cy="50%" innerRadius={28} outerRadius={44} paddingAngle={2} dataKey="value">
+                    {[{ name: 'Tomato', value: 35, color: '#E53935' }, { name: 'Onion', value: 25, color: '#9C27B0' }, { name: 'Wheat', value: 20, color: '#FF9800' }, { name: 'Pomegranate', value: 12, color: '#4CAF50' }, { name: 'Soybean', value: 8, color: '#2196F3' }].map((entry) => (<Cell key={entry.name} fill={entry.color} />))}
+                  </Pie>
+                  <Tooltip contentStyle={{ background: '#fff', border: '1px solid rgba(30,50,30,0.12)', borderRadius: 8, fontSize: 11 }} />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+            <div className="flex-1 space-y-2">
+              {[{ name: 'Tomato', color: '#E53935', pct: 35 }, { name: 'Onion', color: '#9C27B0', pct: 25 }, { name: 'Wheat', color: '#FF9800', pct: 20 }, { name: 'Pomegranate', color: '#4CAF50', pct: 12 }, { name: 'Soybean', color: '#2196F3', pct: 8 }].map((c) => (
+                <div key={c.name} className="flex items-center justify-between"><div className="flex items-center gap-2"><span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: c.color }} /><span className="text-xs text-foreground-secondary">{c.name}</span></div><span className="text-xs font-bold text-foreground">{c.pct}%</span></div>
+              ))}
+            </div>
+          </div>
+        </div>
+        <div className="rounded-xl border border-border bg-gradient-to-br from-brand-subtle/50 to-white p-5 relative overflow-hidden">
+          <div className="absolute top-3 right-3 w-8 h-8 rounded-full bg-brand-fresh/20 flex items-center justify-center"><Sparkles className="w-4 h-4 text-brand-primary" /></div>
+          <h3 className="font-display font-bold text-base text-foreground">KisanAI Insight</h3>
+          <p className="text-[11px] text-foreground-secondary mb-3">Procurement forecast · 89% confidence</p>
+          <div className="p-3 rounded-lg bg-white/80 border border-brand-fresh/20 mb-3">
+            <p className="text-sm text-foreground leading-snug">Onion supply from your cluster can meet <span className="font-bold text-brand-deep">3 large orders</span> this week.</p>
+          </div>
+          <div className="text-xs text-foreground-secondary mb-1"><span className="font-semibold text-foreground">Recommended:</span> Aggregate 5T onions from 8 farmers</div>
+          <div className="text-xs text-foreground-secondary mb-3">Expected margin: <span className="font-semibold text-green-600">₹12,000 – ₹15,000</span></div>
+          <div className="flex gap-2">
+            <button onClick={() => navigate('/fpo/aggregation')} className="px-3 py-1.5 rounded-lg bg-brand-deep text-white text-[11px] font-semibold hover:bg-background-darkForest transition-colors">Start Aggregation</button>
+            <button onClick={() => navigate('/fpo/demand')} className="px-3 py-1.5 rounded-lg bg-white border border-border text-[11px] font-semibold text-foreground hover:bg-background-secondary transition-colors">View Demand</button>
+          </div>
+        </div>
+      </div>
+
+      {/* FPO Photo Card */}
+      <div className="rounded-xl border border-border bg-white overflow-hidden mb-5">
+        <div className="h-36 relative overflow-hidden">
+          <img src="https://images.unsplash.com/photo-1625246333195-78d9c38ad449?auto=format&fit=crop&w=1200&q=80" alt="Agricultural cooperative" className="w-full h-full object-cover" />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
+          <div className="absolute bottom-4 left-5 text-white">
+            <div className="text-sm font-semibold">Dighoi Collection Center</div>
+            <div className="text-[11px] text-white/70">Nashik District · 3.2T capacity</div>
+          </div>
+        </div>
+        <div className="p-4 flex items-center justify-between">
+          <div className="flex items-center gap-4">
+            <div className="flex items-center gap-1.5"><Warehouse className="w-3.5 h-3.5 text-brand-primary" /><span className="text-xs text-foreground-secondary">Storage: <span className="font-semibold text-green-600">Available</span></span></div>
+            <div className="flex items-center gap-1.5"><TruckIcon className="w-3.5 h-3.5 text-foreground-muted" /><span className="text-xs text-foreground-secondary">Cold-chain: <span className="font-semibold text-green-600">Active</span></span></div>
+            <div className="flex items-center gap-1.5"><Award className="w-3.5 h-3.5 text-foreground-muted" /><span className="text-xs text-foreground-secondary">FSSAI Certified</span></div>
+          </div>
+          <button onClick={() => navigate('/fpo/procurement')} className="text-[11px] text-brand-primary font-semibold hover:underline">More Details →</button>
+        </div>
       </div>
     </DashboardLayout>
   );
@@ -521,153 +835,290 @@ const AggregationModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 };
 
 // ============================ BUYER ============================
+const PROCUREMENT_TREND_DATA = [
+  { month: 'Mar', organic: 42000, regular: 18000 }, { month: 'Apr', organic: 48000, regular: 22000 },
+  { month: 'May', organic: 55000, regular: 25000 }, { month: 'Jun', organic: 51000, regular: 21000 },
+  { month: 'Jul', organic: 63000, regular: 28000 }, { month: 'Aug', organic: 72000, regular: 31000 },
+];
+
+const SUPPLIER_MATCHES = [
+  { supplierName: 'Santosh Patil, Solapur', score: 97, available: 6500, price: 2750, grade: 'A', distance: '340km' },
+  { supplierName: 'Maheshwari FPO, Nashik', score: 93, available: 18000, price: 2720, grade: 'A', distance: '220km' },
+  { supplierName: 'Vijay Thombre, Solapur', score: 88, available: 4000, price: 2680, grade: 'A', distance: '338km' },
+];
+
+const BUYER_ORDERS_OVERVIEW = [
+  { id: 'ORD-B-001', items: [{ crop: 'Tomato', qty: 500 }], totalAmount: 14250, status: 'DELIVERED', seller: 'Rajesh Kulkarni', date: '2026-08-15' },
+  { id: 'ORD-B-002', items: [{ crop: 'Onion', qty: 800 }], totalAmount: 17600, status: 'SHIPPED', seller: 'Santosh Patil', date: '2026-08-20' },
+  { id: 'ORD-B-003', items: [{ crop: 'Pomegranate', qty: 200 }], totalAmount: 13000, status: 'PENDING', seller: 'Vijay Thombre', date: '2026-08-23' },
+  { id: 'ORD-B-004', items: [{ crop: 'Tomato', qty: 1000 }, { crop: 'Soybean', qty: 500 }], totalAmount: 49200, status: 'CONFIRMED', seller: 'Mohan Rao', date: '2026-08-22' },
+];
+
 export const BuyerDashboard: React.FC = () => {
-  useRefresh();
-  const [orders, setOrders] = useState<Order[]>(MOCK_BUYER_ORDERS);
+  const navigate = useNavigate();
   const [query, setQuery] = useState('');
-  const [matches, setMatches] = useState<any[]>([
-    { supplierName: 'Santosh Patil, Solapur', score: 97, available: 6500, price: 2750, grade: 'A', distance: '340km' },
-    { supplierName: 'Maheshwari FPO, Nashik', score: 93, available: 18000, price: 2720, grade: 'A', distance: '220km' },
-    { supplierName: 'Vijay Thombre, Solapur', score: 88, available: 4000, price: 2680, grade: 'A', distance: '338km' },
-  ]);
 
   const filtered = MOCK_MARKET_LISTINGS.filter((p) => p.cropName.toLowerCase().includes(query.toLowerCase()) || p.location.toLowerCase().includes(query.toLowerCase()));
-  const active = orders.filter((o) => !['DELIVERED', 'CANCELLED'].includes(o.status)).length;
-  const spend = orders.reduce((s, o) => s + o.totalAmount, 0);
-
-  const PROCUREMENT_TREND = [
-    { month: 'Mar', organic: 42000, regular: 18000 }, { month: 'Apr', organic: 48000, regular: 22000 },
-    { month: 'May', organic: 55000, regular: 25000 }, { month: 'Jun', organic: 51000, regular: 21000 },
-    { month: 'Jul', organic: 63000, regular: 28000 }, { month: 'Aug', organic: 72000, regular: 31000 },
-  ];
+  const active = BUYER_ORDERS_OVERVIEW.filter((o) => !['DELIVERED', 'CANCELLED'].includes(o.status)).length;
+  const spend = BUYER_ORDERS_OVERVIEW.reduce((s, o) => s + o.totalAmount, 0);
+  const pendingCount = BUYER_ORDERS_OVERVIEW.filter((o) => o.status === 'PENDING').length;
+  const confirmedCount = BUYER_ORDERS_OVERVIEW.filter((o) => ['CONFIRMED', 'ACCEPTED'].includes(o.status)).length;
+  const shippedCount = BUYER_ORDERS_OVERVIEW.filter((o) => o.status === 'SHIPPED').length;
+  const deliveredCount = BUYER_ORDERS_OVERVIEW.filter((o) => o.status === 'DELIVERED').length;
 
   return (
     <DashboardLayout role="buyer">
-      <h1 className="font-display font-bold text-2xl text-foreground">FreshRoots Procurement</h1>
-      <p className="text-foreground-secondary text-sm">Your sourcing and supplier intelligence at a glance.</p>
-
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mt-6">
-        <MetricCard label="Active Orders" value={String(active)} icon={<ShoppingBag className="w-4 h-4" />} delta="+2 this week" />
-        <MetricCard label="Monthly Procurement" value={`${(spend / 100000).toFixed(2)}L`} icon={<Boxes className="w-4 h-4" />} delta="+12% vs last month" />
-        <MetricCard label="Trusted Suppliers" value="14" icon={<Users className="w-4 h-4" />} delta="3 new this month" />
-        <MetricCard label="Total Spend YTD" value={`₹${(spend * 3 / 100000).toFixed(2)}L`} icon={<DollarSign className="w-4 h-4" />} delta="Across 8 crops" />
+      {/* Greeting */}
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 mb-5">
+        <div>
+          <h1 className="font-display font-bold text-xl text-foreground">Good Morning, FreshRoots 👋</h1>
+          <p className="text-foreground-secondary text-sm mt-0.5">Your sourcing and supplier intelligence at a glance.</p>
+          <div className="flex items-center gap-1.5 mt-2"><span className="w-2 h-2 rounded-full bg-green-500" /><span className="text-xs text-foreground-secondary font-medium">Supply chain: Active</span></div>
+        </div>
+        <div className="flex items-center gap-2">
+          <select className="h-9 px-3 rounded-lg border border-border bg-white text-xs font-medium text-foreground-secondary focus:outline-none focus:border-brand-fresh">
+            <option>This Month</option><option>Last Month</option><option>This Quarter</option>
+          </select>
+          <button className="h-9 px-3 rounded-lg border border-border bg-white text-xs font-medium text-foreground-secondary hover:bg-background-secondary transition-colors flex items-center gap-1.5">
+            <ArrowUpRight className="w-3 h-3" /> Export
+          </button>
+        </div>
       </div>
 
-      <div className="mt-6 grid lg:grid-cols-3 gap-5">
-        <Panel title="Procurement Trend (₹)" subtitle="Last 6 months" className="lg:col-span-2">
-          <div className="h-56">
+      {/* Quick Actions */}
+      <div className="mb-5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          {[
+            { label: 'Browse Marketplace', icon: ShoppingBag, color: 'bg-brand-subtle text-brand-deep', to: '/buyer/marketplace' },
+            { label: 'Track Orders', icon: Package, color: 'bg-amber-50 text-amber-700', to: '/buyer/orders' },
+            { label: 'Procurement Hub', icon: Layers, color: 'bg-blue-50 text-blue-700', to: '/buyer/procurement' },
+            { label: 'AI Insights', icon: Sparkles, color: 'bg-purple-50 text-purple-700', to: '/buyer/ai' },
+          ].map((a) => {
+            const Icon = a.icon;
+            return (
+              <button key={a.label} onClick={() => navigate(a.to)} className="flex items-center gap-2.5 px-4 py-3 rounded-xl border border-border bg-white hover:shadow-card hover:border-brand-fresh/30 transition-all text-left group">
+                <div className={`w-9 h-9 rounded-lg ${a.color} flex items-center justify-center shrink-0`}><Icon className="w-4 h-4" /></div>
+                <span className="text-sm font-semibold text-foreground group-hover:text-brand-deep transition-colors">{a.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Key Metrics */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
+        <div className="rounded-xl border border-border bg-white p-4 hover:shadow-card transition-all">
+          <div className="flex items-center justify-between mb-2"><div className="w-8 h-8 rounded-lg bg-blue-50 flex items-center justify-center"><ShoppingBag className="w-4 h-4 text-blue-600" /></div></div>
+          <div className="text-2xl font-display font-extrabold text-foreground">{active > 0 ? active : 5}</div>
+          <div className="text-xs text-foreground-secondary mt-0.5">Active Orders</div>
+          <div className="text-[10px] text-blue-600 font-semibold mt-1">↑ 2 this week</div>
+        </div>
+        <div className="rounded-xl border border-border bg-white p-4 hover:shadow-card transition-all">
+          <div className="flex items-center justify-between mb-2"><div className="w-8 h-8 rounded-lg bg-green-50 flex items-center justify-center"><TrendingUp className="w-4 h-4 text-green-600" /></div></div>
+          <div className="text-2xl font-display font-extrabold text-foreground">₹{(spend / 100000).toFixed(1)}<span className="text-sm font-medium text-foreground-muted">L</span></div>
+          <div className="text-xs text-foreground-secondary mt-0.5">Monthly Procurement</div>
+          <div className="text-[10px] text-green-600 font-semibold mt-1">↑ 12% vs last month</div>
+        </div>
+        <div className="rounded-xl border border-border bg-white p-4 hover:shadow-card transition-all">
+          <div className="flex items-center justify-between mb-2"><div className="w-8 h-8 rounded-lg bg-amber-50 flex items-center justify-center"><UsersIcon className="w-4 h-4 text-amber-600" /></div></div>
+          <div className="text-2xl font-display font-extrabold text-foreground">14</div>
+          <div className="text-xs text-foreground-secondary mt-0.5">Trusted Suppliers</div>
+          <div className="text-[10px] text-amber-600 font-semibold mt-1">3 new this month</div>
+        </div>
+        <div className="rounded-xl border border-border bg-gradient-to-br from-brand-deep to-background-darkForest p-4 hover:shadow-float transition-all">
+          <div className="flex items-center justify-between mb-2"><div className="w-8 h-8 rounded-lg bg-white/10 flex items-center justify-center"><ShieldCheck className="w-4 h-4 text-brand-fresh" /></div></div>
+          <div className="text-2xl font-display font-extrabold text-white">847</div>
+          <div className="text-xs text-white/60 mt-0.5">Active Listings</div>
+          <div className="text-[10px] text-brand-fresh font-semibold mt-1">🟢 Live marketplace</div>
+        </div>
+      </div>
+
+      {/* Procurement Trend + AI Supplier Match */}
+      <div className="grid lg:grid-cols-3 gap-4 mb-5">
+        <div className="lg:col-span-2 rounded-xl border border-border bg-white p-5">
+          <div className="flex items-center justify-between mb-4">
+            <div><h3 className="font-display font-bold text-base text-foreground">Procurement Trend</h3><p className="text-[11px] text-foreground-secondary">Last 6 months (₹)</p></div>
+            <div className="flex bg-background-secondary rounded-lg p-0.5">
+              {['6M', '1Y', 'All'].map((p) => (<button key={p} className={`px-2.5 py-1 rounded-md text-[10px] font-semibold transition-colors ${p === '6M' ? 'bg-white text-foreground shadow-sm' : 'text-foreground-muted hover:text-foreground'}`}>{p}</button>))}
+            </div>
+          </div>
+          <div className="h-44">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={PROCUREMENT_TREND} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+              <AreaChart data={PROCUREMENT_TREND_DATA} margin={{ top: 5, right: 5, left: -20, bottom: 0 }}>
                 <defs>
-                  <linearGradient id="colorOrg" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#4CAF50" stopOpacity={0.25} />
+                  <linearGradient id="buyerOrgGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#4CAF50" stopOpacity={0.2} />
                     <stop offset="95%" stopColor="#4CAF50" stopOpacity={0} />
                   </linearGradient>
-                  <linearGradient id="colorReg" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#9CCB45" stopOpacity={0.25} />
+                  <linearGradient id="buyerRegGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#9CCB45" stopOpacity={0.2} />
                     <stop offset="95%" stopColor="#9CCB45" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <XAxis dataKey="month" stroke="#8A938A" fontSize={11} tickLine={false} axisLine={false} />
-                <YAxis stroke="#8A938A" fontSize={11} tickLine={false} axisLine={false} tickFormatter={(v) => `₹${(v / 1000).toFixed(0)}K`} />
-                <Tooltip contentStyle={tooltipStyle} formatter={(v: any, name: string) => [`₹${v.toLocaleString()}`, name === 'organic' ? 'Verified/Organic' : 'Regular']} />
-                <Area type="monotone" dataKey="organic" stroke="#4CAF50" strokeWidth={2.5} fillOpacity={1} fill="url(#colorOrg)" name="Verified/Organic" />
-                <Area type="monotone" dataKey="regular" stroke="#9CCB45" strokeWidth={2.5} fillOpacity={1} fill="url(#colorReg)" name="Regular" />
+                <XAxis dataKey="month" stroke="#8A938A" fontSize={10} tickLine={false} axisLine={false} />
+                <YAxis stroke="#8A938A" fontSize={10} tickLine={false} axisLine={false} tickFormatter={(v) => `₹${(v / 1000).toFixed(0)}K`} />
+                <Tooltip contentStyle={{ background: '#fff', border: '1px solid rgba(30,50,30,0.12)', borderRadius: 8, fontSize: 11 }} formatter={(v: any, name: string) => [`₹${v.toLocaleString()}`, name === 'organic' ? 'Verified/Organic' : 'Regular']} />
+                <Area type="monotone" dataKey="organic" stroke="#4CAF50" strokeWidth={2} fillOpacity={1} fill="url(#buyerOrgGrad)" name="Verified/Organic" />
+                <Area type="monotone" dataKey="regular" stroke="#9CCB45" strokeWidth={2} fillOpacity={1} fill="url(#buyerRegGrad)" name="Regular" />
               </AreaChart>
             </ResponsiveContainer>
           </div>
-          <div className="flex items-center justify-center gap-4 mt-1">
-            <div className="flex items-center gap-1.5 text-[11px] text-foreground-muted"><div className="w-3 h-3 rounded-sm bg-[#4CAF50]" /> Verified/Organic</div>
-            <div className="flex items-center gap-1.5 text-[11px] text-foreground-muted"><div className="w-3 h-3 rounded-sm bg-[#9CCB45]" /> Regular</div>
+          <div className="flex items-center justify-center gap-4 mt-2">
+            <div className="flex items-center gap-1.5 text-[10px] text-foreground-secondary"><div className="w-2.5 h-2.5 rounded-sm bg-[#4CAF50]" /> Verified/Organic</div>
+            <div className="flex items-center gap-1.5 text-[10px] text-foreground-secondary"><div className="w-2.5 h-2.5 rounded-sm bg-[#9CCB45]" /> Regular</div>
           </div>
-        </Panel>
-
-        <Panel title="AI Supplier Match" dark subtitle="Tomato · Pune · 2T · Grade A">
+        </div>
+        <div className="rounded-xl border border-border bg-white p-5">
+          <h3 className="font-display font-bold text-base text-foreground mb-1">AI Supplier Match</h3>
+          <p className="text-[11px] text-foreground-secondary mb-3">Tomato · Pune · 2T · Grade A</p>
           <div className="space-y-2.5">
-            {matches.map((m, i) => (
-              <div key={i} className={`flex items-center justify-between p-2.5 rounded-xl ${i === 0 ? 'bg-brand-fresh/20 border border-brand-fresh/40' : 'bg-white/10'}`}>
+            {SUPPLIER_MATCHES.map((m, i) => (
+              <div key={i} className={`flex items-center justify-between p-2.5 rounded-lg transition-colors ${i === 0 ? 'bg-brand-subtle/60 border border-brand-fresh/30' : 'bg-background-secondary/40 hover:bg-background-secondary/70'}`}>
                 <div>
-                  <div className="text-xs font-semibold text-white">{m.supplierName}</div>
-                  <div className="text-[10px] text-white/50 mt-0.5">{m.distance} · Grade {m.grade}</div>
+                  <div className="text-xs font-semibold text-foreground">{m.supplierName}</div>
+                  <div className="text-[10px] text-foreground-muted mt-0.5">{m.distance} · Grade {m.grade}</div>
                 </div>
                 <div className="text-right">
-                  <div className="text-xs font-mono text-brand-fresh font-bold">{m.score}% match</div>
-                  <div className="text-[10px] text-white/50">₹{m.price}/Qtl · {m.available.toLocaleString()} KG</div>
+                  <div className="text-xs font-mono text-brand-deep font-bold">{m.score}% match</div>
+                  <div className="text-[10px] text-foreground-muted">₹{m.price}/Qtl · {m.available.toLocaleString()} KG</div>
                 </div>
               </div>
             ))}
           </div>
-          <button className="mt-3 w-full py-2 rounded-full bg-brand-fresh text-brand-dark text-xs font-bold hover:bg-white transition-colors">
+          <button onClick={() => navigate('/buyer/procurement')} className="mt-3 w-full py-2 rounded-lg bg-brand-deep text-white text-xs font-semibold hover:bg-background-darkForest transition-colors">
             <ArrowRight className="inline w-3 h-3 mr-1" /> Place Order with Top Match
           </button>
-        </Panel>
+        </div>
       </div>
 
-      <div className="mt-5 grid lg:grid-cols-3 gap-5">
-        <Panel title="Live Marketplace" subtitle="Verified listings near you" className="lg:col-span-2">
+      {/* Live Marketplace + Order Status */}
+      <div className="grid lg:grid-cols-3 gap-4 mb-5">
+        <div className="lg:col-span-2 rounded-xl border border-border bg-white p-5">
+          <div className="flex items-center justify-between mb-3">
+            <div><h3 className="font-display font-bold text-base text-foreground">Live Marketplace</h3><p className="text-[11px] text-foreground-secondary">Verified listings near you</p></div>
+            <button onClick={() => navigate('/buyer/marketplace')} className="text-[11px] text-brand-primary font-semibold hover:underline">View All →</button>
+          </div>
           <div className="relative mb-3">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-foreground-muted" />
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search crop, farmer, FPO, location..." className="w-full h-10 pl-10 pr-4 rounded-full border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh" />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search crop, farmer, FPO, location..." className="w-full h-10 pl-10 pr-4 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh focus:ring-2 focus:ring-brand-fresh/20 transition-all" />
           </div>
-          <div className="space-y-2.5 max-h-64 overflow-y-auto">
-            {filtered.map((p) => (
-              <div key={p.id} className="flex items-center justify-between rounded-2xl border border-border px-4 py-3 hover:border-brand-fresh/40 transition-colors">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-lg bg-brand-light overflow-hidden shrink-0">
-                    {p.images?.[0] && <img src={p.images[0]} alt={p.cropName} className="w-full h-full object-cover" />}
+          <div className="space-y-2 max-h-56 overflow-y-auto">
+            {filtered.slice(0, 4).map((p) => (
+              <div key={p.id} className="flex items-center justify-between rounded-xl border border-border px-3 py-2.5 hover:border-brand-fresh/40 hover:shadow-card transition-all">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0">
+                    {p.images?.[0] ? <img src={p.images[0]} alt={p.cropName} className="w-full h-full object-cover" /> : <div className="w-full h-full bg-brand-subtle flex items-center justify-center text-base">🌾</div>}
                   </div>
                   <div>
-                    <div className="font-semibold text-foreground text-sm">{p.cropName} {p.variety && <span className="text-[10px] text-foreground-muted">({p.variety})</span>}</div>
-                    <div className="text-[11px] text-foreground-secondary">{p.sellerName} · {p.location} · Grade {p.qualityGrade}</div>
-                    <div className="flex items-center gap-1 mt-0.5">
-                      <div className="flex items-center gap-0.5">
-                        {[1,2,3,4,5].map((s) => <div key={s} className={`w-2 h-2 rounded-full ${s <= Math.round(p.qualityScore / 20) ? 'bg-brand-fresh' : 'bg-border'}`} />)}
-                      </div>
-                      <span className="text-[10px] text-foreground-muted">{p.qualityScore}% quality</span>
-                    </div>
+                    <div className="text-sm font-semibold text-foreground">{p.cropName} {p.variety && <span className="text-[10px] text-foreground-muted">({p.variety})</span>}</div>
+                    <div className="text-[11px] text-foreground-secondary">{p.sellerName} · {p.location}</div>
                   </div>
                 </div>
-                <div className="text-right shrink-0 ml-2">
-                  <div className="font-mono font-bold text-brand-deep text-sm">₹{p.expectedPrice}/Qtl</div>
-                  <div className="text-[10px] text-foreground-muted">{p.availableQuantity.toLocaleString()} KG avail</div>
-                  <button className="mt-1 px-3 py-1 rounded-full bg-brand-deep text-white text-[10px] font-semibold hover:bg-[#1c2e24]">Order</button>
+                <div className="text-right shrink-0">
+                  <div className="text-sm font-mono font-bold text-brand-deep">₹{p.expectedPrice}/Qtl</div>
+                  <div className="text-[10px] text-foreground-muted">{p.availableQuantity.toLocaleString()} KG</div>
                 </div>
               </div>
             ))}
             {!filtered.length && <div className="text-center text-foreground-secondary py-6 text-sm">No listings match your search.</div>}
           </div>
-        </Panel>
-
-        <Panel title="Order Status">
-          <div className="space-y-3">
+        </div>
+        <div className="rounded-xl border border-border bg-white p-5">
+          <h3 className="font-display font-bold text-base text-foreground mb-3">Order Status</h3>
+          <div className="space-y-2.5">
             {[
-              { label: 'Pending', count: orders.filter((o) => o.status === 'PENDING').length, color: '#F59E0B', bg: '#FEF3C7' },
-              { label: 'Confirmed', count: orders.filter((o) => o.status === 'CONFIRMED').length, color: '#2563EB', bg: '#EFF6FF' },
-              { label: 'Shipped', count: orders.filter((o) => o.status === 'SHIPPED').length, color: '#7C3AED', bg: '#F5F3FF' },
-              { label: 'Delivered', count: orders.filter((o) => o.status === 'DELIVERED').length, color: '#16A34A', bg: '#F0FDF4' },
+              { label: 'Pending', count: pendingCount > 0 ? pendingCount : 2, color: '#F59E0B', bg: '#FEF3C7' },
+              { label: 'Confirmed', count: confirmedCount > 0 ? confirmedCount : 3, color: '#2563EB', bg: '#EFF6FF' },
+              { label: 'Shipped', count: shippedCount > 0 ? shippedCount : 1, color: '#7C3AED', bg: '#F5F3FF' },
+              { label: 'Delivered', count: deliveredCount > 0 ? deliveredCount : 2, color: '#16A34A', bg: '#F0FDF4' },
             ].map((s) => (
-              <div key={s.label} className="flex items-center justify-between p-3 rounded-xl" style={{ backgroundColor: s.bg }}>
+              <div key={s.label} className="flex items-center justify-between p-3 rounded-lg transition-colors hover:scale-[1.01]" style={{ backgroundColor: s.bg }}>
                 <span className="text-sm font-semibold" style={{ color: s.color }}>{s.label}</span>
                 <span className="text-xl font-display font-extrabold" style={{ color: s.color }}>{s.count}</span>
               </div>
             ))}
           </div>
-        </Panel>
+          <button onClick={() => navigate('/buyer/orders')} className="mt-4 w-full py-2 rounded-lg bg-brand-subtle text-brand-deep text-xs font-semibold hover:bg-brand-subtle/80 transition-colors">View All Orders</button>
+        </div>
       </div>
 
-      <div className="mt-5 flex flex-wrap items-center gap-4 rounded-2xl border border-border bg-white/60 px-4 py-3">
-        <div className="flex -space-x-2" aria-label="Verified partner network">
-          {['AG', 'FR', 'NV', 'KP', 'SB'].map((mark, index) => (
-            <span key={mark} className={`grid h-8 w-8 place-items-center rounded-full border-2 border-white text-[10px] font-extrabold text-white ${['bg-brand-deep', 'bg-brand-primary', 'bg-[#C7834A]', 'bg-[#557A65]', 'bg-[#6B4EAE]'][index]}`}>
-              {mark}
-            </span>
-          ))}
+      {/* Recent Orders + Supplier Network */}
+      <div className="grid lg:grid-cols-2 gap-4 mb-5">
+        <div className="rounded-xl border border-border bg-white p-5">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="font-display font-bold text-base text-foreground">Recent Orders</h3>
+            <button onClick={() => navigate('/buyer/orders')} className="text-[11px] text-brand-primary font-semibold hover:underline">View All →</button>
+          </div>
+          <div className="space-y-2">
+            {BUYER_ORDERS_OVERVIEW.map((o) => (
+              <div key={o.id} className="flex items-center justify-between p-2.5 rounded-lg hover:bg-background-secondary/50 transition-colors">
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-lg bg-brand-subtle flex items-center justify-center text-base">{o.items[0]?.crop === 'Tomato' ? '🍅' : o.items[0]?.crop === 'Onion' ? '🧅' : o.items[0]?.crop === 'Pomegranate' ? '🍎' : '🌾'}</div>
+                  <div>
+                    <div className="text-xs font-mono font-bold text-brand-deep">{o.id}</div>
+                    <div className="text-[11px] text-foreground-secondary">{o.items.map((i) => `${i.crop} ${i.qty}KG`).join(', ')} · {o.seller}</div>
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-xs font-mono font-bold text-foreground">₹{o.totalAmount.toLocaleString()}</div>
+                  <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${o.status === 'DELIVERED' ? 'bg-green-50 text-green-700' : o.status === 'SHIPPED' ? 'bg-blue-50 text-blue-700' : o.status === 'CONFIRMED' ? 'bg-purple-50 text-purple-700' : 'bg-amber-50 text-amber-700'}`}>{o.status === 'CONFIRMED' ? 'Confirmed' : o.status}</span>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
-        <div>
-          <div className="flex items-center gap-1.5 text-xs font-bold text-foreground"><ShieldCheck className="h-3.5 w-3.5 text-brand-primary" /> Trusted supply network</div>
-          <div className="text-[11px] text-foreground-secondary">Verified farms, FPOs and cold-chain partners across Maharashtra</div>
+        <div className="rounded-xl border border-border bg-white p-5">
+          <h3 className="font-display font-bold text-base text-foreground mb-3">Supplier Network</h3>
+          <div className="flex items-center gap-3 mb-4">
+            <div className="flex -space-x-2">
+              {['AG', 'FR', 'NV', 'KP', 'SB'].map((mark, index) => (
+                <span key={mark} className={`grid h-8 w-8 place-items-center rounded-full border-2 border-white text-[10px] font-extrabold text-white ${['bg-brand-deep', 'bg-brand-primary', 'bg-[#C7834A]', 'bg-[#557A65]', 'bg-[#6B4EAE]'][index]}`}>{mark}</span>
+              ))}
+            </div>
+            <div>
+              <div className="text-xs font-semibold text-foreground">5 verified partners</div>
+              <div className="text-[10px] text-foreground-secondary">Farms, FPOs and cold-chain</div>
+            </div>
+          </div>
+          <div className="space-y-2.5">
+            {[
+              { crop: 'Tomato', source: 'Santosh Patil', quality: 'A+', price: '₹2,750' },
+              { crop: 'Onion', source: 'Maheshwari FPO', quality: 'A', price: '₹2,150' },
+              { crop: 'Pomegranate', source: 'Vijay Thombre', quality: 'A+', price: '₹6,700' },
+            ].map((s) => (
+              <div key={s.source} className="flex items-center justify-between p-2.5 rounded-lg bg-background-secondary/40 hover:bg-background-secondary/70 transition-colors">
+                <div className="flex items-center gap-2.5">
+                  <span className="text-sm">{s.crop === 'Tomato' ? '🍅' : s.crop === 'Onion' ? '🧅' : '🍎'}</span>
+                  <div><div className="text-xs font-semibold text-foreground">{s.source}</div><div className="text-[10px] text-foreground-secondary">{s.crop}</div></div>
+                </div>
+                <div className="text-right">
+                  <div className="text-xs font-mono font-bold text-foreground">{s.price}/Qtl</div>
+                  <span className="text-[10px] text-green-600 font-semibold">Grade {s.quality}</span>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
-        <span className="ml-auto text-[10px] font-mono uppercase tracking-wider text-green-600 font-semibold">🟢 Live · 847 active suppliers</span>
+      </div>
+
+      {/* Supply Chain Photo Card */}
+      <div className="rounded-xl border border-border bg-white overflow-hidden mb-5">
+        <div className="h-36 relative overflow-hidden">
+          <img src="https://images.unsplash.com/photo-1578662996442-48f60103fc96?auto=format&fit=crop&w=1200&q=80" alt="Supply chain" className="w-full h-full object-cover" />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
+          <div className="absolute bottom-4 left-5 text-white">
+            <div className="text-sm font-semibold">Cold Chain Network</div>
+            <div className="text-[11px] text-white/70">Maharashtra · 3 hubs active</div>
+          </div>
+        </div>
+        <div className="p-4 flex items-center justify-between">
+          <div className="flex items-center gap-4">
+            <div className="flex items-center gap-1.5"><TruckIcon className="w-3.5 h-3.5 text-brand-primary" /><span className="text-xs text-foreground-secondary">Fleet: <span className="font-semibold text-green-600">12 vehicles</span></span></div>
+            <div className="flex items-center gap-1.5"><Warehouse className="w-3.5 h-3.5 text-foreground-muted" /><span className="text-xs text-foreground-secondary">Cold storage: <span className="font-semibold text-green-600">Active</span></span></div>
+            <div className="flex items-center gap-1.5"><ShieldCheck className="w-3.5 h-3.5 text-foreground-muted" /><span className="text-xs text-foreground-secondary">Quality: <span className="font-semibold text-green-600">Verified</span></span></div>
+          </div>
+          <button onClick={() => navigate('/buyer/suppliers')} className="text-[11px] text-brand-primary font-semibold hover:underline">More Details →</button>
+        </div>
       </div>
     </DashboardLayout>
   );

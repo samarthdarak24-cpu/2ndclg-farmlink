@@ -13,7 +13,6 @@ const columns = [
     title: 'PLATFORM',
     links: [
       { label: 'Marketplace', to: '/marketplace' },
-      { label: 'AI Insights', to: '/ai-insights' },
       { label: 'Traceability', to: '/traceability' },
       { label: 'How It Works', to: '/how-it-works' },
     ],
@@ -22,9 +21,7 @@ const columns = [
     title: 'FOR FARMERS',
     links: [
       { label: 'Join KisanNexus', to: '/register?role=farmer' },
-      { label: 'My Farm', to: '/farmer/farm' },
-      { label: 'AI Assistant', to: '/farmer/assistant' },
-      { label: 'Market Prices', to: '/ai-insights' },
+      { label: 'Market Prices', to: '/farmer/price' },
     ],
   },
   {

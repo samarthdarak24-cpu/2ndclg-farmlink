@@ -1,0 +1,420 @@
+import React, { useState, useCallback, useEffect, useMemo } from 'react';
+import {
+  Search, Filter, Plus, Package, TrendingUp, Sprout, Eye, Edit3, Trash2,
+  Pause, Copy, ChevronRight, X, Check, AlertCircle, Clock, Leaf,
+  Thermometer, Calendar, ArrowRight, ShoppingCart, Award, BarChart3,
+} from 'lucide-react';
+import { GlassCard } from '../ui/GlassCard';
+import { Loading } from '../ui/Loading';
+import { ErrorState } from '../ui/ErrorState';
+
+import {
+  PRODUCE, PRODUCE_ALERTS, HARVEST_CALENDAR, CROP_IMAGES,
+  type Produce, type ProduceStatus, type ListingStatus,
+} from './produceData';
+
+type StatusFilter = 'ALL' | ProduceStatus;
+type SortBy = 'newest' | 'oldest' | 'highest_qty' | 'lowest_qty' | 'highest_price' | 'nearest_harvest';
+
+const STATUS_CONFIG: Record<ProduceStatus, { label: string; color: string; bg: string }> = {
+  GROWING: { label: 'Growing', color: 'text-green-700', bg: 'bg-green-50 border-green-200' },
+  READY_TO_HARVEST: { label: 'Ready to Harvest', color: 'text-amber-700', bg: 'bg-amber-50 border-amber-200' },
+  HARVESTED: { label: 'Harvested', color: 'text-blue-700', bg: 'bg-blue-50 border-blue-200' },
+  LISTED: { label: 'Listed', color: 'text-emerald-700', bg: 'bg-emerald-50 border-emerald-200' },
+  PARTIALLY_SOLD: { label: 'Partially Sold', color: 'text-violet-700', bg: 'bg-violet-50 border-violet-200' },
+  SOLD: { label: 'Sold', color: 'text-gray-600', bg: 'bg-gray-50 border-gray-200' },
+};
+
+const LISTING_CONFIG: Record<ListingStatus, { label: string; icon: React.ReactNode; color: string }> = {
+  LISTED: { label: 'Listed', icon: <Check className="w-3 h-3" />, color: 'text-emerald-600' },
+  NOT_LISTED: { label: 'Not Listed', icon: <Clock className="w-3 h-3" />, color: 'text-gray-500' },
+  EXPIRING: { label: 'Expiring', icon: <AlertCircle className="w-3 h-3" />, color: 'text-amber-600' },
+  SOLD: { label: 'Sold', icon: <Check className="w-3 h-3" />, color: 'text-blue-600' },
+};
+
+const formatter = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
+const currencyFormatter = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
+
+const SkeletonCard: React.FC = () => (
+  <div className="rounded-2xl border border-[rgba(30,50,30,0.12)] bg-white p-5 animate-pulse">
+    <div className="h-32 bg-[#E7ECE2] rounded-xl mb-4" />
+    <div className="h-4 w-24 bg-[#E7ECE2] rounded mb-2" />
+    <div className="h-3 w-32 bg-[#E7ECE2] rounded mb-3" />
+    <div className="h-6 w-20 bg-[#E7ECE2] rounded" />
+  </div>
+);
+
+export const ProducePage: React.FC = () => {
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [produce, setProduce] = useState<Produce[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  const [sortBy, setSortBy] = useState<SortBy>('newest');
+  const [selectedProduce, setSelectedProduce] = useState<Produce | null>(null);
+  const [showDetail, setShowDetail] = useState(false);
+  const [showAddProduce, setShowAddProduce] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
+
+  const loadProduce = useCallback(async () => {
+    setLoading(true);
+    setError(false);
+    try {
+      await new Promise((r) => setTimeout(r, 600));
+      setProduce(PRODUCE);
+    } catch {
+      setError(true);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { loadProduce(); }, [loadProduce]);
+
+  const stats = useMemo(() => {
+    const totalProduce = produce.reduce((s, p) => s + p.quantity, 0);
+    const available = produce.reduce((s, p) => s + p.availableQuantity, 0);
+    const listed = produce.reduce((s, p) => s + p.listedQuantity, 0);
+    const sold = produce.reduce((s, p) => s + p.soldQuantity, 0);
+    const readyToHarvest = produce.filter((p) => p.status === 'READY_TO_HARVEST').reduce((s, p) => s + p.quantity, 0);
+    const activeListings = produce.filter((p) => p.listingStatus === 'LISTED').length;
+    return { totalProduce, available, listed, sold, readyToHarvest, activeListings };
+  }, [produce]);
+
+  const filteredProduce = useMemo(() => {
+    let result = produce;
+
+    if (statusFilter !== 'ALL') {
+      result = result.filter((p) => p.status === statusFilter);
+    }
+
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      result = result.filter((p) =>
+        p.crop.toLowerCase().includes(q) ||
+        p.variety.toLowerCase().includes(q) ||
+        p.farm.toLowerCase().includes(q)
+      );
+    }
+
+    switch (sortBy) {
+      case 'newest': result = [...result].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()); break;
+      case 'oldest': result = [...result].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()); break;
+      case 'highest_qty': result = [...result].sort((a, b) => b.quantity - a.quantity); break;
+      case 'lowest_qty': result = [...result].sort((a, b) => a.quantity - b.quantity); break;
+      case 'highest_price': result = [...result].sort((a, b) => b.expectedPrice - a.expectedPrice); break;
+      case 'nearest_harvest': result = [...result].sort((a, b) => new Date(a.harvestDate).getTime() - new Date(b.harvestDate).getTime()); break;
+    }
+
+    return result;
+  }, [produce, statusFilter, searchQuery, sortBy]);
+
+  const openDetail = (p: Produce) => { setSelectedProduce(p); setShowDetail(true); };
+  const closeDetail = () => { setShowDetail(false); setSelectedProduce(null); };
+
+  const handleDelete = (id: string) => {
+    setProduce((prev) => prev.filter((p) => p.id !== id));
+    setDeleteConfirm(null);
+    if (selectedProduce?.id === id) closeDetail();
+  };
+
+  if (loading) {
+    return (
+      <div className="space-y-6">
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+          {[1,2,3,4,5,6].map((i) => <SkeletonCard key={i} />)}
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {[1,2,3].map((i) => <SkeletonCard key={i} />)}
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return <ErrorState message="Your produce information is temporarily unavailable." onRetry={loadProduce} />;
+  }
+
+  if (produce.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center py-16 gap-3">
+        <Sprout className="w-10 h-10 text-[#8A938A] opacity-30" />
+        <p className="text-[#687268] text-sm font-medium">No produce added yet</p>
+        <p className="text-[#8A938A] text-xs text-center max-w-xs">Add your crops to start managing inventory and selling to buyers.</p>
+        <button onClick={() => setShowAddProduce(true)} className="mt-2 h-10 px-5 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] flex items-center gap-2">
+          <Plus className="w-4 h-4" /> Add Produce
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-lg font-semibold text-[#18221C]">My Produce</h2>
+          <p className="text-xs text-[#687268]">Manage your crops, inventory, and marketplace listings</p>
+        </div>
+        <button onClick={() => setShowAddProduce(true)} className="h-10 px-4 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] flex items-center gap-2">
+          <Plus className="w-4 h-4" /> Add Produce
+        </button>
+      </div>
+
+      {/* 1. Produce Overview */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <GlassCard className="p-4"><div className="text-xs text-[#687268] mb-1">Total Produce</div><div className="text-lg font-bold text-[#18221C] font-mono">{(stats.totalProduce / 1000).toFixed(1)}t</div></GlassCard>
+        <GlassCard className="p-4"><div className="text-xs text-[#687268] mb-1">Available</div><div className="text-lg font-bold text-emerald-700 font-mono">{(stats.available / 1000).toFixed(1)}t</div></GlassCard>
+        <GlassCard className="p-4"><div className="text-xs text-[#687268] mb-1">Listed</div><div className="text-lg font-bold text-blue-700 font-mono">{(stats.listed / 1000).toFixed(1)}t</div></GlassCard>
+        <GlassCard className="p-4"><div className="text-xs text-[#687268] mb-1">Sold</div><div className="text-lg font-bold text-violet-700 font-mono">{(stats.sold / 1000).toFixed(1)}t</div></GlassCard>
+        <GlassCard className="p-4"><div className="text-xs text-[#687268] mb-1">Ready to Harvest</div><div className="text-lg font-bold text-amber-700 font-mono">{(stats.readyToHarvest / 1000).toFixed(1)}t</div></GlassCard>
+        <GlassCard className="p-4"><div className="text-xs text-[#687268] mb-1">Active Listings</div><div className="text-lg font-bold text-[#18221C] font-mono">{stats.activeListings}</div></GlassCard>
+      </div>
+
+      {/* 11. Produce Alerts */}
+      {PRODUCE_ALERTS.length > 0 && (
+        <div className="space-y-2">
+          {PRODUCE_ALERTS.map((alert) => (
+            <div key={alert.id} className={`rounded-xl border px-4 py-2.5 flex items-center gap-3 text-sm ${
+              alert.type === 'warning' ? 'bg-amber-50 border-amber-200' : 'bg-blue-50 border-blue-200'
+            }`}>
+              {alert.type === 'warning' ? <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" /> : <TrendingUp className="w-4 h-4 text-blue-600 shrink-0" />}
+              <span className="text-[#18221C]">{alert.message}</span>
+              <button onClick={() => { const p = produce.find((x) => x.id === alert.action); if (p) openDetail(p); }} className="ml-auto text-xs text-[#3F6B3F] font-medium hover:underline flex items-center gap-1">
+                View <ChevronRight className="w-3 h-3" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 12. Search & Filter */}
+      <div className="flex flex-col sm:flex-row gap-3">
+        <div className="relative flex-1">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#8A938A]" />
+          <input type="text" placeholder="Search crop or variety..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full pl-10 pr-4 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]" />
+        </div>
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+          className="h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]">
+          <option value="ALL">All Status</option>
+          <option value="GROWING">Growing</option>
+          <option value="READY_TO_HARVEST">Ready to Harvest</option>
+          <option value="HARVESTED">Harvested</option>
+          <option value="LISTED">Listed</option>
+          <option value="PARTIALLY_SOLD">Partially Sold</option>
+          <option value="SOLD">Sold</option>
+        </select>
+        <select value={sortBy} onChange={(e) => setSortBy(e.target.value as SortBy)}
+          className="h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]">
+          <option value="newest">Newest</option>
+          <option value="oldest">Oldest</option>
+          <option value="highest_qty">Highest Quantity</option>
+          <option value="lowest_qty">Lowest Quantity</option>
+          <option value="highest_price">Highest Price</option>
+          <option value="nearest_harvest">Nearest Harvest</option>
+        </select>
+      </div>
+
+      {/* 3. Status Tabs */}
+      <div className="flex gap-2 overflow-x-auto pb-1">
+        {(['ALL', 'GROWING', 'READY_TO_HARVEST', 'HARVESTED', 'LISTED', 'PARTIALLY_SOLD', 'SOLD'] as StatusFilter[]).map((s) => {
+          const count = s === 'ALL' ? produce.length : produce.filter((p) => p.status === s).length;
+          return (
+            <button key={s} onClick={() => setStatusFilter(s)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors ${
+                statusFilter === s ? 'bg-[#3F6B3F] text-white border-[#3F6B3F]' : 'bg-white text-[#687268] border-[rgba(30,50,30,0.12)] hover:border-[#3F6B3F]'
+              }`}>
+              {s === 'ALL' ? 'All' : s === 'READY_TO_HARVEST' ? 'Ready' : s === 'PARTIALLY_SOLD' ? 'Partial' : s.charAt(0) + s.slice(1).toLowerCase()} ({count})
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 2. Produce Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {filteredProduce.length === 0 ? (
+          <div className="col-span-full text-center py-12 text-sm text-[#8A938A]">
+            <Package className="w-8 h-8 mx-auto mb-2 opacity-30" />
+            <p>No matching produce found.</p>
+            <button onClick={() => { setSearchQuery(''); setStatusFilter('ALL'); }} className="mt-2 text-[#3F6B3F] text-xs font-medium hover:underline">Clear Filters</button>
+          </div>
+        ) : filteredProduce.map((p) => (
+          <div key={p.id} className="rounded-2xl border border-[rgba(30,50,30,0.12)] bg-white overflow-hidden hover:shadow-md transition-shadow group">
+            <div className="h-36 bg-[#EEF3E8] relative overflow-hidden">
+              <img src={p.image} alt={p.crop} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+              <div className="absolute top-2 left-2">
+                <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full border ${STATUS_CONFIG[p.status].bg} ${STATUS_CONFIG[p.status].color}`}>
+                  {STATUS_CONFIG[p.status].label}
+                </span>
+              </div>
+              <div className="absolute top-2 right-2">
+                <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full bg-white/90 border border-[rgba(30,50,30,0.1)] ${LISTING_CONFIG[p.listingStatus].color} flex items-center gap-1`}>
+                  {LISTING_CONFIG[p.listingStatus].icon} {LISTING_CONFIG[p.listingStatus].label}
+                </span>
+              </div>
+            </div>
+            <div className="p-4">
+              <div className="flex items-center justify-between mb-1">
+                <h3 className="text-sm font-semibold text-[#18221C]">{p.crop}</h3>
+                <span className="text-xs font-mono text-[#3F6B3F] bg-[#EEF3E8] px-1.5 py-0.5 rounded">{p.quality} Grade</span>
+              </div>
+              <p className="text-xs text-[#687268] mb-3">{p.variety}</p>
+
+              <div className="grid grid-cols-2 gap-2 mb-3">
+                <div><span className="text-[10px] text-[#8A938A] block">Available</span><span className="text-xs font-mono font-medium text-[#18221C]">{formatter.format(p.availableQuantity)} kg</span></div>
+                <div><span className="text-[10px] text-[#8A938A] block">Harvest</span><span className="text-xs font-mono font-medium text-[#18221C]">{p.harvestDate}</span></div>
+              </div>
+
+              {/* 6. Quantity Visualization */}
+              <div className="mb-3">
+                <div className="h-1.5 bg-[#EEF3E8] rounded-full overflow-hidden">
+                  <div className="h-full bg-[#3F6B3F] rounded-full transition-all" style={{ width: `${(p.availableQuantity / p.quantity) * 100}%` }} />
+                </div>
+                <div className="flex justify-between mt-1"><span className="text-[10px] text-[#8A938A]">{Math.round((p.availableQuantity / p.quantity) * 100)}% available</span><span className="text-[10px] text-[#8A938A]">{formatter.format(p.quantity)} kg total</span></div>
+              </div>
+
+              {/* 7. Price Insight */}
+              <div className="flex items-center justify-between mb-3 p-2 rounded-lg bg-[#F5F6EF]">
+                <div><span className="text-[10px] text-[#8A938A] block">Market</span><span className="text-xs font-mono text-[#18221C]">₹{formatter.format(p.marketPrice)}/q</span></div>
+                <ArrowRight className="w-3 h-3 text-[#8A938A]" />
+                <div className="text-right"><span className="text-[10px] text-[#8A938A] block">Your Price</span><span className="text-xs font-mono font-medium text-[#3F6B3F]">₹{formatter.format(p.expectedPrice)}/q</span></div>
+              </div>
+
+              {/* 9. Marketplace Connection */}
+              {p.listingStatus === 'LISTED' && (
+                <div className="flex items-center gap-3 mb-3 text-xs text-[#687268]">
+                  <span className="flex items-center gap-1"><Eye className="w-3 h-3" /> {p.views}</span>
+                  <span className="flex items-center gap-1"><ShoppingCart className="w-3 h-3" /> {p.buyerInterest} buyers</span>
+                  <span className="flex items-center gap-1"><Award className="w-3 h-3" /> ₹{formatter.format(p.bestOffer)}</span>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2">
+                <button onClick={() => openDetail(p)} className="flex-1 h-8 rounded-lg bg-[#3F6B3F] text-white text-xs font-medium hover:bg-[#2d5a3d] flex items-center justify-center gap-1">
+                  <Eye className="w-3 h-3" /> View
+                </button>
+                <button onClick={() => openDetail(p)} className="w-8 h-8 rounded-lg border border-[rgba(30,50,30,0.12)] flex items-center justify-center hover:border-[#3F6B3F]">
+                  <Edit3 className="w-3.5 h-3.5 text-[#687268]" />
+                </button>
+                <button onClick={() => setDeleteConfirm(p.id)} className="w-8 h-8 rounded-lg border border-[rgba(30,50,30,0.12)] flex items-center justify-center hover:border-red-300">
+                  <Trash2 className="w-3.5 h-3.5 text-[#687268]" />
+                </button>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* 10. Harvest Calendar */}
+      <GlassCard className="p-5">
+        <h3 className="text-sm font-semibold text-[#18221C] mb-3 flex items-center gap-2"><Calendar className="w-4 h-4 text-[#3F6B3F]" /> Upcoming Harvests</h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          {HARVEST_CALENDAR.map((h, i) => (
+            <div key={i} className={`rounded-xl border p-3 ${h.status === 'ready' ? 'bg-amber-50 border-amber-200' : 'bg-[#F5F6EF] border-[rgba(30,50,30,0.08)]'}`}>
+              <div className="text-xs font-medium text-[#687268]">{h.date}</div>
+              <div className="text-sm font-semibold text-[#18221C] mt-0.5">{h.crop}</div>
+              <div className="text-xs text-[#687268]">{formatter.format(h.quantity)} kg</div>
+            </div>
+          ))}
+        </div>
+      </GlassCard>
+
+      {/* Delete Confirmation Modal */}
+      {deleteConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30 backdrop-blur-sm" onClick={() => setDeleteConfirm(null)}>
+          <div className="bg-white rounded-2xl shadow-xl p-6 max-w-sm w-full" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-base font-semibold text-[#18221C] mb-2">Remove Produce?</h3>
+            <p className="text-sm text-[#687268] mb-4">Are you sure you want to remove this produce? This action cannot be undone.</p>
+            <div className="flex gap-2">
+              <button onClick={() => setDeleteConfirm(null)} className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C]">Cancel</button>
+              <button onClick={() => handleDelete(deleteConfirm)} className="flex-1 h-10 rounded-xl bg-red-600 text-white text-sm font-medium hover:bg-red-700">Delete</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 5. Produce Detail Modal */}
+      {showDetail && selectedProduce && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30 backdrop-blur-sm" onClick={closeDetail}>
+          <div className="w-full max-w-lg bg-white rounded-3xl shadow-2xl max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="h-44 bg-[#EEF3E8] relative overflow-hidden">
+              <img src={selectedProduce.image} alt={selectedProduce.crop} className="w-full h-full object-cover" />
+              <button onClick={closeDetail} className="absolute top-3 right-3 w-8 h-8 rounded-full bg-white/90 flex items-center justify-center"><X className="w-4 h-4" /></button>
+              <div className="absolute bottom-3 left-3"><span className={`text-xs font-medium px-2.5 py-1 rounded-full border ${STATUS_CONFIG[selectedProduce.status].bg} ${STATUS_CONFIG[selectedProduce.status].color}`}>{STATUS_CONFIG[selectedProduce.status].label}</span></div>
+            </div>
+            <div className="p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <div><h3 className="text-lg font-semibold text-[#18221C]">{selectedProduce.crop}</h3><p className="text-sm text-[#687268]">{selectedProduce.variety}</p></div>
+                <span className="text-xs font-mono text-[#3F6B3F] bg-[#EEF3E8] px-2 py-1 rounded">{selectedProduce.quality} Grade</span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 text-sm">
+                <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-[#687268] block">Available</span><span className="font-mono font-medium text-[#18221C]">{formatter.format(selectedProduce.availableQuantity)} kg</span></div>
+                <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-[#687268] block">Total</span><span className="font-mono font-medium text-[#18221C]">{formatter.format(selectedProduce.quantity)} kg</span></div>
+                <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-[#687268] block">Harvest Date</span><span className="font-mono font-medium text-[#18221C]">{selectedProduce.harvestDate}</span></div>
+                <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-[#687268] block">Quality Score</span><span className="font-mono font-medium text-[#18221C]">{selectedProduce.qualityScore}/100</span></div>
+              </div>
+
+              <div>
+                <div className="h-2 bg-[#EEF3E8] rounded-full overflow-hidden mb-1"><div className="h-full bg-[#3F6B3F] rounded-full" style={{ width: `${(selectedProduce.availableQuantity / selectedProduce.quantity) * 100}%` }} /></div>
+                <div className="flex justify-between text-xs text-[#687268]"><span>{Math.round((selectedProduce.availableQuantity / selectedProduce.quantity) * 100)}% Available</span><span>Listed: {formatter.format(selectedProduce.listedQuantity)} kg · Sold: {formatter.format(selectedProduce.soldQuantity)} kg</span></div>
+              </div>
+
+              <div className="rounded-xl bg-[#F5F6EF] p-3 space-y-1.5 text-sm">
+                <div className="flex justify-between"><span className="text-[#687268]">Market Price</span><span className="font-mono text-[#18221C]">₹{formatter.format(selectedProduce.marketPrice)}/q</span></div>
+                <div className="flex justify-between"><span className="text-[#687268]">Your Price</span><span className="font-mono text-[#3F6B3F]">₹{formatter.format(selectedProduce.expectedPrice)}/q</span></div>
+                <div className="flex justify-between"><span className="text-[#687268]">Min Price</span><span className="font-mono text-[#18221C]">₹{formatter.format(selectedProduce.minPrice)}/q</span></div>
+              </div>
+
+              {selectedProduce.listingStatus === 'LISTED' && (
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="p-2 rounded-lg bg-[#F5F6EF]"><div className="text-xs text-[#687268]">Views</div><div className="text-sm font-semibold text-[#18221C]">{selectedProduce.views}</div></div>
+                  <div className="p-2 rounded-lg bg-[#F5F6EF]"><div className="text-xs text-[#687268]">Buyers</div><div className="text-sm font-semibold text-[#18221C]">{selectedProduce.buyerInterest}</div></div>
+                  <div className="p-2 rounded-lg bg-[#F5F6EF]"><div className="text-xs text-[#687268]">Best Offer</div><div className="text-sm font-semibold text-[#3F6B3F]">₹{formatter.format(selectedProduce.bestOffer)}</div></div>
+                </div>
+              )}
+
+              <div className="flex gap-2">
+                <button onClick={() => { closeDetail(); window.location.href = '/farmer/quality-verify'; }} className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C] hover:border-[#3F6B3F]">Quality Verify</button>
+                <button onClick={() => { closeDetail(); window.location.href = '/marketplace'; }} className="flex-1 h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d]">View Marketplace</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 4. Add Produce Modal */}
+      {showAddProduce && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30 backdrop-blur-sm" onClick={() => setShowAddProduce(false)}>
+          <div className="w-full max-w-lg bg-white rounded-3xl shadow-2xl max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between p-5 border-b border-[rgba(30,50,30,0.08)]">
+              <h3 className="text-base font-semibold text-[#18221C]">Add Produce</h3>
+              <button onClick={() => setShowAddProduce(false)} className="w-8 h-8 rounded-full bg-[#F5F6EF] flex items-center justify-center"><X className="w-4 h-4" /></button>
+            </div>
+            <div className="p-5 space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div><label className="text-xs text-[#687268] block mb-1">Crop</label><select className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]"><option>Tomato</option><option>Onion</option><option>Wheat</option><option>Pomegranate</option><option>Potato</option><option>Soybean</option><option>Cotton</option><option>Grapes</option></select></div>
+                <div><label className="text-xs text-[#687268] block mb-1">Variety</label><input placeholder="e.g. Hybrid Roma" className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]" /></div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div><label className="text-xs text-[#687268] block mb-1">Total Quantity (kg)</label><input type="number" placeholder="2500" className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]" /></div>
+                <div><label className="text-xs text-[#687268] block mb-1">Harvest Date</label><input type="date" className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]" /></div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div><label className="text-xs text-[#687268] block mb-1">Quality Grade</label><select className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]"><option>A</option><option>B</option><option>C</option></select></div>
+                <div><label className="text-xs text-[#687268] block mb-1">Expected Price (₹/q)</label><input type="number" placeholder="2800" className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]" /></div>
+              </div>
+              <div className="rounded-xl bg-[#EEF3E8] p-3 text-xs text-[#3F6B3F] flex items-center gap-2"><BarChart3 className="w-4 h-4 shrink-0" /> AI suggested price: ₹2,750–₹2,850/q based on current Nashik mandi rates.</div>
+              <div><label className="text-xs text-[#687268] block mb-1">Listing</label><div className="flex gap-2"><button className="flex-1 h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium">List on Marketplace</button><button className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C]">Keep Private</button></div></div>
+              <div className="flex gap-2">
+                <button onClick={() => setShowAddProduce(false)} className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C]">Save Draft</button>
+                <button onClick={() => setShowAddProduce(false)} className="flex-1 h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d]">Publish Produce</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

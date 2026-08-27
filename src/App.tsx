@@ -15,11 +15,16 @@ import {
   MarketplacePage, AIInsightsPage, HowItWorksPage, AboutPage,
   TraceabilityPage, FarmersPage, BuyersPage, FpoPage, ContactPage,
 } from './pages/ContentPages';
+import { AdminDashboard } from './pages/Dashboards';
 import {
-  FarmerDashboard, FpoDashboard, BuyerDashboard, AdminDashboard,
-} from './pages/Dashboards';
+  FarmerAnalyticsDashboard,
+  FpoAnalyticsDashboard,
+  BuyerAnalyticsDashboard,
+} from './components/dashboard/analyticsConfigs';
 import { DashboardPlaceholder, DemandForecastPage } from './pages/DashboardPlaceholder';
 import { FarmerPages, FpoPages, BuyerPages, AdminPages } from './pages/DashboardPages';
+import { AuthProvider } from './system/AuthContext';
+import { LoginPage } from './pages/LoginPage';
 
 const ScrollToTop: React.FC = () => {
   const { pathname, state } = useLocation();
@@ -51,24 +56,20 @@ const subRoutes: Record<string, { seg: string; label: string }[]> = {
     { seg: 'marketplace', label: 'Marketplace' }, { seg: 'farm', label: 'My Farm' },
     { seg: 'produce', label: 'Produce' }, { seg: 'orders', label: 'Orders' },
     { seg: 'ai-insights', label: 'AI Insights' }, { seg: 'demand', label: 'Demand Forecast' },
-    { seg: 'price', label: 'Price Prediction' }, { seg: 'quality', label: 'Quality Check' },
+    { seg: 'price', label: 'Price Prediction' }, { seg: 'quality-verify', label: 'Quality Verify' },
     { seg: 'traceability', label: 'Traceability' }, { seg: 'payments', label: 'Payments' },
     { seg: 'schemes', label: 'Schemes' }, { seg: 'assistant', label: 'AI Assistant' },
-    { seg: 'settings', label: 'Settings' }, { seg: 'blockchain', label: 'Blockchain' },
+    { seg: 'settings', label: 'Settings' },
   ],
   fpo: [
     { seg: 'farmers', label: 'Farmers' }, { seg: 'produce', label: 'Produce' },
-    { seg: 'aggregation', label: 'Aggregation' }, { seg: 'inventory', label: 'Inventory' },
+    { seg: 'stock-hub', label: 'Stock Hub' },
     { seg: 'orders', label: 'Orders' }, { seg: 'buyers', label: 'Buyers' },
-    { seg: 'procurement', label: 'Procurement' }, { seg: 'logistics', label: 'Logistics' },
-    { seg: 'analytics', label: 'Analytics' }, { seg: 'blockchain', label: 'Blockchain' },
+    { seg: 'analytics', label: 'Analytics' },
   ],
   buyer: [
     { seg: 'marketplace', label: 'Marketplace' }, { seg: 'orders', label: 'Orders' },
-    { seg: 'suppliers', label: 'Suppliers' }, { seg: 'bulk-procurement', label: 'Bulk Procurement' },
-    { seg: 'recurring-orders', label: 'Recurring Orders' }, { seg: 'ai-recommendations', label: 'AI Recommendations' },
-    { seg: 'traceability', label: 'Traceability' }, { seg: 'mandi', label: 'Live Mandi' },
-    { seg: 'blockchain', label: 'Blockchain' },
+    { seg: 'suppliers', label: 'Suppliers' }, { seg: 'procurement', label: 'Procurement Hub' },
   ],
   admin: [
     { seg: 'users', label: 'Users' }, { seg: 'farmers', label: 'Farmers' },
@@ -98,17 +99,19 @@ export const App: React.FC = () => {
   const [loaderComplete, setLoaderComplete] = useState(false);
 
   return (
-    <AppProvider>
-      <Router>
-        {!loaderComplete && <InitialLoader onComplete={() => setLoaderComplete(true)} />}
-        {loaderComplete && (
-          <SystemProvider>
-            <ScrollToTop />
-            <AppContent />
-          </SystemProvider>
-        )}
-      </Router>
-    </AppProvider>
+    <AuthProvider>
+      <AppProvider>
+        <Router>
+          {!loaderComplete && <InitialLoader onComplete={() => setLoaderComplete(true)} />}
+          {loaderComplete && (
+            <SystemProvider>
+              <ScrollToTop />
+              <AppContent />
+            </SystemProvider>
+          )}
+        </Router>
+      </AppProvider>
+    </AuthProvider>
   );
 };
 
@@ -124,24 +127,21 @@ export const AppContent: React.FC = () => {
       marketplace: <FarmerPages.Marketplace />,
       farm: <FarmerPages.Farm />, produce: <FarmerPages.Produce />, orders: <FarmerPages.Orders />,
       'ai-insights': <FarmerPages.AIInsights />, demand: <FarmerPages.Demand />,
-      price: <FarmerPages.Price />, quality: <FarmerPages.Quality />,
+      price: <FarmerPages.Price />, 'quality-verify': <FarmerPages.Quality />,
       traceability: <FarmerPages.Traceability />, payments: <FarmerPages.Payments />,
       schemes: <FarmerPages.Schemes />, assistant: <FarmerPages.Assistant />,
       settings: <FarmerPages.Settings />,
-      blockchain: <FarmerPages.Blockchain />,
     },
     fpo: {
-      farmers: <FpoPages.Farmers />, produce: <FpoPages.Produce />, aggregation: <FpoPages.Aggregation />,
-      inventory: <FpoPages.Inventory />, orders: <FpoPages.Orders />, buyers: <FpoPages.Buyers />,
-      procurement: <FpoPages.Procurement />, logistics: <FpoPages.Logistics />, analytics: <FpoPages.Analytics />,
+      farmers: <FpoPages.Farmers />, produce: <FpoPages.Produce />, 
+      'stock-hub': <FpoPages.Aggregation />,
+      orders: <FpoPages.Orders />, buyers: <FpoPages.Buyers />,
+      analytics: <FpoPages.Analytics />,
       schemes: <FpoPages.Schemes />, assistant: <FpoPages.Assistant />,
-      blockchain: <FpoPages.Blockchain />,
     },
     buyer: {
       marketplace: <BuyerPages.Marketplace />, orders: <BuyerPages.Orders />, suppliers: <BuyerPages.Suppliers />,
-      'bulk-procurement': <BuyerPages.BulkProcurement />, 'recurring-orders': <BuyerPages.RecurringOrders />,
-      'ai-recommendations': <BuyerPages.AI />, traceability: <BuyerPages.Traceability />,
-      mandi: <BuyerPages.MarketPrices />, blockchain: <BuyerPages.Blockchain />,
+      procurement: <BuyerPages.Procurement />,
     },
     admin: {
       users: <AdminPages.Users />, farmers: <AdminPages.Farmers />,
@@ -177,14 +177,15 @@ export const AppContent: React.FC = () => {
           <Route path="/buyers" element={<BuyersPage />} />
           <Route path="/fpo" element={<FpoPage />} />
           <Route path="/contact" element={<ContactPage />} />
+          <Route path="/login" element={<LoginPage />} />
 
           <Route path="/login" element={<CompleteLoginPage />} />
           <Route path="/register" element={<CompleteRegisterPage />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
 
-          <Route path="/farmer/dashboard" element={<FarmerDashboard />} />
-          <Route path="/fpo/dashboard" element={<FpoDashboard />} />
-          <Route path="/buyer/dashboard" element={<BuyerDashboard />} />
+          <Route path="/farmer/dashboard" element={<FarmerAnalyticsDashboard />} />
+          <Route path="/fpo/dashboard" element={<FpoAnalyticsDashboard />} />
+          <Route path="/buyer/dashboard" element={<BuyerAnalyticsDashboard />} />
           <Route path="/admin/dashboard" element={<AdminDashboard />} />
 
           {placeholderRoutes}

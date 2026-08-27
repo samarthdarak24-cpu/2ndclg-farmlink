@@ -99,7 +99,7 @@ export const CropQualityPage: React.FC = () => {
   return (
     <DashboardLayout role="farmer">
       <div className="flex items-end justify-between mb-6">
-        <div><h1 className="font-display font-bold text-2xl text-foreground">AI Quality Scanner</h1><p className="text-foreground-secondary text-sm">Crop quality detection & blockchain certification</p></div>
+        <div><h1 className="font-display font-bold text-2xl text-foreground">Quality Verify</h1><p className="text-foreground-secondary text-sm">AI-powered crop quality detection & blockchain certification</p></div>
       </div>
       <div className="mb-6 flex items-center justify-between">
         <div className="flex gap-3">
@@ -177,8 +177,8 @@ export const CropQualityPage: React.FC = () => {
               <div className="w-24 h-24 bg-brand-sage/10 rounded-3xl flex items-center justify-center mx-auto mb-6">
                 <Camera size={48} className="text-brand-deep" />
               </div>
-              <h2 className="text-2xl font-black text-foreground mb-2">AI Quality Scanner</h2>
-              <p className="text-foreground-secondary text-sm mb-8">Upload crop images for instant quality analysis & blockchain certification</p>
+              <h2 className="text-2xl font-black text-foreground mb-2">Quality Verify Scanner</h2>
+              <p className="text-foreground-secondary text-sm mb-8">Upload crop images for instant AI quality analysis & blockchain certification</p>
 
               <div className="space-y-4 text-left mb-8">
                 <div>

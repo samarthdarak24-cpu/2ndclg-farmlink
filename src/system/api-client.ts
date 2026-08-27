@@ -1,0 +1,224 @@
+// Frontend API Service Layer
+// Connects to KisanNexus backend API
+
+const API_BASE = 'http://localhost:3001/api';
+
+// Get auth token from localStorage
+function getToken(): string | null {
+  return localStorage.getItem('kisanexus_token');
+}
+
+// Set auth token
+function setToken(token: string) {
+  localStorage.setItem('kisanexus_token', token);
+}
+
+// Clear auth token
+function clearToken() {
+  localStorage.removeItem('kisanexus_token');
+  localStorage.removeItem('kisanexus_user');
+}
+
+// Generic fetch wrapper
+async function apiFetch<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  const token = getToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string>),
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const res = await fetch(`${API_BASE}${endpoint}`, { ...options, headers });
+  
+  if (res.status === 401) {
+    clearToken();
+    window.location.href = '/login';
+    throw new Error('Session expired');
+  }
+  
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Request failed');
+  return data as T;
+}
+
+// ============ AUTH ============
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  avatar?: string;
+}
+
+export async function login(email: string, password: string): Promise<{ token: string; user: AuthUser }> {
+  const data = await apiFetch<{ token: string; user: AuthUser }>('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email, password }),
+  });
+  setToken(data.token);
+  localStorage.setItem('kisanexus_user', JSON.stringify(data.user));
+  return data;
+}
+
+export async function register(name: string, email: string, password: string, role: string, phone?: string): Promise<{ token: string; user: AuthUser }> {
+  const data = await apiFetch<{ token: string; user: AuthUser }>('/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({ name, email, password, role, phone }),
+  });
+  setToken(data.token);
+  localStorage.setItem('kisanexus_user', JSON.stringify(data.user));
+  return data;
+}
+
+export function logout() {
+  clearToken();
+}
+
+export function getCurrentUser(): AuthUser | null {
+  const stored = localStorage.getItem('kisanexus_user');
+  return stored ? JSON.parse(stored) : null;
+}
+
+export function isAuthenticated(): boolean {
+  return !!getToken();
+}
+
+// ============ DASHBOARD ============
+
+export async function getDashboardStats() {
+  return apiFetch<any>('/dashboard');
+}
+
+// ============ MARKETPLACE ============
+
+export async function getListings(params?: { crop?: string; location?: string; page?: number; limit?: number }) {
+  const qs = new URLSearchParams();
+  if (params?.crop) qs.set('crop', params.crop);
+  if (params?.location) qs.set('location', params.location);
+  if (params?.page) qs.set('page', String(params.page));
+  if (params?.limit) qs.set('limit', String(params.limit));
+  return apiFetch<any>(`/marketplace/listings?${qs}`);
+}
+
+export async function getListing(id: string) {
+  return apiFetch<any>(`/marketplace/listings/${id}`);
+}
+
+export async function createListing(data: any) {
+  return apiFetch<any>('/marketplace/listings', { method: 'POST', body: JSON.stringify(data) });
+}
+
+export async function updateListing(id: string, data: any) {
+  return apiFetch<any>(`/marketplace/listings/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
+}
+
+export async function deleteListing(id: string) {
+  return apiFetch<any>(`/marketplace/listings/${id}`, { method: 'DELETE' });
+}
+
+// ============ ORDERS ============
+
+export async function getOrders(params?: { status?: string; page?: number }) {
+  const qs = new URLSearchParams();
+  if (params?.status) qs.set('status', params.status);
+  if (params?.page) qs.set('page', String(params.page));
+  return apiFetch<any>(`/orders?${qs}`);
+}
+
+export async function getOrder(id: string) {
+  return apiFetch<any>(`/orders/${id}`);
+}
+
+export async function createOrder(data: any) {
+  return apiFetch<any>('/orders', { method: 'POST', body: JSON.stringify(data) });
+}
+
+export async function updateOrderStatus(id: string, status: string) {
+  return apiFetch<any>(`/orders/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
+}
+
+// ============ PAYMENTS ============
+
+export async function getPayments() {
+  return apiFetch<any>('/payments');
+}
+
+export async function updatePaymentStatus(id: string, status: string) {
+  return apiFetch<any>(`/payments/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
+}
+
+// ============ QUALITY ============
+
+export async function analyzeQuality(data: { imageUrl: string; cropId: string; cropName: string; listingId?: string }) {
+  return apiFetch<any>('/quality/analyze', { method: 'POST', body: JSON.stringify(data) });
+}
+
+export async function getQualityScans() {
+  return apiFetch<any>('/quality/scans');
+}
+
+export async function getCertificate(certNumber: string) {
+  return apiFetch<any>(`/quality/certificates/${certNumber}`);
+}
+
+// ============ MARKET / MANDI ============
+
+export async function getMarkets() {
+  return apiFetch<any>('/mandi/markets');
+}
+
+export async function getMarketPrices(params?: { crop?: string; market?: string }) {
+  const qs = new URLSearchParams();
+  if (params?.crop) qs.set('crop', params.crop);
+  if (params?.market) qs.set('market', params.market);
+  return apiFetch<any>(`/mandi/prices?${qs}`);
+}
+
+export async function getPriceHistory(cropId: string, marketId: string, days?: number) {
+  return apiFetch<any>(`/mandi/prices/history?cropId=${cropId}&marketId=${marketId}&days=${days || 30}`);
+}
+
+// ============ AI ============
+
+export async function getDemandForecast(crop: string) {
+  return apiFetch<any>(`/ai/demand-forecast?crop=${encodeURIComponent(crop)}`);
+}
+
+export async function getPricePrediction(crop: string, currentPrice: number) {
+  return apiFetch<any>(`/ai/price-prediction?crop=${encodeURIComponent(crop)}&currentPrice=${currentPrice}`);
+}
+
+export async function getAIInsights() {
+  return apiFetch<any>('/ai/insights');
+}
+
+// ============ NOTIFICATIONS ============
+
+export async function getNotifications() {
+  return apiFetch<any>('/notifications');
+}
+
+export async function markNotificationRead(id: string) {
+  return apiFetch<any>(`/notifications/${id}/read`, { method: 'PATCH' });
+}
+
+export async function markAllNotificationsRead() {
+  return apiFetch<any>('/notifications/read-all', { method: 'PATCH' });
+}
+
+// ============ CROPS & PRODUCE ============
+
+export async function getCrops() {
+  return apiFetch<any>('/crops');
+}
+
+export async function getProduce() {
+  return apiFetch<any>('/produce');
+}
+
+export async function addProduce(data: any) {
+  return apiFetch<any>('/produce', { method: 'POST', body: JSON.stringify(data) });
+}
+
+export { apiFetch };

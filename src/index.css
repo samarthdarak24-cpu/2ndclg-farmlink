@@ -200,3 +200,16 @@ body {
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; }
 }
+
+/* ===================== Analytics Dashboard gauge ===================== */
+.gauge-band {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  width: 82px;
+  height: 82px;
+  border-top: 15px solid rgba(30, 50, 30, 0.18);
+  border-right: 15px solid rgba(30, 50, 30, 0.10);
+  border-top-right-radius: 9999px;
+  transform-origin: bottom left;
+}

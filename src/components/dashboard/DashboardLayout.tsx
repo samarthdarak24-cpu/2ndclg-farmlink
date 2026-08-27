@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  LayoutDashboard, ShoppingBag, Sprout, Package, FileText, BrainCircuit, TrendingUp,
-  BadgeDollarSign, QrCode, CreditCard, Landmark, MessageSquare, Settings, Users,
+  LayoutDashboard, ShoppingBag, Sprout, Package, FileText, TrendingUp,
+  BadgeDollarSign, CreditCard, Landmark, MessageSquare, Settings, Users,
   Layers, Boxes, Truck, BarChart3, Bell, Search, LogOut, ChevronRight,
   Shield, TrendingDown, MapPin, Sun, CheckCircle, BellOff, X
 } from 'lucide-react';
@@ -14,32 +14,20 @@ const navByRole: Record<string, { label: string; icon: React.ElementType; to: st
   farmer: [
     { label: 'Dashboard', icon: LayoutDashboard, to: '/farmer/dashboard' },
     { label: 'Marketplace', icon: ShoppingBag, to: '/farmer/marketplace' },
-    { label: 'My Farm', icon: Sprout, to: '/farmer/farm' },
-    { label: 'Produce', icon: Package, to: '/farmer/produce' },
-    { label: 'Orders', icon: FileText, to: '/farmer/orders' },
-    { label: 'AI Insights', icon: BrainCircuit, to: '/farmer/ai-insights' },
-    { label: 'Demand Forecast', icon: TrendingUp, to: '/farmer/demand' },
     { label: 'Live Mandi', icon: TrendingDown, to: '/farmer/price' },
-    { label: 'Quality Check', icon: Shield, to: '/farmer/quality' },
-    { label: 'Traceability', icon: QrCode, to: '/farmer/traceability' },
-    { label: 'Blockchain', icon: Shield, to: '/farmer/blockchain' },
+    { label: 'Produce', icon: Package, to: '/farmer/produce' },
+    { label: 'Quality Verify', icon: Shield, to: '/farmer/quality-verify' },
+    { label: 'Orders', icon: FileText, to: '/farmer/orders' },
     { label: 'Payments', icon: CreditCard, to: '/farmer/payments' },
-    { label: 'Schemes', icon: Landmark, to: '/farmer/schemes' },
-    { label: 'AI Assistant', icon: MessageSquare, to: '/farmer/assistant' },
-    { label: 'Settings', icon: Settings, to: '/farmer/settings' },
   ],
   fpo: [
     { label: 'Dashboard', icon: LayoutDashboard, to: '/fpo/dashboard' },
     { label: 'Farmers', icon: Users, to: '/fpo/farmers' },
     { label: 'Produce', icon: Package, to: '/fpo/produce' },
-    { label: 'Aggregation', icon: Layers, to: '/fpo/aggregation' },
-    { label: 'Inventory', icon: Boxes, to: '/fpo/inventory' },
+    { label: 'Stock Hub', icon: Boxes, to: '/fpo/stock-hub' },
     { label: 'Orders', icon: FileText, to: '/fpo/orders' },
     { label: 'Buyers', icon: ShoppingBag, to: '/fpo/buyers' },
-    { label: 'Procurement', icon: TrendingUp, to: '/fpo/procurement' },
-    { label: 'Logistics', icon: Truck, to: '/fpo/logistics' },
     { label: 'Analytics', icon: BarChart3, to: '/fpo/analytics' },
-    { label: 'Blockchain', icon: Shield, to: '/fpo/blockchain' },
   ],
   buyer: [
     { label: 'Dashboard', icon: LayoutDashboard, to: '/buyer/dashboard' },
@@ -48,10 +36,6 @@ const navByRole: Record<string, { label: string; icon: React.ElementType; to: st
     { label: 'Suppliers', icon: Users, to: '/buyer/suppliers' },
     { label: 'Bulk Procurement', icon: Layers, to: '/buyer/bulk-procurement' },
     { label: 'Recurring Orders', icon: Package, to: '/buyer/recurring-orders' },
-    { label: 'AI Recommendations', icon: BrainCircuit, to: '/buyer/ai-recommendations' },
-    { label: 'Traceability', icon: QrCode, to: '/buyer/traceability' },
-    { label: 'Live Mandi', icon: TrendingDown, to: '/buyer/mandi' },
-    { label: 'Blockchain', icon: Shield, to: '/buyer/blockchain' },
   ],
   admin: [
     { label: 'Dashboard', icon: LayoutDashboard, to: '/admin/dashboard' },

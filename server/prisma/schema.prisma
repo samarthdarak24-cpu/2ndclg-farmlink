@@ -1,45 +1,35 @@
+// KisanNexus Database Schema
+// SQLite for development, easily swappable to PostgreSQL for production
+
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider = "sqlite"
+  url      = "file:./dev.db"
 }
 
-// ============================================================
-// AUTH & USERS
-// ============================================================
+// ============ USERS & AUTH ============
 
 model User {
-  id            String    @id @default(uuid())
-  name          String
-  email         String    @unique
-  phone         String?
-  passwordHash  String
-  role          Role
-  status        UserStatus @default(ACTIVE)
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  id        String   @id @default(cuid())
+  name      String
+  email     String   @unique
+  phone     String?
+  password  String   // bcrypt hashed
+  role      Role     @default(FARMER)
+  avatar    String?
+  language  String   @default("en")
+  status    UserStatus @default(ACTIVE)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  farmerProfile  FarmerProfile?
-  fpo           Fpo?
-  buyerProfile  BuyerProfile?
-  ordersAsBuyer Order[]        @relation("BuyerOrders")
-  ordersAsSeller Order[]        @relation("SellerOrders")
-  paymentsBuyer Payment[]        @relation("PaymentBuyer")
-  paymentsSeller Payment[]       @relation("PaymentSeller")
-  reviewsFrom   Review[]        @relation("ReviewFrom")
-  reviewsTo     Review[]        @relation("ReviewTo")
+  // Relations
+  farmerProfile FarmerProfile?
   notifications Notification[]
-  messagesSent  Message[]       @relation("MessageFrom")
-  messagesRecv  Message[]       @relation("MessageTo")
-  aiConversations AIConversation[]
-  demandForecasts DemandForecast[]
-  pricePredictions PricePrediction[]
-  qualityChecks QualityCheck[]
-
-  @@map("users")
+  sentMessages  Message[] @relation("SentMessages")
+  receivedMessages Message[] @relation("ReceivedMessages")
 }
 
 enum Role {
@@ -53,200 +43,95 @@ enum UserStatus {
   ACTIVE
   PENDING
   SUSPENDED
-  REJECTED
 }
 
-// ============================================================
-// FARMER PROFILE & FARMS
-// ============================================================
+// ============ FARMER ============
 
 model FarmerProfile {
-  id                 String   @id @default(uuid())
-  userId             String   @unique
-  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  code               String   @unique  // e.g. "FRM-001"
-  village            String?
-  district           String?
-  state             String?
-  pincode           String?
-  preferredLanguage  String   @default("en")
+  id       String   @id @default(cuid())
+  userId   String   @unique
+  farmerId String   @unique // e.g. F102
+  village  String
+  district String
+  state    String
+  pincode  String?
+  totalLandArea Float
+  landUnit String   @default("acres")
   verificationStatus VerificationStatus @default(PENDING)
-  verifiedAt         DateTime?
-  aadhaarLast4      String?
-  bankAccountNumber String?
-  bankIfsc          String?
-  bankName          String?
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  farms        Farm[]
-  produce      Produce[]
-  fpoMemberships FpoFarmer[]
-
-  @@map("farmer_profiles")
+  user   User    @relation(fields: [userId], references: [id])
+  farms  Farm[]
+  listings ProduceListing[]
+  qualityScans QualityScan[]
+  orders Order[] @relation("FarmerOrders")
+  payments Payment[] @relation("FarmerPayments")
+  tasks FarmTask[]
+  aiInsights AIInsight[]
 }
 
 enum VerificationStatus {
-  PENDING
   VERIFIED
+  PENDING
   REJECTED
 }
 
 model Farm {
-  id             String   @id @default(uuid())
-  farmerId       String
-  farmer         FarmerProfile @relation(fields: [farmerId], references: [id], onDelete: Cascade)
-  name           String?
-  location       String?
-  village        String?
-  district       String?
-  state          String?
-  pincode       String?
-  latitude       Float?
-  longitude      Float?
-  totalAcreage   Float    @default(0)
-  soilType       String?
+  id          String  @id @default(cuid())
+  farmerId    String
+  name        String
+  location    String
+  totalArea   Float
+  soilType    String?
   irrigationType String?
-  waterSource    String?
-  organicCertified Boolean @default(false)
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  latitude    Float?
+  longitude   Float?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
-  farmCrops FarmCrop[]
-  produce   Produce[]
-
-  @@map("farms")
+  farmer FarmerProfile @relation(fields: [farmerId], references: [id])
+  plots  FarmPlot[]
 }
 
-model FarmCrop {
-  id             String   @id @default(uuid())
-  farmId         String
-  farm           Farm    @relation(fields: [farmId], references: [id], onDelete: Cascade)
-  cropName       String
-  variety        String?
-  acreage        Float
-  season         String?
-  expectedYield  Float?
-  actualYield   Float?
-  isActive       Boolean  @default(true)
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+model FarmPlot {
+  id          String   @id @default(cuid())
+  farmId      String
+  name        String
+  area        Float
+  cropId      String?
+  plantingDate DateTime?
+  expectedHarvestDate DateTime?
+  expectedYield Float?
+  healthStatus HealthStatus @default(HEALTHY)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
-  @@map("farm_crops")
+  farm Farm @relation(fields: [farmId], references: [id])
 }
 
-// ============================================================
-// FPO
-// ============================================================
-
-model Fpo {
-  id           String   @id @default(uuid())
-  userId       String   @unique
-  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name         String
-  code         String   @unique
-  registrationNumber String?
-  location     String?
-  district     String?
-  state        String?
-  pincode      String?
-  contactPerson String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
-
-  farmers   FpoFarmer[]
-  orders    Order[]    @relation("FpoOrders")
-  inventory Inventory[]
-  aggregationBatches AggregationBatch[]
-
-  @@map("fpos")
+enum HealthStatus {
+  HEALTHY
+  ATTENTION
+  CRITICAL
+  EXCELLENT
 }
 
-model FpoFarmer {
-  id        String   @id @default(uuid())
-  fpoId     String
-  farmerId  String
-  fpo       Fpo    @relation(fields: [fpoId], references: [id], onDelete: Cascade)
-  farmer    FarmerProfile @relation(fields: [farmerId], references: [id], onDelete: Cascade)
-  joinedAt  DateTime @default(now())
-
-  @@unique([fpoId, farmerId])
-  @@map("fpo_farmers")
-}
-
-model BuyerProfile {
-  id            String   @id @default(uuid())
-  userId        String   @unique
-  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  businessName  String?
-  businessType  String?
-  gstin         String?
-  address       String?
-  district      String?
-  state         String?
-  pincode       String?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-
-  @@map("buyer_profiles")
-}
-
-// ============================================================
-// CROPS & PRODUCE
-// ============================================================
+// ============ CROPS & LISTINGS ============
 
 model Crop {
-  id       String @id @default(uuid())
+  id       String @id @default(cuid())
   name     String @unique
-  category String
   variety  String?
+  category String
+  unit     String @default("qtl")
 
-  produce Produce[]
+  listings ProduceListing[]
   marketPrices MarketPrice[]
-  aggregationBatches AggregationBatch[]
-  inventories Inventory[]
-  pricePredictions PricePrediction[]
-
-  @@map("crops")
+  orders OrderItem[]
 }
 
-model Produce {
-  id               String   @id @default(uuid())
-  farmerId         String
-  farmer          FarmerProfile @relation(fields: [farmerId], references: [id], onDelete: Cascade)
-  farmId          String?
-  farm            Farm?    @relation(fields: [farmId], references: [id])
-  cropId          String
-  crop            Crop     @relation(fields: [cropId], references: [id])
-  cropName        String
-  variety         String?
-  quantity        Float    // total quantity in KG
-  availableQuantity Float  // current available
-  unit            String   @default("KG")
-  qualityGrade    String?
-  qualityScore    Int?
-  expectedPrice   Float?
-  minimumPrice    Float?
-  harvestDate    DateTime?
-  availableFrom  DateTime?
-  location       String?
-  description     String?
-  images          String[] @default([])
-  status         ProduceStatus @default(DRAFT)
-  publishedAt    DateTime?
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
-
-  orderItems   OrderItem[]
-  qualityChecks QualityCheck[]
-  traceabilityBatches TraceabilityBatch[]
-  aggregationItems AggregationItem[]
-  marketplaceListing MarketplaceListing?
-
-  @@map("produce")
-}
-
-enum ProduceStatus {
+enum ListingStatus {
   DRAFT
   ACTIVE
   RESERVED
@@ -255,166 +140,139 @@ enum ProduceStatus {
   CANCELLED
 }
 
-// ============================================================
-// MARKETPLACE
-// ============================================================
+model ProduceListing {
+  id          String   @id @default(cuid())
+  farmerId    String
+  fpoId       String?
+  cropId      String
+  cropName    String
+  quantity    Float
+  availableQuantity Float
+  unit        String   @default("qtl")
+  expectedPrice Float
+  minimumOrderQuantity Float @default(1)
+  qualityGrade String
+  qualityScore Float?
+  status      ListingStatus @default(DRAFT)
+  harvestDate String?
+  location    String
+  description String?
+  images      String   @default("[]") // JSON array of URLs
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
-model MarketplaceListing {
-  id              String   @id @default(uuid())
-  produceId       String   @unique
-  produce         Produce  @relation(fields: [produceId], references: [id], onDelete: Cascade)
-  title           String?
-  description     String?
-  requiredQuantity Float?
-  qualityRequired String?
-  expectedPrice   Float?
-  deliveryLocation String?
-  deliveryDate    DateTime?
-  expiresAt      DateTime?
-  status         MarketplaceListingStatus @default(ACTIVE)
-  viewCount       Int      @default(0)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
-
-  offers FarmerOffer[]
-
-  @@map("marketplace_listings")
+  farmer FarmerProfile @relation(fields: [farmerId], references: [id])
+  crop   Crop          @relation(fields: [cropId], references: [id])
+  orderItems OrderItem[]
+  qualityScans QualityScan[]
 }
 
-enum MarketplaceListingStatus {
-  ACTIVE
-  FILLED
-  EXPIRED
-  CANCELLED
+// ============ MARKET & PRICES ============
+
+model Market {
+  id       String @id @default(cuid())
+  name     String
+  location String
+  district String
+  state    String
+
+  prices MarketPrice[]
 }
 
-model FarmerOffer {
-  id              String   @id @default(uuid())
-  listingId       String
-  listing         MarketplaceListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
-  farmerId        String
-  produceId       String?
-  quantity        Float
-  pricePerUnit    Float
-  totalAmount     Float
-  message         String?
-  status          FarmerOfferStatus @default(PENDING)
-  validUntil      DateTime?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+model MarketPrice {
+  id         String   @id @default(cuid())
+  marketId   String
+  cropId     String
+  date       DateTime @default(now())
+  minPrice   Float
+  maxPrice   Float
+  modalPrice Float
+  unit       String   @default("qtl")
 
-  @@map("farmer_offers")
+  market Market @relation(fields: [marketId], references: [id])
+  crop   Crop   @relation(fields: [cropId], references: [id])
+
+  @@index([cropId])
+  @@index([date])
+  @@index([marketId])
+  @@index([marketId, cropId])
 }
 
-enum FarmerOfferStatus {
-  PENDING
-  ACCEPTED
-  REJECTED
-  WITHDRAWN
-  EXPIRED
-}
+// ============ BUYERS & ORDERS ============
 
-// ============================================================
-// ORDERS
-// ============================================================
+model Buyer {
+  id           String   @id @default(cuid())
+  companyName  String
+  contactPerson String
+  email        String   @unique
+  phone        String
+  location     String
+  district     String
+  state        String
+  verificationStatus VerificationStatus @default(VERIFIED)
+  rating       Float    @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
-model Order {
-  id               String   @id @default(uuid())
-  buyerId          String
-  buyer            User     @relation("BuyerOrders", fields: [buyerId], references: [id])
-  sellerId         String
-  seller           User     @relation("SellerOrders", fields: [sellerId], references: [id])
-  sellerType       SellerType
-  fpoId           String?
-  fpo             Fpo?     @relation("FpoOrders", fields: [fpoId], references: [id])
-  status          OrderStatus @default(PENDING)
-  totalAmount     Float
-  deliveryLocation String
-  deliveryAddress String?
-  expectedDelivery DateTime?
-  actualDelivery  DateTime?
-  notes           String?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
-
-  items         OrderItem[]
-  statusHistory OrderStatusHistory[]
-  shipment      Shipment?
-  payments      Payment[]
-
-  @@map("orders")
-}
-
-enum SellerType {
-  FARMER
-  FPO
+  orders Order[]
 }
 
 enum OrderStatus {
   PENDING
-  ACCEPTED
-  REJECTED
   CONFIRMED
   PROCESSING
-  PACKED
-  READY_FOR_PICKUP
+  READY_FOR_DISPATCH
   SHIPPED
   DELIVERED
-  COMPLETED
   CANCELLED
 }
 
-model OrderItem {
-  id         String  @id @default(uuid())
-  orderId    String
-  order      Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  produceId  String
-  produce    Produce @relation(fields: [produceId], references: [id])
-  quantity   Float
-  pricePerUnit Float
-  subtotal   Float
-  createdAt  DateTime @default(now())
+model Order {
+  id          String   @id @default(cuid())
+  orderNumber String   @unique
+  buyerId     String
+  farmerId    String
+  status      OrderStatus @default(PENDING)
+  subtotal    Float
+  transportCost Float  @default(0)
+  totalAmount Float
+  paymentStatus PaymentStatus @default(PENDING)
+  deliveryDate String?
+  shippingAddress String?
+  notes       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
-  @@map("order_items")
+  buyer      Buyer      @relation(fields: [buyerId], references: [id])
+  farmer     FarmerProfile @relation("FarmerOrders", fields: [farmerId], references: [id])
+  items      OrderItem[]
+  payment    Payment?
+  timeline   OrderTimeline[]
+  notifications Notification[]
 }
 
-model OrderStatusHistory {
-  id        String   @id @default(uuid())
+model OrderItem {
+  id         String @id @default(cuid())
+  orderId    String
+  listingId  String?
+  cropId     String
+  quantity   Float
+  pricePerUnit Float
+  total      Float
+
+  order    Order          @relation(fields: [orderId], references: [id])
+  listing  ProduceListing? @relation(fields: [listingId], references: [id])
+  crop     Crop           @relation(fields: [cropId], references: [id])
+}
+
+model OrderTimeline {
+  id        String   @id @default(cuid())
   orderId   String
-  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  fromStatus OrderStatus?
-  toStatus  OrderStatus
+  status    OrderStatus
   note      String?
   createdAt DateTime @default(now())
 
-  @@map("order_status_history")
-}
-
-// ============================================================
-// PAYMENTS
-// ============================================================
-
-model Payment {
-  id            String   @id @default(uuid())
-  orderId       String
-  order         Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  buyerId       String
-  buyer         User     @relation("PaymentBuyer", fields: [buyerId], references: [id])
-  sellerId      String
-  seller        User     @relation("PaymentSeller", fields: [sellerId], references: [id])
-  amount        Float
-  gateway       String   @default("ESCROW")
-  gatewayTxnId  String?
-  status        PaymentStatus @default(PENDING)
-  method        String?
-  paidAt        DateTime?
-  failedAt     DateTime?
-  refundedAt   DateTime?
-  failureReason String?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-
-  @@map("payments")
+  order Order @relation(fields: [orderId], references: [id])
 }
 
 enum PaymentStatus {
@@ -423,430 +281,200 @@ enum PaymentStatus {
   PAID
   FAILED
   REFUNDED
-  PARTIALLY_REFUNDED
 }
 
-// ============================================================
-// INVENTORY
-// ============================================================
+model Payment {
+  id            String   @id @default(cuid())
+  orderId       String   @unique
+  farmerId      String
+  amount        Float
+  method        PaymentMethod @default(UPI)
+  status        PaymentStatus @default(PENDING)
+  transactionId String?
+  paidAt        DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
-model Inventory {
-  id          String   @id @default(uuid())
-  fpoId       String
-  fpo         Fpo     @relation(fields: [fpoId], references: [id], onDelete: Cascade)
+  order  Order          @relation(fields: [orderId], references: [id])
+  farmer FarmerProfile  @relation("FarmerPayments", fields: [farmerId], references: [id])
+  notifications Notification[]
+}
+
+enum PaymentMethod {
+  UPI
+  BANK_TRANSFER
+  CASH
+  CHEQUE
+}
+
+// ============ QUALITY ============
+
+model QualityScan {
+  id          String   @id @default(cuid())
+  farmerId    String
+  listingId   String?
   cropId      String
-  crop        Crop    @relation(fields: [cropId], references: [id])
-  cropName    String
-  available   Float   @default(0)
-  reserved    Float   @default(0)
-  sold        Float   @default(0)
-  damaged     Float   @default(0)
+  imageUrl    String
+  status      QualityScanStatus @default(PROCESSING)
+  overallScore Float?
+  grade       String?
+  confidence  Float?
+  createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  @@unique([fpoId, cropId])
-  @@map("inventory")
+  farmer  FarmerProfile @relation(fields: [farmerId], references: [id])
+  listing ProduceListing? @relation(fields: [listingId], references: [id])
+  result  QualityResult?
+  certificate QualityCertificate?
 }
 
-// ============================================================
-// LOGISTICS / SHIPMENTS
-// ============================================================
-
-model Shipment {
-  id               String   @id @default(uuid())
-  orderId          String   @unique
-  order            Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  pickupLocation   String
-  deliveryLocation String
-  trackingNumber   String?
-  carrier          String?
-  status           ShipmentStatus @default(PENDING)
-  estimatedDelivery DateTime?
-  actualDelivery   DateTime?
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
-
-  events ShipmentEvent[]
-
-  @@map("shipments")
-}
-
-enum ShipmentStatus {
-  PENDING
-  PICKUP_SCHEDULED
-  PICKED_UP
-  IN_TRANSIT
-  OUT_FOR_DELIVERY
-  DELIVERED
-  RETURNED
-  FAILED
-}
-
-model ShipmentEvent {
-  id         String   @id @default(uuid())
-  shipmentId String
-  shipment   Shipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
-  status    ShipmentStatus
-  location  String?
-  notes     String?
-  createdAt DateTime @default(now())
-
-  @@map("shipment_events")
-}
-
-// ============================================================
-// TRACEABILITY
-// ============================================================
-
-model TraceabilityBatch {
-  id          String   @id @default(uuid())
-  produceId   String
-  produce     Produce  @relation(fields: [produceId], references: [id])
-  farmerId    String
-  fpoId       String?
-  orderId     String?
-  batchCode   String   @unique  // e.g. "KNX-TMT-2026-01000"
-  qrCode      String?  @unique
-  harvestDate DateTime?
-  origin      String?
-  destination String?
-  qualityId   String?
-  createdAt   DateTime @default(now())
-
-  events TraceabilityEvent[]
-
-  @@map("traceability_batches")
-}
-
-model TraceabilityEvent {
-  id          String       @id @default(uuid())
-  batchId     String
-  batch       TraceabilityBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
-  eventType   TraceEvent
-  location    String?
-  description String?
-  actor       String?
-  metadata    Json?
-  timestamp   DateTime     @default(now())
-
-  @@map("traceability_events")
-}
-
-enum TraceEvent {
-  FARM_REGISTRATION
-  CULTIVATION
-  HARVESTED
-  QUALITY_CHECK
-  AGGREGATED
-  LISTED
-  ORDERED
-  PACKED
-  PICKED_UP
-  IN_TRANSIT
-  DELIVERED
-  COMPLETED
-}
-
-// ============================================================
-// QUALITY CHECKS
-// ============================================================
-
-model QualityCheck {
-  id           String   @id @default(uuid())
-  produceId    String
-  produce      Produce  @relation(fields: [produceId], references: [id], onDelete: Cascade)
-  farmerId     String
-  farmer       User     @relation(fields: [farmerId], references: [id])
-  imageUrl     String
-  qualityScore Int
-  grade        String
-  color        String?
-  size         String?
-  damage       String?
-  defects      String?
-  freshness    String?
-  confidence   Float?
-  modelVersion String?
-  status       QualityCheckStatus @default(PENDING)
-  completedAt  DateTime?
-  createdAt    DateTime @default(now())
-
-  @@map("quality_checks")
-}
-
-enum QualityCheckStatus {
-  PENDING
+enum QualityScanStatus {
+  UPLOADED
   PROCESSING
   COMPLETED
   FAILED
 }
 
-// ============================================================
-// AI SERVICES
-// ============================================================
+model QualityResult {
+  id          String @id @default(cuid())
+  scanId      String @unique
+  appearance  Float
+  color       Float
+  size        Float
+  damage      Float
+  freshness   Float
+  issues      String @default("[]") // JSON array
+  recommendation String
+
+  scan QualityScan @relation(fields: [scanId], references: [id])
+}
+
+model QualityCertificate {
+  id                String   @id @default(cuid())
+  scanId            String   @unique
+  certificateNumber String   @unique
+  verificationHash  String   @unique
+  status            String   @default("VALID")
+  issuedAt          DateTime @default(now())
+
+  scan QualityScan @relation(fields: [scanId], references: [id])
+}
+
+// ============ AI & INSIGHTS ============
+
+model AIInsight {
+  id          String   @id @default(cuid())
+  farmerId    String?
+  type        InsightType
+  title       String
+  description String
+  recommendation String?
+  confidence  Float?
+  createdAt   DateTime @default(now())
+
+  farmer FarmerProfile? @relation(fields: [farmerId], references: [id])
+}
+
+enum InsightType {
+  DEMAND
+  PRICE
+  QUALITY
+  HARVEST
+  MARKET
+  GENERAL
+}
 
 model DemandForecast {
-  id              String   @id @default(uuid())
-  farmerId        String
-  farmer          User     @relation(fields: [farmerId], references: [id])
-  cropName       String
-  region         String?
-  currentDemand  Int
-  predictedDemand Int
-  percentageChange Float
-  forecastPeriod String?
-  confidence     Float?
-  historyData    Json?
-  modelVersion  String?
-  createdAt      DateTime @default(now())
-
-  @@map("demand_forecasts")
+  id              String   @id @default(cuid())
+  cropId          String
+  marketId        String?
+  forecastDate    DateTime
+  predictedDemand String
+  confidence      Float
+  trend           String   // "UP", "DOWN", "STABLE"
+  createdAt       DateTime @default(now())
 }
 
 model PricePrediction {
-  id               String   @id @default(uuid())
-  farmerId         String
-  farmer           User     @relation(fields: [farmerId], references: [id])
-  cropId           String?
-  crop             Crop?    @relation(fields: [cropId], references: [id])
-  cropName         String
-  region           String?
-  currentPrice    Float?
-  predictedPrice  Float
-  minPrice        Float?
-  maxPrice        Float?
-  confidence      Float?
-  priceTrend      String?
-  modelVersion   String?
-  inputData       Json?
-  createdAt       DateTime @default(now())
-
-  @@map("price_predictions")
+  id            String   @id @default(cuid())
+  cropId        String
+  marketId      String?
+  forecastDate  DateTime
+  predictedPrice Float
+  minPrice      Float
+  maxPrice      Float
+  confidence    Float
+  createdAt     DateTime @default(now())
 }
 
-// ============================================================
-// GOVERNMENT SCHEMES
-// ============================================================
-
-model GovernmentScheme {
-  id               String   @id @default(uuid())
-  name             String
-  description      String
-  eligibility      String
-  benefits         String
-  deadline         String?
-  applicationProcess String?
-  requiredDocuments String?
-  officialSource   String?
-  websiteUrl       String?
-  state            String?
-  crop             String?
-  targetRole       SchemeTarget
-  isActive         Boolean  @default(true)
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
-
-  @@map("government_schemes")
-}
-
-enum SchemeTarget {
-  FARMER
-  FPO
-  BUYER
-  STATE
-  CROP
-  ALL
-}
-
-// ============================================================
-// MARKET PRICES
-// ============================================================
-
-model MarketPrice {
-  id       String   @id @default(uuid())
-  cropId   String
-  crop     Crop     @relation(fields: [cropId], references: [id])
-  cropName String
-  region   String
-  mandi    String
-  price    Float
-  unit     String   @default("KG")
-  date     DateTime @default(now())
-
-  @@index([cropId, date])
-  @@map("market_prices")
-}
-
-// ============================================================
-// REVIEWS
-// ============================================================
-
-model Review {
-  id         String   @id @default(uuid())
-  orderId    String
-  fromUserId String
-  fromUser   User     @relation("ReviewFrom", fields: [fromUserId], references: [id])
-  toUserId   String
-  toUser     User     @relation("ReviewTo", fields: [toUserId], references: [id])
-  toRole     Role
-  category   ReviewCategory
-  rating     Int      // 1-5
-  comment    String?
-  createdAt  DateTime @default(now())
-
-  @@unique([orderId, fromUserId])
-  @@map("reviews")
-}
-
-enum ReviewCategory {
-  PRODUCT_QUALITY
-  ACCURACY
-  COMMUNICATION
-  DELIVERY
-  RELIABILITY
-  OVERALL
-}
-
-// ============================================================
-// NOTIFICATIONS
-// ============================================================
+// ============ NOTIFICATIONS & TASKS ============
 
 model Notification {
-  id        String   @id @default(uuid())
+  id        String   @id @default(cuid())
   userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  type      NotificationType
   title     String
   message   String
-  data      Json?
+  type      NotificationType @default(SYSTEM)
   read      Boolean  @default(false)
-  readAt    DateTime?
+  linkTo    String?
+  metadata  String?  // JSON
   createdAt DateTime @default(now())
 
-  @@index([userId, read, createdAt])
-  @@map("notifications")
+  user    User     @relation(fields: [userId], references: [id])
+  orderId String?
+  order   Order?   @relation(fields: [orderId], references: [id])
+  paymentId String?
+  payment Payment? @relation(fields: [paymentId], references: [id])
 }
 
 enum NotificationType {
-  NEW_ORDER
-  ORDER_ACCEPTED
-  ORDER_REJECTED
-  ORDER_SHIPPED
-  ORDER_DELIVERED
-  ORDER_COMPLETED
-  ORDER_CANCELLED
-  PAYMENT_RECEIVED
-  PAYMENT_PENDING
-  PAYMENT_FAILED
-  QUALITY_CHECK_DONE
-  DEMAND_ALERT
-  PRICE_ALERT
-  MARKETPLACE_INTEREST
-  SCHEME_DEADLINE
-  TRACEABILITY_UPDATE
-  FARMER_JOINED_FPO
-  BULK_ORDER
-  INVENTORY_LOW
-  SUPPLIER_MATCH
-  SYSTEM
-}
-
-// ============================================================
-// AI ASSISTANT
-// ============================================================
-
-model AIConversation {
-  id        String   @id @default(uuid())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  role      Role
-  title     String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  messages AIMessage[]
-
-  @@map("ai_conversations")
-}
-
-model AIMessage {
-  id            String   @id @default(uuid())
-  conversationId String
-  conversation  AIConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  role          AIRole
-  content       String
-  metadata      Json?
-  createdAt     DateTime @default(now())
-
-  @@map("ai_messages")
-}
-
-enum AIRole {
-  USER
+  ORDER
+  PAYMENT
+  MARKET
+  QUALITY
   AI
   SYSTEM
 }
 
-// ============================================================
-// AGGREGATION
-// ============================================================
+model FarmTask {
+  id          String   @id @default(cuid())
+  farmerId    String
+  title       String
+  description String?
+  dueDate     DateTime?
+  priority    TaskPriority @default(MEDIUM)
+  status      TaskStatus @default(PENDING)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
-model AggregationBatch {
-  id           String   @id @default(uuid())
-  fpoId        String
-  fpo          Fpo      @relation(fields: [fpoId], references: [id])
-  cropId       String
-  crop         Crop     @relation(fields: [cropId], references: [id])
-  cropName     String
-  totalQuantity Float
-  qualityGrade String?
-  status       AggregationBatchStatus @default(OPEN)
-  listingId    String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
-
-  items AggregationItem[]
-
-  @@map("aggregation_batches")
+  farmer FarmerProfile @relation(fields: [farmerId], references: [id])
 }
 
-enum AggregationBatchStatus {
-  OPEN
-  LISTED
-  PARTIAL
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum TaskStatus {
+  PENDING
+  IN_PROGRESS
   COMPLETED
   CANCELLED
 }
 
-model AggregationItem {
-  id          String   @id @default(uuid())
-  batchId     String
-  batch       AggregationBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
-  farmerId    String
-  produceId   String?
-  produce     Produce? @relation(fields: [produceId], references: [id])
-  quantity    Float
-  qualityGrade String?
-  pricePerKg  Float?
-  createdAt   DateTime @default(now())
-
-  @@map("aggregation_items")
-}
-
-// ============================================================
-// MESSAGES
-// ============================================================
+// ============ MESSAGES ============
 
 model Message {
-  id         String   @id @default(uuid())
+  id         String   @id @default(cuid())
   fromUserId String
-  fromUser   User     @relation("MessageFrom", fields: [fromUserId], references: [id])
   toUserId   String
-  toUser     User     @relation("MessageTo", fields: [toUserId], references: [id])
-  text       String
+  subject    String?
+  body       String
   read       Boolean  @default(false)
-  readAt     DateTime?
   createdAt  DateTime @default(now())
 
-  @@index([toUserId, read, createdAt])
-  @@map("messages")
+  fromUser User @relation("SentMessages", fields: [fromUserId], references: [id])
+  toUser   User @relation("ReceivedMessages", fields: [toUserId], references: [id])
 }
