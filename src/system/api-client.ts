@@ -28,17 +28,31 @@ async function apiFetch<T>(endpoint: string, options: RequestInit = {}): Promise
   };
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const res = await fetch(`${API_BASE}${endpoint}`, { ...options, headers });
-  
-  if (res.status === 401) {
-    clearToken();
-    window.location.href = '/login';
-    throw new Error('Session expired');
+  try {
+    const res = await fetch(`${API_BASE}${endpoint}`, { ...options, headers });
+
+    if (res.status === 401) {
+      clearToken();
+      window.location.href = '/login';
+      throw new Error('Session expired');
+    }
+
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Request failed');
+    return data as T;
+  } catch (err: any) {
+    if (err.message === 'Session expired') throw err;
+    try {
+      const { fallbackDispatcher } = await import('./fallbackDispatcher');
+      const method = options.method || 'GET';
+      const body = options.body ? JSON.parse(options.body as string) : undefined;
+      const result = await fallbackDispatcher(method, endpoint, body);
+      if (result.success) return result as T;
+      throw new Error(result.message || 'Request failed');
+    } catch {
+      throw err;
+    }
   }
-  
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Request failed');
-  return data as T;
 }
 
 // ============ AUTH ============
@@ -51,10 +65,10 @@ export interface AuthUser {
   avatar?: string;
 }
 
-export async function login(email: string, password: string): Promise<{ token: string; user: AuthUser }> {
+export async function login(email: string, password: string, role?: string): Promise<{ token: string; user: AuthUser }> {
   const data = await apiFetch<{ token: string; user: AuthUser }>('/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, password, role }),
   });
   setToken(data.token);
   localStorage.setItem('kisanexus_user', JSON.stringify(data.user));
@@ -115,6 +129,37 @@ export async function updateListing(id: string, data: any) {
 
 export async function deleteListing(id: string) {
   return apiFetch<any>(`/marketplace/listings/${id}`, { method: 'DELETE' });
+}
+
+// ============ FARMER PROFILE ============
+
+export interface FarmerProfile {
+  id: string;
+  userId: string;
+  village: string;
+  district: string;
+  state: string;
+  pincode: string;
+  preferredLanguage: string;
+  bankAccountNumber?: string;
+  bankIfsc?: string;
+  bankName?: string;
+  user: {
+    id: string;
+    name: string;
+    email: string;
+    phone: string;
+    status: string;
+    createdAt: string;
+  };
+}
+
+export async function getFarmerProfile() {
+  return apiFetch<any>('/farmer/profile');
+}
+
+export async function updateFarmerProfile(data: Partial<FarmerProfile>) {
+  return apiFetch<any>('/farmer/profile', { method: 'PUT', body: JSON.stringify(data) });
 }
 
 // ============ ORDERS ============
@@ -219,6 +264,63 @@ export async function getProduce() {
 
 export async function addProduce(data: any) {
   return apiFetch<any>('/produce', { method: 'POST', body: JSON.stringify(data) });
+}
+
+// ============ FPO PROFILE ============
+
+export interface FpoProfile {
+  id: string;
+  userId: string;
+  name: string;
+  contactPerson: string;
+  address: string;
+  district: string;
+  state: string;
+  pincode: string;
+  user: {
+    id: string;
+    name: string;
+    email: string;
+    phone: string;
+    status: string;
+  };
+}
+
+export async function getFpoProfile() {
+  return apiFetch<any>('/fpo/profile');
+}
+
+export async function updateFpoProfile(data: Partial<FpoProfile>) {
+  return apiFetch<any>('/fpo/profile', { method: 'PUT', body: JSON.stringify(data) });
+}
+
+// ============ BUYER PROFILE ============
+
+export interface BuyerProfile {
+  id: string;
+  userId: string;
+  businessName: string;
+  businessType: string;
+  gstin: string;
+  address: string;
+  district: string;
+  state: string;
+  pincode: string;
+  user: {
+    id: string;
+    name: string;
+    email: string;
+    phone: string;
+    status: string;
+  };
+}
+
+export async function getBuyerProfile() {
+  return apiFetch<any>('/buyer/profile');
+}
+
+export async function updateBuyerProfile(data: Partial<BuyerProfile>) {
+  return apiFetch<any>('/buyer/profile', { method: 'PUT', body: JSON.stringify(data) });
 }
 
 export { apiFetch };

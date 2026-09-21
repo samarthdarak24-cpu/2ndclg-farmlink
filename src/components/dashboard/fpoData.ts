@@ -78,6 +78,9 @@ export interface Payment {
   status: 'Pending' | 'Completed' | 'Processing' | 'Overdue';
   date: string;
   description: string;
+  deliveryStatus: 'PENDING' | 'SHIPPED' | 'DELIVERED' | 'CONFIRMED';
+  escrowStatus: 'NONE' | 'HELD' | 'RELEASED' | 'REFUNDED';
+  blockchainHash: string;
 }
 
 export interface QualityScan {
@@ -231,18 +234,18 @@ export const FPO_ORDERS: FpoOrder[] = [
 
 // Payments
 export const FPO_PAYMENTS: Payment[] = [
-  { id: 'PAY-FPO-001', type: 'received', orderId: 'ORD-FPO-307', buyer: 'FreshMart Foods', amount: 30400, status: 'Completed', date: '2026-08-22', description: 'Payment for Potato delivery' },
-  { id: 'PAY-FPO-002', type: 'received', orderId: 'ORD-FPO-308', buyer: 'AgroTrade India', amount: 87000, status: 'Completed', date: '2026-08-19', description: 'Payment for Tomato delivery' },
-  { id: 'PAY-FPO-003', type: 'received', orderId: 'ORD-FPO-304', buyer: 'Nashik Agro Mart', amount: 192000, status: 'Completed', date: '2026-08-25', description: 'Advance for Onion order' },
-  { id: 'PAY-FPO-004', type: 'received', orderId: 'ORD-FPO-303', buyer: 'GreenBasket', amount: 138000, status: 'Completed', date: '2026-08-26', description: 'Full payment for Pomegranate' },
-  { id: 'PAY-FPO-005', type: 'receivable', orderId: 'ORD-FPO-301', buyer: 'FreshMart Foods', amount: 142500, status: 'Pending', date: '2026-08-30', description: 'Pending for Tomato order' },
-  { id: 'PAY-FPO-006', type: 'receivable', orderId: 'ORD-FPO-302', buyer: 'AgroTrade India', amount: 187200, status: 'Pending', date: '2026-09-02', description: 'Balance for Wheat order' },
-  { id: 'PAY-FPO-007', type: 'receivable', orderId: 'ORD-FPO-305', buyer: 'Spice Garden', amount: 158400, status: 'Pending', date: '2026-09-01', description: 'Pending for Grapes order' },
-  { id: 'PAY-FPO-008', type: 'farmer_settlement', orderId: 'ORD-FPO-307', farmer: 'Hanumant Gaikwad', amount: 28000, status: 'Completed', date: '2026-08-23', description: 'Settlement for Potato supply' },
-  { id: 'PAY-FPO-009', type: 'farmer_settlement', orderId: 'ORD-FPO-308', farmer: 'Suresh Patil', amount: 82000, status: 'Completed', date: '2026-08-20', description: 'Settlement for Tomato supply' },
-  { id: 'PAY-FPO-010', type: 'farmer_settlement', orderId: 'ORD-FPO-304', farmer: 'Ramesh Kale', amount: 45000, status: 'Processing', date: '2026-08-27', description: 'Settlement for Onion supply' },
-  { id: 'PAY-FPO-011', type: 'platform_fee', orderId: 'ORD-FPO-303', amount: 2760, status: 'Completed', date: '2026-08-26', description: 'Platform fee for Pomegranate order' },
-  { id: 'PAY-FPO-012', type: 'platform_fee', orderId: 'ORD-FPO-307', amount: 608, status: 'Completed', date: '2026-08-22', description: 'Platform fee for Potato order' },
+  { id: 'PAY-FPO-001', type: 'received', orderId: 'ORD-FPO-307', buyer: 'FreshMart Foods', amount: 30400, status: 'Completed', date: '2026-08-22', description: 'Payment for Potato delivery', deliveryStatus: 'DELIVERED', escrowStatus: 'RELEASED', blockchainHash: '0x7f9e3d2a1b4c6e8f0a2d4b6c8e0f2a4d6b8c0e2f' },
+  { id: 'PAY-FPO-002', type: 'received', orderId: 'ORD-FPO-308', buyer: 'AgroTrade India', amount: 87000, status: 'Completed', date: '2026-08-19', description: 'Payment for Tomato delivery', deliveryStatus: 'DELIVERED', escrowStatus: 'RELEASED', blockchainHash: '0x3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c' },
+  { id: 'PAY-FPO-003', type: 'received', orderId: 'ORD-FPO-304', buyer: 'Nashik Agro Mart', amount: 192000, status: 'Completed', date: '2026-08-25', description: 'Advance for Onion order', deliveryStatus: 'DELIVERED', escrowStatus: 'RELEASED', blockchainHash: '0x5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c' },
+  { id: 'PAY-FPO-004', type: 'received', orderId: 'ORD-FPO-303', buyer: 'GreenBasket', amount: 138000, status: 'Completed', date: '2026-08-26', description: 'Full payment for Pomegranate', deliveryStatus: 'DELIVERED', escrowStatus: 'RELEASED', blockchainHash: '0x2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f' },
+  { id: 'PAY-FPO-005', type: 'receivable', orderId: 'ORD-FPO-301', buyer: 'FreshMart Foods', amount: 142500, status: 'Pending', date: '2026-08-30', description: 'Pending for Tomato order', deliveryStatus: 'PENDING', escrowStatus: 'NONE', blockchainHash: '' },
+  { id: 'PAY-FPO-006', type: 'receivable', orderId: 'ORD-FPO-302', buyer: 'AgroTrade India', amount: 187200, status: 'Pending', date: '2026-09-02', description: 'Balance for Wheat order', deliveryStatus: 'PENDING', escrowStatus: 'NONE', blockchainHash: '' },
+  { id: 'PAY-FPO-007', type: 'receivable', orderId: 'ORD-FPO-305', buyer: 'Spice Garden', amount: 158400, status: 'Pending', date: '2026-09-01', description: 'Pending for Grapes order', deliveryStatus: 'PENDING', escrowStatus: 'NONE', blockchainHash: '' },
+  { id: 'PAY-FPO-008', type: 'farmer_settlement', orderId: 'ORD-FPO-307', farmer: 'Hanumant Gaikwad', amount: 28000, status: 'Completed', date: '2026-08-23', description: 'Settlement for Potato supply', deliveryStatus: 'DELIVERED', escrowStatus: 'RELEASED', blockchainHash: '0x8c0e2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a4c6e' },
+  { id: 'PAY-FPO-009', type: 'farmer_settlement', orderId: 'ORD-FPO-308', farmer: 'Suresh Patil', amount: 82000, status: 'Completed', date: '2026-08-20', description: 'Settlement for Tomato supply', deliveryStatus: 'DELIVERED', escrowStatus: 'RELEASED', blockchainHash: '0x9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d' },
+  { id: 'PAY-FPO-010', type: 'farmer_settlement', orderId: 'ORD-FPO-304', farmer: 'Ramesh Kale', amount: 45000, status: 'Processing', date: '2026-08-27', description: 'Settlement for Onion supply', deliveryStatus: 'SHIPPED', escrowStatus: 'HELD', blockchainHash: '0x1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d' },
+  { id: 'PAY-FPO-011', type: 'platform_fee', orderId: 'ORD-FPO-303', amount: 2760, status: 'Completed', date: '2026-08-26', description: 'Platform fee for Pomegranate order', deliveryStatus: 'DELIVERED', escrowStatus: 'RELEASED', blockchainHash: '0x4e6b8d0f2a4c6e8a0c2e4b6d8f0a2c4e6b8d0f2a' },
+  { id: 'PAY-FPO-012', type: 'platform_fee', orderId: 'ORD-FPO-307', amount: 608, status: 'Completed', date: '2026-08-22', description: 'Platform fee for Potato order', deliveryStatus: 'DELIVERED', escrowStatus: 'RELEASED', blockchainHash: '0x6d8f0a2c4e6b8d0f2a4c6e8a0c2e4b6d8f0a2c4e' },
 ];
 
 // Quality Scans

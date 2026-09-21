@@ -11,6 +11,7 @@ export interface User {
   phone: string;
   role: Role;
   status: 'ACTIVE' | 'PENDING';
+  avatar?: string;
   createdAt: string;
 }
 
@@ -63,10 +64,12 @@ export interface ProduceListing {
   fpoId?: string;
   cropId: string;
   cropName: string;
+  variety?: string;
   quantity: number;
   availableQuantity: number;
   unit: string;
-  expectedPrice: number;
+  expectedPrice: number;   // asking price per quintal
+  minimumPrice?: number;   // floor price below which the seller will not trade
   location: string;
   harvestDate: string;
   qualityGrade: string;
@@ -81,38 +84,57 @@ export interface ProduceListing {
 export interface QualityAssessment {
   id: string;
   produceId: string;
-  imageUrl: string;
-  qualityScore: number;
   grade: string;
-  color: string;
-  size: string;
-  damage: string;
-  confidence: number;
-  modelVersion: string;
+  // CV image-scan outputs. Auto-certifications raised without an image omit these.
+  imageUrl?: string;
+  qualityScore?: number;
+  color?: string;
+  size?: string;
+  damage?: string;
+  confidence?: number;
+  modelVersion?: string;
+  crop?: string;
+  variety?: string;
+  certificateId?: string;
+  blockchainHash?: string;
+  // Detailed metrics emitted by the automatic quality-certification scan.
+  score?: number;
+  colorQuality?: number;
+  sizeUniformity?: number;
+  freshnessScore?: number;
+  defects?: string[];
+  damagePercent?: number;
+  recommendations?: string[];
+  producedAt?: string;
 }
 
 export type OrderStatus =
-  | 'PENDING' | 'ACCEPTED' | 'PROCESSING' | 'READY_FOR_PICKUP'
+  | 'PENDING' | 'ACCEPTED' | 'CONFIRMED' | 'PROCESSING' | 'READY_FOR_PICKUP'
   | 'SHIPPED' | 'DELIVERED' | 'CANCELLED';
 
 export interface OrderItem {
-  id: string;
-  orderId: string;
+  // id / orderId are server-assigned; demo fixtures omit them.
+  id?: string;
+  orderId?: string;
   produceId: string;
+  produce?: string;
+  cropName?: string;
   quantity: number;
-  price: number;
-  subtotal: number;
+  price?: number;
+  subtotal?: number;
 }
 
 export interface Order {
   id: string;
   buyerId: string;
+  buyerName?: string;
   sellerId: string;
   sellerType: 'FARMER' | 'FPO';
   status: OrderStatus;
   totalAmount: number;
   deliveryLocation: string;
   createdAt: string;
+  deliveredAt?: string;
   items: OrderItem[];
 }
 
@@ -136,6 +158,7 @@ export interface Payment {
   status: PaymentStatus;
   method: string;
   paidAt?: string;
+  createdAt?: string;
 }
 
 export interface AggregationBatch {
@@ -166,6 +189,8 @@ export interface Inventory {
   reserved: number;
   sold: number;
   damaged: number;
+  avgGrade?: string | number;
+  pricePerKg?: number;
 }
 
 export type ShipmentStatus =
@@ -182,8 +207,8 @@ export interface Shipment {
 }
 
 export type TraceEvent =
-  | 'HARVESTED' | 'QUALITY_CHECKED' | 'AGGREGATED' | 'ORDERED'
-  | 'PACKED' | 'PICKED_UP' | 'IN_TRANSIT' | 'DELIVERED';
+  | 'HARVESTED' | 'QUALITY_CHECKED' | 'AGGREGATED' | 'ORDERED' | 'LISTED'
+  | 'PACKED' | 'PICKED_UP' | 'IN_TRANSIT' | 'SHIPPED' | 'DELIVERED';
 
 export interface TraceabilityBatch {
   id: string;
@@ -311,4 +336,92 @@ export interface Message {
   text: string;
   createdAt: string;
   read: boolean;
+}
+
+// ============================================================================
+// ESCROW PAYMENTS — secured funds state machine
+// INITIATED → HELD → DELIVERY_VERIFIED → RELEASED
+//                                      → REFUNDED
+//                    DISPUTED → REFUNDED / RELEASED
+// ============================================================================
+export type EscrowStatus =
+  | 'INITIATED' | 'HELD' | 'DELIVERY_VERIFIED' | 'RELEASED' | 'REFUNDED' | 'DISPUTED';
+
+export type EscrowAction =
+  | 'ESCROW_INITIATED' | 'FUNDS_HELD' | 'DELIVERY_VERIFIED'
+  | 'FUNDS_RELEASED' | 'FUNDS_REFUNDED' | 'DISPUTE_RAISED';
+
+export interface EscrowAuditLog {
+  id: string;
+  escrowId: string;
+  action: EscrowAction;
+  actor: string;         // userId performing the action
+  actorRole: Role;
+  details: string;
+  blockHash?: string;    // hash of the blockchain block written for this transition
+  createdAt: string;
+}
+
+export interface EscrowTransaction {
+  id: string;
+  orderId: string;
+  paymentId?: string;
+  buyerId: string;
+  sellerId: string;
+  amount: number;
+  status: EscrowStatus;
+  heldAt?: string;
+  deliveryVerifiedAt?: string;
+  releasedAt?: string;
+  refundedAt?: string;
+  refundReason?: string;
+  disputeReason?: string;
+  createdAt: string;
+}
+
+// ============================================================================
+// BLOCKCHAIN — immutable SHA-256 hash-chained ledger of supply-chain events
+// ============================================================================
+export type BlockEntityType =
+  | 'BATCH' | 'EVENT' | 'ESCROW' | 'PAYMENT' | 'QUALITY' | 'ORDER';
+
+export interface BlockchainRecord {
+  id: string;
+  blockNumber: number;
+  entityType: BlockEntityType;
+  entityId: string;
+  data: string;              // JSON-serialized payload that was hashed
+  hash: string;              // sha256(previousHash + data + timestamp)
+  previousHash: string | null;
+  timestamp: string;
+  actor?: string;
+}
+
+// ============================================================================
+// REQUIREMENTS (RFQ) — buyer procurement requests the FPO side can bid on.
+// This is the join between the buyer's "Procurement Requirements" screen and
+// the FPO's "Procurement Marketplace": both read the same rows.
+// ============================================================================
+export type RequirementStatus = 'Open' | 'Quoted' | 'Closed';
+
+export interface Requirement {
+  id: string;                // RFQ-2026-001
+  buyerId: string;
+  buyerName: string;
+  buyerLocation: string;
+  crop: string;
+  variety: string;
+  quantity: number;
+  unit: string;
+  /** Minimum grade the buyer will accept (A+ / A / B). */
+  quality: string;
+  /** Ceiling price per quintal the buyer is willing to pay. */
+  maxPrice: number;
+  deliveryDate: string;
+  deliveryLocation: string;
+  packaging?: string;
+  recurring?: boolean;
+  description?: string;
+  status: RequirementStatus;
+  postedDate: string;
 }

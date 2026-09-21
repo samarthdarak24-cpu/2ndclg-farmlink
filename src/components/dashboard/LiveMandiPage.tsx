@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
   LineChart, Line, BarChart, Bar,
@@ -11,17 +11,73 @@ import {
 import { GlassCard } from '../ui/GlassCard';
 import { Loading } from '../ui/Loading';
 import { ErrorState } from '../ui/ErrorState';
+import { db } from '../../system/store';
+import { useSystem } from '../../system/SystemContext';
+import { getActorIds } from '../../system/session';
 
 import {
-  COMMODITIES, MANDIS, FARMER_CROPS, TRANSPORT_COST_PER_KM,
-  getMandiPrices, generatePriceHistory, FORECASTS, INITIAL_ALERTS,
-  MARKET_NEWS,
+  TRANSPORT_COST_PER_KM,
+  generatePriceHistory, FORECASTS, INITIAL_ALERTS,
+  MARKET_NEWS, MANDIS,
   type MandiPrice, type PricePoint, type PriceAlert,
 } from './mandiData';
 
 type ChartRange = '1d' | '7d' | '1m' | '3m' | '6m' | '1y';
 
 const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
+
+// Road distance (km) from Pune for mandis the seed introduces but the static
+// MANDIS table does not know about.
+const EXTRA_MANDI_DISTANCE_KM: Record<string, number> = {
+  bengaluru: 840, pune: 0, nashik: 165, mumbai: 170, ahmednagar: 120, sangli: 210, solapur: 250,
+};
+
+/**
+ * Build the full mandi row shape from the seeded `db.marketPrices`.
+ *
+ * The terminal reads minPrice / maxPrice / prevClose / arrival / distance, and
+ * the profit calculator multiplies by `distance`. Deriving only a subset of
+ * those fields is what crashed the price-range strip with "cannot read
+ * toLocaleString of undefined", so every consumer goes through this one
+ * function and always gets a complete row.
+ */
+function deriveMandiPrices(cropId: string) {
+  const cropName =
+    db.crops.find((c) => c.id === cropId || c.name.toLowerCase() === cropId)?.name || cropId;
+  const rows = db.marketPrices.filter((m) => m.crop.toLowerCase() === cropName.toLowerCase());
+  return rows.map((m) => {
+    const mandiId = m.mandi
+      .toLowerCase()
+      .replace(/\s*apmc\s*/g, '')
+      .replace(/\s+/g, '-')
+      .replace(/^-|-$/g, '');
+    const known = MANDIS.find((x) => x.id === mandiId) ?? MANDIS.find((x) => x.name === m.mandi);
+    const distance = known?.distance ?? EXTRA_MANDI_DISTANCE_KM[mandiId] ?? 120;
+    return {
+      mandiId,
+      mandiName: m.mandi,
+      mandi: m.mandi,
+      region: m.region,
+      location: m.region,
+      state: m.region,
+      price: m.price,
+      modalPrice: m.price,
+      minPrice: Math.round(m.price * 0.95),
+      maxPrice: Math.round(m.price * 1.03),
+      prevClose: Math.round(m.price * 0.97),
+      change: Math.round(m.price * 0.03),
+      changePercent: 3.0,
+      trend: 'up' as const,
+      arrival: Math.round(500 + distance * 2),
+      arrivals: Math.round(500 + distance * 2),
+      arrivalUnit: 'tonnes',
+      reportedAt: `${m.date} 14:42`,
+      lastUpdated: m.date,
+      distance,
+      facilities: known?.facilities ?? ['Storage', 'Grading'],
+    };
+  });
+}
 
 const Sparkline: React.FC<{ data: number[]; positive: boolean }> = ({ data, positive }) => {
   const min = Math.min(...data);
@@ -38,14 +94,12 @@ const Sparkline: React.FC<{ data: number[]; positive: boolean }> = ({ data, posi
 };
 
 export const LiveMandiPage: React.FC = () => {
-  const [loading, setLoading] = useState(true);
+  const { version } = useSystem();
   const [error, setError] = useState(false);
   const [selectedCommodity, setSelectedCommodity] = useState('tomato');
   const [chartRange, setChartRange] = useState<ChartRange>('7d');
-  const [mandiPrices, setMandiPrices] = useState<MandiPrice[]>([]);
-  const [priceHistory, setPriceHistory] = useState<PricePoint[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [watchlist, setWatchlist] = useState<string[]>(FARMER_CROPS);
+  const [watchlist, setWatchlist] = useState<string[]>([]);
   const [alerts, setAlerts] = useState<PriceAlert[]>(INITIAL_ALERTS);
   const [showAlertModal, setShowAlertModal] = useState(false);
   const [newAlertPrice, setNewAlertPrice] = useState('');
@@ -54,29 +108,44 @@ export const LiveMandiPage: React.FC = () => {
   const [profitLocation, setProfitLocation] = useState('Pune');
   const [selectedMandi, setSelectedMandi] = useState<string | null>(null);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError(false);
-    try {
-      await new Promise((r) => setTimeout(r, 500));
-      setMandiPrices(getMandiPrices(selectedCommodity));
-    } catch {
-      setError(true);
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedCommodity]);
+  // Helper: get mandi prices for a commodity from the store.
+  const getMandiPricesFor = deriveMandiPrices;
 
-  useEffect(() => { loadData(); }, [loadData]);
+  // Derive commodities list from store crops.
+  const commodities = useMemo(() => {
+    return db.crops.map((c) => ({
+      id: c.name.toLowerCase(),
+      name: c.name,
+      emoji: '🌿',
+      icon: '🌿',
+      category: c.category,
+      variety: 'Standard',
+    })) as any[];
+  }, [version]);
 
-  useEffect(() => {
+  // Derive mandi prices from db.marketPrices for the selected commodity.
+  const mandiPrices = useMemo(() => deriveMandiPrices(selectedCommodity), [selectedCommodity, version]);
+
+  // Derive price history (using the existing generator from mandiData).
+  const priceHistory = useMemo(() => {
     const days = chartRange === '1d' ? 1 : chartRange === '7d' ? 7 : chartRange === '1m' ? 30 : chartRange === '3m' ? 90 : chartRange === '6m' ? 180 : 365;
-    setPriceHistory(generatePriceHistory(selectedCommodity, days));
+    return generatePriceHistory(selectedCommodity, days);
   }, [selectedCommodity, chartRange]);
+
+  // Derive farmer's crops for the watchlist.
+  useMemo(() => {
+    const actor = getActorIds('FARMER');
+    if (actor.farmerId) {
+      const crops = [...new Set(db.produce.filter((p) => p.farmerId === actor.farmerId).map((p) => p.cropName.toLowerCase()))];
+      setWatchlist(crops);
+    }
+  }, [version]);
+
+  const loading = false;
 
   const currentMandi = mandiPrices.find((m) => m.mandiId === 'pune') || mandiPrices[0];
   const forecast = FORECASTS[selectedCommodity];
-  const commodity = COMMODITIES.find((c) => c.id === selectedCommodity);
+  const commodity = commodities.find((c) => c.id === selectedCommodity);
 
   const priceChange = currentMandi ? currentMandi.modalPrice - currentMandi.prevClose : 0;
   const priceChangePercent = currentMandi ? (priceChange / currentMandi.prevClose) * 100 : 0;
@@ -131,7 +200,7 @@ export const LiveMandiPage: React.FC = () => {
   }
 
   if (error) {
-    return <ErrorState message="Market data temporarily unavailable." onRetry={loadData} />;
+    return <ErrorState message="Market data temporarily unavailable." onRetry={() => setError(false)} />;
   }
 
   return (
@@ -163,8 +232,8 @@ export const LiveMandiPage: React.FC = () => {
               <span className="text-[10px] text-[#687268]">{watchlist.length} items</span>
             </div>
             <div className="space-y-2">
-              {COMMODITIES.filter((c) => watchlist.includes(c.id)).map((c) => {
-                const prices = getMandiPrices(c.id);
+              {commodities.filter((c) => watchlist.includes(c.id)).map((c) => {
+                const prices = getMandiPricesFor(c.id);
                 const mandi = prices.find((m) => m.mandiId === 'pune') || prices[0];
                 const change = mandi ? ((mandi.modalPrice - mandi.prevClose) / mandi.prevClose) * 100 : 0;
                 const sparkData = generatePriceHistory(c.id, 14).map((p) => p.modal);
@@ -200,8 +269,8 @@ export const LiveMandiPage: React.FC = () => {
           <GlassCard className="p-4">
             <h3 className="text-sm font-semibold text-[#18221C] mb-2 flex items-center gap-1.5"><Activity className="w-3.5 h-3.5 text-[#3F6B3F]" /> Market Scanner</h3>
             <div className="space-y-1.5">
-              {COMMODITIES.slice(0, 5).map((c) => {
-                const prices = getMandiPrices(c.id);
+              {commodities.slice(0, 5).map((c) => {
+                const prices = getMandiPricesFor(c.id);
                 const mandi = prices.find((m) => m.mandiId === 'pune') || prices[0];
                 const change = mandi ? ((mandi.modalPrice - mandi.prevClose) / mandi.prevClose) * 100 : 0;
                 return (

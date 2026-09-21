@@ -47,6 +47,8 @@ export const SystemProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     localStorage.removeItem('kn_user');
     localStorage.removeItem('kn_role');
     localStorage.removeItem('kn_token');
+    localStorage.removeItem('kisanexus_token');
+    localStorage.removeItem('kisanexus_user');
     setStoreToken(null);
     setCurrentUser(null);
     setVersion((v) => v + 1);

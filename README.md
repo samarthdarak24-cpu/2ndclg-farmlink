@@ -1,17 +1,17 @@
-# 🌾 FarmNexus - Intelligent Agricultural Marketplace
+# 🌾 FarmLink - Intelligent Agricultural Marketplace
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![React](https://img.shields.io/badge/React-19.2.8-blue.svg)](https://reactjs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0.2-blue.svg)](https://www.typescriptlang.org/)
 [![Python](https://img.shields.io/badge/Python-3.12-green.svg)](https://www.python.org/)
 
-**FarmNexus** is a comprehensive agricultural marketplace platform that connects farmers, FPOs (Farmer Producer Organizations), and buyers through an intelligent, AI-powered ecosystem. Built with modern web technologies and enhanced with voice AI capabilities.
+**FarmLink** is a comprehensive agricultural marketplace platform that connects farmers, FPOs (Farmer Producer Organizations), and buyers through an intelligent, AI-powered ecosystem. Built with modern web technologies and enhanced with voice AI capabilities.
 
 ---
 
 ## 🎯 Overview
 
-FarmNexus revolutionizes agricultural commerce by providing:
+FarmLink revolutionizes agricultural commerce by providing:
 
 - **Direct Marketplace**: Connect farmers with buyers, eliminating middlemen
 - **AI Intelligence**: Demand forecasting, price prediction, and crop quality assessment
@@ -153,8 +153,8 @@ server/
 
 #### 1. Clone the Repository
 ```bash
-git clone https://github.com/samarthdarak24-cpu/farmnexus.git
-cd farmnexus
+git clone https://github.com/samarthdarak24-cpu/farmlink.git
+cd farmlink
 ```
 
 #### 2. Frontend Setup
@@ -202,14 +202,20 @@ pip install -r requirements.txt
 cp .env.example .env
 
 # Add your API keys:
-# - OPENAI_API_KEY
-# - DAILY_API_KEY (for voice streaming)
+# - SARVAM_API_KEY  (STT + TTS)
+# - GEMINI_API_KEY  (optional; set LLM_SERVICE=gemini for the LLM)
 
-# Start Saathi
-python main.py
+# Start Saathi — run from saathi/, because main.py uses package-relative
+# imports and uvicorn must be pointed at `backend.main`, not `main`.
+cd ..
+uvicorn backend.main:app --host 0.0.0.0 --port 8000
 ```
 
 Saathi runs at: `http://localhost:8000`
+
+> **Tip:** `./start-all.sh` from the repo root starts the API server, the web
+> app and Saathi together. `./stop-all.sh` stops them. Ports: API `3001`,
+> web `5173`, Saathi `8000`.
 
 ---
 
@@ -462,16 +468,16 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 ## 👥 Team
 
-**FarmNexus** is built with ❤️ by developers passionate about transforming agriculture through technology.
+**FarmLink** is built with ❤️ by developers passionate about transforming agriculture through technology.
 
 ---
 
 ## 📞 Support
 
 For questions or support:
-- 📧 Email: support@farmnexus.com
-- 🐛 Issues: [GitHub Issues](https://github.com/samarthdarak24-cpu/farmnexus/issues)
-- 💬 Discussions: [GitHub Discussions](https://github.com/samarthdarak24-cpu/farmnexus/discussions)
+- 📧 Email: support@farmlink.com
+- 🐛 Issues: [GitHub Issues](https://github.com/samarthdarak24-cpu/farmlink/issues)
+- 💬 Discussions: [GitHub Discussions](https://github.com/samarthdarak24-cpu/farmlink/discussions)
 
 ---
 

@@ -23,12 +23,21 @@ let authToken: string | null = null;
 
 export function setAuthToken(token: string | null) {
   authToken = token;
-  if (token) localStorage.setItem('kn_token', token);
-  else localStorage.removeItem('kn_token');
+  if (token) {
+    localStorage.setItem('kn_token', token);
+    // Keep legacy key in sync (used by api-client login)
+    localStorage.setItem('kisanexus_token', token);
+  } else {
+    localStorage.removeItem('kn_token');
+    localStorage.removeItem('kisanexus_token');
+  }
 }
 
 export function getAuthToken(): string | null {
-  if (!authToken) authToken = localStorage.getItem('kn_token');
+  if (!authToken) {
+    // Prefer kn_token, fall back to the kisanexus_token key written by api-client login
+    authToken = localStorage.getItem('kn_token') || localStorage.getItem('kisanexus_token');
+  }
   return authToken;
 }
 
@@ -46,7 +55,7 @@ async function request<T>(
   const token = getAuthToken();
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
-  try {
+      try {
     const res = await fetch(`${API_BASE}${path}`, {
       method,
       headers,
@@ -58,6 +67,15 @@ async function request<T>(
     const data = await res.json() as ApiResponse<T>;
 
     if (!res.ok) {
+      // The backend responded with an error — this also covers 401/403 when the
+      // logged-in session isn't carrying a valid backend token (common in local
+      // dev / demo mode). Degrade gracefully to the mock fallback dispatcher so
+      // the UI still renders data instead of hard-failing.
+      try {
+        const { fallbackDispatcher } = await import('./fallbackDispatcher');
+        const fb = await fallbackDispatcher<T>(method, path, body);
+        if (fb?.success) return fb;
+      } catch { /* fallback unavailable — fall through to error */ }
       return {
         success: false,
         message: data.message || `HTTP ${res.status}`,
@@ -271,9 +289,6 @@ export const httpAI = {
   },
   qualityCheck: (data: { produceId?: string; imageUrl: string }) =>
     post<any>('/ai/quality', data),
-  assistant: (message: string, conversationId?: string) =>
-    post<any>('/ai/assistant', { message, conversationId }),
-  getConversations: () => get<any>('/ai/assistant/conversations'),
 };
 
 // ============================================================================
@@ -490,6 +505,21 @@ export const httpQuality = {
   getScan: (scanId: string) => get<any>(`/quality/scans/${scanId}`),
 };
 
+export const httpEscrow = {
+  getEscrow: (orderId: string) => get<any>(`/escrow/${orderId}`),
+  holdFunds: (orderId: string, gateway?: { provider?: string; reference?: string }) =>
+    post<any>(`/escrow/${orderId}/hold`, gateway || {}),
+  verifyDelivery: (orderId: string) => post<any>(`/escrow/${orderId}/verify-delivery`, {}),
+  releaseFunds: (orderId: string) => post<any>(`/escrow/${orderId}/release`, {}),
+  refundFunds: (orderId: string, reason: string) => post<any>(`/escrow/${orderId}/refund`, { reason }),
+  raiseDispute: (orderId: string, reason: string, description?: string, evidence?: string[]) =>
+    post<any>(`/escrow/${orderId}/dispute`, { reason, description, evidence }),
+  getDispute: (orderId: string) => get<any>(`/disputes/order/${orderId}`),
+  listDisputes: () => get<any>('/disputes'),
+  resolveDispute: (disputeId: string, resolution: string, opts?: { refundAmount?: number; releaseAmount?: number; notes?: string }) =>
+    post<any>(`/disputes/${disputeId}/resolve`, { resolution, ...opts }),
+};
+
 export const httpBlockchain = {
   getDashboard: () => get<any>('/blockchain/dashboard'),
   getTraces: () => get<any>('/blockchain/trace'),
@@ -500,4 +530,10 @@ export const httpBlockchain = {
   getContracts: () => get<any>('/blockchain/contracts'),
   getContract: (id: string) => get<any>(`/blockchain/contracts/${id}`),
   simulateContract: (id: string) => post<any>(`/blockchain/contracts/${id}/simulate`, {}),
+  // Ledger / order proofs
+  verifyChain: () => get<any>('/blockchain/verify'),
+  getRecords: () => get<any>('/blockchain/records'),
+  getOrderEvents: (orderId: string) => get<any>(`/blockchain/orders/${orderId}/events`),
+  // QR traceability
+  getBatchByCode: (batchCode: string) => get<any>(`/traceability/batches/${encodeURIComponent(batchCode)}`),
 };

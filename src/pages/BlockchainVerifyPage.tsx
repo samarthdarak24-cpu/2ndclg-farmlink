@@ -1,9 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { Shield, Search, Lock, CheckCircle, FileText, Award, QrCode, Eye, Activity, RefreshCw, AlertTriangle, Link } from 'lucide-react';
+import { Shield, Search, CheckCircle, FileText, Award, Activity, RefreshCw, AlertTriangle, CreditCard, Copy } from 'lucide-react';
 import { httpBlockchain } from '../system/http';
 import { DashboardLayout } from '../components/dashboard/DashboardLayout';
-import { Loading } from '../components/ui/Loading';
 
 interface TraceJourney {
   stage: string; location: string; timestamp: string; verified: boolean; hash: string; actor: string;
@@ -23,29 +22,45 @@ interface Contract {
   createdAt: string;
 }
 
-export const BlockchainVerifyPage: React.FC = () => {
+interface PaymentBlockchainRecord {
+  id: string; orderId: string; transactionHash: string; amount: number;
+  escrowStatus: 'NONE' | 'HELD' | 'RELEASED' | 'REFUNDED';
+  deliveryStatus: string; blockNumber: number; timestamp: string; verified: boolean; parties: string[];
+}
+
+const DEFAULT_CONTRACTS: Contract[] = [
+  { id: 'SC-101', name: 'Direct Farmer Escrow', type: 'PAYMENT_ESCROW', status: 'ACTIVE', executions: 42, totalValue: 482000, conditions: [{ name: 'Quality certification Grade A', status: 'met', progress: 100 }, { name: 'Rider GPS pickup check', status: 'met', progress: 100 }, { name: 'Buyer delivery verification', status: 'pending', progress: 50 }], createdAt: '2026-08-20' },
+  { id: 'SC-102', name: 'Quality Guarantee', type: 'QUALITY_GUARANTEE', status: 'ACTIVE', executions: 24, totalValue: 240000, conditions: [{ name: 'AI Quality Score ≥ 85/100', status: 'met', progress: 100 }, { name: 'Verified Origin', status: 'met', progress: 100 }, { name: 'Blockchain Recorded', status: 'met', progress: 100 }], createdAt: '2026-08-01' },
+];
+
+const DEFAULT_PAYMENTS: PaymentBlockchainRecord[] = [
+  { id: 'PBC-001', orderId: 'ORD-FN-001', transactionHash: '0x7f9e3d2a1b4c6e8f0a2d4b6c8e0f2a4d6b8c0e2f', amount: 22800, escrowStatus: 'RELEASED', deliveryStatus: 'DELIVERED', blockNumber: 18234567, timestamp: '2026-08-15T10:30:00Z', verified: true, parties: ['FreshMart', 'Sahyadri FPO'] },
+  { id: 'PBC-002', orderId: 'ORD-FN-002', transactionHash: '0x3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c', amount: 33000, escrowStatus: 'HELD', deliveryStatus: 'SHIPPED', blockNumber: 18234612, timestamp: '2026-08-22T14:20:00Z', verified: true, parties: ['GreenBasket', 'Sahyadri FPO'] },
+  { id: 'PBC-003', orderId: 'ORD-FN-003', transactionHash: '0x9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d', amount: 52000, escrowStatus: 'RELEASED', deliveryStatus: 'DELIVERED', blockNumber: 18234001, timestamp: '2026-08-10T09:15:00Z', verified: true, parties: ['AgroMart', 'Sahyadri FPO'] },
+  { id: 'PBC-004', orderId: 'ORD-FN-004', transactionHash: '0x2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f', amount: 45000, escrowStatus: 'NONE', deliveryStatus: 'PENDING', blockNumber: 18235000, timestamp: '2026-08-25T16:45:00Z', verified: false, parties: ['FreshMart', 'Sahyadri FPO'] },
+];
+
+export const BlockchainVerifyPage: React.FC<{ role?: string }> = ({ role = 'farmer' }) => {
   const [activeTab, setActiveTab] = useState('overview');
   const [dashboard, setDashboard] = useState<any>(null);
   const [traces, setTraces] = useState<TraceRecord[]>([]);
-  const [contracts, setContracts] = useState<Contract[]>([]);
+  const [contracts, setContracts] = useState<Contract[]>(DEFAULT_CONTRACTS);
   const [selectedTrace, setSelectedTrace] = useState<TraceRecord | null>(null);
   const [searchCode, setSearchCode] = useState('');
   const [searchResult, setSearchResult] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  const [paymentRecords] = useState<PaymentBlockchainRecord[]>(DEFAULT_PAYMENTS);
 
   const loadData = async () => {
-    setLoading(true);
     try {
-      const [dashRes, traceRes, contractRes] = await Promise.all([
+      const [dashRes, traceRes, contractRes] = await Promise.allSettled([
         httpBlockchain.getDashboard(),
         httpBlockchain.getTraces(),
         httpBlockchain.getContracts(),
       ]);
-      if (dashRes.success) setDashboard(dashRes.data);
-      if (traceRes.success) setTraces(traceRes.data || []);
-      if (contractRes.success) setContracts(contractRes.data || []);
+      if (dashRes.status === 'fulfilled' && dashRes.value.success) setDashboard(dashRes.value.data);
+      if (traceRes.status === 'fulfilled' && traceRes.value.success) setTraces(traceRes.value.data || []);
+      if (contractRes.status === 'fulfilled' && contractRes.value.success) setContracts(contractRes.value.data || DEFAULT_CONTRACTS);
     } catch { /* ignore */ }
-    finally { setLoading(false); }
   };
 
   useEffect(() => { loadData(); }, []);
@@ -63,24 +78,30 @@ export const BlockchainVerifyPage: React.FC = () => {
   const tabs = [
     { id: 'overview', label: 'Overview', icon: Activity },
     { id: 'provenance', label: 'Provenance', icon: Search },
-    { id: 'contracts', label: 'Smart Contracts', icon: FileText },
-    { id: 'certification', label: 'Certification', icon: Award },
+    { id: 'contracts', label: 'Contracts', icon: FileText },
+    { id: 'payments', label: 'Payments', icon: CreditCard },
+    { id: 'certification', label: 'Certs', icon: Award },
     { id: 'verify', label: 'Verify', icon: Shield },
   ];
 
-  if (loading) return <Loading />;
-
   return (
-    <DashboardLayout role="farmer">
+    <DashboardLayout role={role}>
       <div className="flex items-end justify-between mb-6">
-        <div><h1 className="font-display font-bold text-2xl text-foreground">Blockchain Verify</h1><p className="text-foreground-secondary text-sm">Immutable supply chain traceability & smart contracts</p></div>
+        <div>
+          <h1 className="font-display font-bold text-2xl text-foreground">Blockchain Verify</h1>
+          <p className="text-foreground-secondary text-sm">Immutable supply chain traceability & smart contracts</p>
+        </div>
+        <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-700">
+          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /> System Online
+        </div>
       </div>
+
       <div className="mb-6 flex items-center justify-between flex-wrap gap-4">
         <div className="flex gap-2">
           {tabs.map(tab => (
             <button key={tab.id} onClick={() => setActiveTab(tab.id)}
               className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-semibold text-sm transition-all ${
-                activeTab === tab.id ? 'bg-brand-deep text-white' : 'bg-white border border-border text-foreground-secondary hover:bg-brand-sage/10'
+                activeTab === tab.id ? 'bg-brand-deep text-white shadow-lg' : 'bg-white border border-border text-foreground-secondary hover:bg-brand-sage/10'
               }`}>
               <tab.icon size={16} />
               {tab.label}
@@ -111,9 +132,9 @@ export const BlockchainVerifyPage: React.FC = () => {
             {[
               { label: 'Total Records', value: dashboard?.totalRecords || 0, icon: Shield, color: 'text-blue-600', bg: 'bg-blue-50' },
               { label: 'Verified', value: dashboard?.verifiedRecords || 0, icon: CheckCircle, color: 'text-emerald-600', bg: 'bg-emerald-50' },
-              { label: 'Blocks', value: dashboard?.totalBlocks || 0, icon: Link, color: 'text-purple-600', bg: 'bg-purple-50' },
-              { label: 'Contracts', value: dashboard?.activeContracts || 0, icon: FileText, color: 'text-amber-600', bg: 'bg-amber-50' },
-              { label: 'Trust Score', value: `${dashboard?.avgTrustScore || 0}%`, icon: Eye, color: 'text-brand-deep', bg: 'bg-brand-sage/10' },
+              { label: 'Blocks', value: dashboard?.totalBlocks || 0, icon: CreditCard, color: 'text-purple-600', bg: 'bg-purple-50' },
+              { label: 'Contracts', value: contracts.length, icon: FileText, color: 'text-amber-600', bg: 'bg-amber-50' },
+              { label: 'Trust Score', value: `${dashboard?.avgTrustScore || 0}%`, icon: Shield, color: 'text-brand-deep', bg: 'bg-brand-sage/10' },
             ].map((kpi, i) => (
               <div key={i} className={`${kpi.bg} rounded-2xl p-5 border border-transparent`}>
                 <kpi.icon size={20} className={kpi.color} />
@@ -126,7 +147,7 @@ export const BlockchainVerifyPage: React.FC = () => {
           <div className="bg-white rounded-2xl p-6 border border-border">
             <h3 className="font-bold text-foreground text-lg mb-4">Recent Blockchain Activity</h3>
             <div className="space-y-3">
-              {traces.slice(0, 5).map(t => (
+              {(traces.length > 0 ? traces : []).slice(0, 5).map(t => (
                 <div key={t.id} className="flex items-center justify-between p-4 rounded-xl hover:bg-surface/50 transition-colors cursor-pointer"
                   onClick={() => { setSelectedTrace(t); setActiveTab('provenance'); }}>
                   <div className="flex items-center gap-3">
@@ -139,7 +160,7 @@ export const BlockchainVerifyPage: React.FC = () => {
                     </div>
                   </div>
                   <div className="flex items-center gap-3">
-                    <span className="text-xs text-foreground-secondary">{t.journey.length} stages</span>
+                    <span className="text-xs text-foreground-secondary">{(t.journey?.length ?? 0)} stages</span>
                     <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-700 text-xs font-bold">VERIFIED</span>
                   </div>
                 </div>
@@ -147,7 +168,7 @@ export const BlockchainVerifyPage: React.FC = () => {
               {traces.length === 0 && (
                 <div className="text-center py-10">
                   <Shield size={40} className="mx-auto mb-3 text-foreground-secondary opacity-30" />
-                  <p className="text-foreground-secondary font-medium">No trace records yet</p>
+                  <p className="text-foreground-secondary font-medium">No trace records yet — blockchain data will appear here</p>
                 </div>
               )}
             </div>
@@ -169,20 +190,17 @@ export const BlockchainVerifyPage: React.FC = () => {
                   <p className="text-xs text-foreground-secondary">Trust Score</p>
                 </div>
                 <div className="text-right">
-                  <p className="text-sm font-bold text-foreground">{selectedTrace.consumerViews.toLocaleString()}</p>
+                  <p className="text-sm font-bold text-foreground">{(selectedTrace.consumerViews ?? 0).toLocaleString()}</p>
                   <p className="text-xs text-foreground-secondary">Consumer Views</p>
                 </div>
               </div>
             </div>
-
             <div className="relative pl-8">
               <div className="absolute left-4 top-0 bottom-0 w-0.5 bg-border" />
               <div className="space-y-6">
-                {selectedTrace.journey.map((step, i) => (
+                {(selectedTrace.journey ?? []).map((step, i) => (
                   <div key={i} className="relative">
-                    <div className={`absolute -left-4 w-8 h-8 rounded-full flex items-center justify-center ${
-                      step.verified ? 'bg-emerald-500' : 'bg-gray-400'
-                    }`}>
+                    <div className={`absolute -left-4 w-8 h-8 rounded-full flex items-center justify-center ${step.verified ? 'bg-emerald-500' : 'bg-gray-400'}`}>
                       {step.verified ? <CheckCircle size={16} className="text-white" /> : <AlertTriangle size={16} className="text-white" />}
                     </div>
                     <div className="bg-surface rounded-xl p-4 ml-2">
@@ -207,7 +225,7 @@ export const BlockchainVerifyPage: React.FC = () => {
       {activeTab === 'provenance' && !selectedTrace && (
         <div className="bg-white rounded-2xl p-16 text-center border border-border">
           <Search size={48} className="mx-auto mb-4 text-foreground-secondary opacity-30" />
-          <p className="text-foreground-secondary font-medium">Enter a batch code above or click a record in Overview</p>
+          <p className="text-foreground-secondary font-medium">Enter a batch code or click a record in Overview</p>
         </div>
       )}
 
@@ -217,9 +235,7 @@ export const BlockchainVerifyPage: React.FC = () => {
             <div key={c.id} className="bg-white rounded-2xl p-6 border border-border">
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-3">
-                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${
-                    c.status === 'ACTIVE' ? 'bg-blue-100' : 'bg-gray-100'
-                  }`}>
+                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${c.status === 'ACTIVE' ? 'bg-blue-100' : 'bg-gray-100'}`}>
                     <FileText size={20} className={c.status === 'ACTIVE' ? 'text-blue-600' : 'text-gray-600'} />
                   </div>
                   <div>
@@ -227,15 +243,11 @@ export const BlockchainVerifyPage: React.FC = () => {
                     <p className="text-xs text-foreground-secondary font-mono">{c.id}</p>
                   </div>
                 </div>
-                <span className={`text-xs font-bold px-3 py-1 rounded-xl ${
-                  c.status === 'ACTIVE' ? 'bg-blue-100 text-blue-700' : 'bg-gray-100 text-gray-600'
-                }`}>{c.status}</span>
+                <span className={`text-xs font-bold px-3 py-1 rounded-xl ${c.status === 'ACTIVE' ? 'bg-blue-100 text-blue-700' : 'bg-gray-100 text-gray-600'}`}>{c.status}</span>
               </div>
               <div className="grid grid-cols-3 gap-4 mb-4">
                 {c.conditions.map((cond, i) => (
-                  <div key={i} className={`p-3 rounded-xl ${
-                    cond.status === 'met' ? 'bg-emerald-50 border border-emerald-200' : 'bg-surface'
-                  }`}>
+                  <div key={i} className={`p-3 rounded-xl ${cond.status === 'met' ? 'bg-emerald-50 border border-emerald-200' : 'bg-surface'}`}>
                     <p className="text-xs font-semibold text-foreground-secondary mb-1.5">{cond.name}</p>
                     <div className="h-1.5 bg-border rounded-full overflow-hidden">
                       <div className={`h-full ${cond.status === 'met' ? 'bg-emerald-500' : 'bg-blue-500'} rounded-full`} style={{ width: `${cond.progress}%` }} />
@@ -254,13 +266,66 @@ export const BlockchainVerifyPage: React.FC = () => {
         </motion.div>
       )}
 
+      {activeTab === 'payments' && (
+        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
+          <div className="bg-white rounded-2xl p-6 border border-border">
+            <h3 className="font-bold text-foreground text-lg mb-2">Payment Escrow on Blockchain</h3>
+            <p className="text-sm text-foreground-secondary mb-6">Track payment status, escrow state, and transaction hashes for all orders.</p>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border/60 bg-background-secondary/40 text-foreground-secondary text-xs uppercase tracking-wider">
+                    <th className="py-3 px-4 text-left">Order ID</th>
+                    <th className="py-3 px-4 text-left">Amount</th>
+                    <th className="py-3 px-4 text-left">Escrow</th>
+                    <th className="py-3 px-4 text-left">Delivery</th>
+                    <th className="py-3 px-4 text-left">Hash</th>
+                    <th className="py-3 px-4 text-left">Block</th>
+                    <th className="py-3 px-4 text-left">Verified</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/60">
+                  {paymentRecords.map(p => (
+                    <tr key={p.id} className="hover:bg-background-secondary/30 transition-colors">
+                      <td className="py-3 px-4 font-mono font-semibold text-brand-deep">{p.orderId}</td>
+                      <td className="py-3 px-4 font-mono">₹{p.amount.toLocaleString()}</td>
+                      <td className="py-3 px-4">
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border ${
+                          p.escrowStatus === 'RELEASED' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
+                          p.escrowStatus === 'HELD' ? 'bg-blue-50 text-blue-700 border-blue-200' :
+                          p.escrowStatus === 'REFUNDED' ? 'bg-gray-50 text-gray-600 border-gray-200' :
+                          'bg-amber-50 text-amber-700 border-amber-200'
+                        }`}>{p.escrowStatus}</span>
+                      </td>
+                      <td className="py-3 px-4">{p.deliveryStatus}</td>
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-xs text-foreground-muted">{p.transactionHash.slice(0, 20)}...</span>
+                          <button onClick={() => navigator.clipboard.writeText(p.transactionHash)} className="w-6 h-6 rounded bg-white border border-border flex items-center justify-center hover:border-brand-fresh">
+                            <Copy className="w-3 h-3 text-foreground-secondary" />
+                          </button>
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 font-mono text-xs">{p.blockNumber.toLocaleString()}</td>
+                      <td className="py-3 px-4">
+                        {p.verified ? <CheckCircle className="w-4 h-4 text-emerald-600" /> : <AlertTriangle className="w-4 h-4 text-amber-600" />}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </motion.div>
+      )}
+
       {activeTab === 'certification' && (
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
           <div className="bg-white rounded-2xl p-6 border border-border">
             <h3 className="font-bold text-foreground text-lg mb-6">Certifications</h3>
             <div className="space-y-4">
-              {traces.flatMap(t => t.certifications).length > 0 ? traces.flatMap(t =>
-                t.certifications.map((cert, i) => (
+              {(traces || []).flatMap(t => t.certifications ?? []).length > 0 ? (traces || []).flatMap(t =>
+                (t.certifications ?? []).map((cert, i) => (
                   <div key={`${t.id}-${i}`} className="flex items-center gap-4 p-5 rounded-2xl bg-amber-50 border border-amber-200">
                     <div className="w-12 h-12 rounded-xl bg-amber-100 flex items-center justify-center">
                       <Award size={24} className="text-amber-600" />
@@ -316,7 +381,7 @@ export const BlockchainVerifyPage: React.FC = () => {
                   </div>
                   <div className="bg-white/80 rounded-xl p-3">
                     <p className="text-xs text-foreground-secondary">Stages</p>
-                    <p className="font-black text-foreground">{searchResult.stagesCount}</p>
+                    <p className="font-black text-foreground">{searchResult.journey?.length ?? 0}</p>
                   </div>
                 </div>
               </div>

@@ -1,4 +1,5 @@
-import React, { useState, useCallback, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search, Filter, Plus, Package, TrendingUp, Sprout, Eye, Edit3, Trash2,
   Pause, Copy, ChevronRight, X, Check, AlertCircle, Clock, Leaf,
@@ -7,9 +8,13 @@ import {
 import { GlassCard } from '../ui/GlassCard';
 import { Loading } from '../ui/Loading';
 import { ErrorState } from '../ui/ErrorState';
+import { db } from '../../system/store';
+import { useSystem } from '../../system/SystemContext';
+import { getActorIds } from '../../system/session';
+import type { ProduceListing } from '../../system/types';
 
 import {
-  PRODUCE, PRODUCE_ALERTS, HARVEST_CALENDAR, CROP_IMAGES,
+  CROP_IMAGES,
   type Produce, type ProduceStatus, type ListingStatus,
 } from './produceData';
 
@@ -35,6 +40,16 @@ const LISTING_CONFIG: Record<ListingStatus, { label: string; icon: React.ReactNo
 const formatter = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
 const currencyFormatter = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
 
+const container = {
+  hidden: { opacity: 0 },
+  show: { opacity: 1, transition: { staggerChildren: 0.08, delayChildren: 0.05 } },
+};
+
+const item = {
+  hidden: { opacity: 0, y: 16 },
+  show: { opacity: 1, y: 0, transition: { duration: 0.45, ease: [0.16, 1, 0.3, 1] } },
+};
+
 const SkeletonCard: React.FC = () => (
   <div className="rounded-2xl border border-[rgba(30,50,30,0.12)] bg-white p-5 animate-pulse">
     <div className="h-32 bg-[#E7ECE2] rounded-xl mb-4" />
@@ -44,10 +59,53 @@ const SkeletonCard: React.FC = () => (
   </div>
 );
 
+/** Map a store ProduceListing to the Produce view-model shape this page expects. */
+function listingToProduce(l: ProduceListing): Produce {
+  const statusMap: Record<string, ProduceStatus> = {
+    ACTIVE: 'LISTED',
+    RESERVED: 'PARTIALLY_SOLD',
+    SOLD_OUT: 'SOLD',
+    EXPIRED: 'HARVESTED',
+    CANCELLED: 'HARVESTED',
+    DRAFT: 'GROWING',
+  };
+  const listingMap: Record<string, ListingStatus> = {
+    ACTIVE: 'LISTED',
+    RESERVED: 'LISTED',
+    SOLD_OUT: 'SOLD',
+    EXPIRED: 'EXPIRING',
+    CANCELLED: 'NOT_LISTED',
+    DRAFT: 'NOT_LISTED',
+  };
+  const cropImage = CROP_IMAGES[l.cropName] || '';
+  return {
+    id: l.id,
+    crop: l.cropName,
+    variety: l.variety || 'Standard',
+    farm: l.location,
+    quantity: l.quantity,
+    availableQuantity: l.availableQuantity,
+    listedQuantity: l.quantity - l.availableQuantity,
+    soldQuantity: l.quantity - l.availableQuantity,
+    status: statusMap[l.status] || 'HARVESTED',
+    listingStatus: listingMap[l.status] || 'NOT_LISTED',
+    quality: l.qualityGrade,
+    qualityScore: l.qualityScore,
+    harvestDate: l.harvestDate,
+    expectedPrice: l.expectedPrice,
+    marketPrice: Math.round(l.expectedPrice * 1.1),
+    minPrice: l.minimumPrice || Math.round(l.expectedPrice * 0.85),
+    image: l.images?.[0] || cropImage,
+    views: 0,
+    buyerInterest: 0,
+    bestOffer: 0,
+    createdAt: l.createdAt,
+  } as Produce;
+}
+
 export const ProducePage: React.FC = () => {
-  const [loading, setLoading] = useState(true);
+  const { version } = useSystem();
   const [error, setError] = useState(false);
-  const [produce, setProduce] = useState<Produce[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [sortBy, setSortBy] = useState<SortBy>('newest');
@@ -56,20 +114,49 @@ export const ProducePage: React.FC = () => {
   const [showAddProduce, setShowAddProduce] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
 
-  const loadProduce = useCallback(async () => {
-    setLoading(true);
-    setError(false);
-    try {
-      await new Promise((r) => setTimeout(r, 600));
-      setProduce(PRODUCE);
-    } catch {
-      setError(true);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  // Load produce from the store, scoped to the current farmer.
+  const produce = useMemo(() => {
+    const actor = getActorIds('FARMER');
+    if (!actor.farmerId) return [];
+    return db.produce
+      .filter((p) => p.farmerId === actor.farmerId)
+      .map(listingToProduce);
+  }, [version]);
 
-  useEffect(() => { loadProduce(); }, [loadProduce]);
+  const loading = false;
+
+  // Derive alerts from store data — produce that is low on stock or near harvest.
+  const produceAlerts = useMemo(() => {
+    const alerts: { id: string; type: 'warning' | 'info'; message: string; action: string }[] = [];
+    produce.forEach((p) => {
+      if (p.availableQuantity > 0 && p.availableQuantity < p.quantity * 0.2) {
+        alerts.push({ id: `low-${p.id}`, type: 'warning', message: `${p.crop} stock is running low (${p.availableQuantity} kg remaining).`, action: p.id });
+      }
+      const harvestDate = new Date(p.harvestDate);
+      const daysUntil = Math.ceil((harvestDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+      if (daysUntil >= 0 && daysUntil <= 7) {
+        alerts.push({ id: `harvest-${p.id}`, type: 'info', message: `${p.crop} harvest in ${daysUntil} day${daysUntil !== 1 ? 's' : ''} (${p.harvestDate}).`, action: p.id });
+      }
+    });
+    return alerts;
+  }, [produce]);
+
+  // Derive harvest calendar from store produce.
+  const harvestCalendar = useMemo(() => {
+    return produce
+      .map((p) => {
+        const harvestDate = new Date(p.harvestDate);
+        const daysUntil = Math.ceil((harvestDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+        return {
+          date: p.harvestDate,
+          crop: p.crop,
+          quantity: p.quantity,
+          status: daysUntil <= 3 ? 'ready' : 'upcoming' as 'ready' | 'upcoming',
+        };
+      })
+      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+      .slice(0, 5);
+  }, [produce]);
 
   const stats = useMemo(() => {
     const totalProduce = produce.reduce((s, p) => s + p.quantity, 0);
@@ -113,7 +200,8 @@ export const ProducePage: React.FC = () => {
   const closeDetail = () => { setShowDetail(false); setSelectedProduce(null); };
 
   const handleDelete = (id: string) => {
-    setProduce((prev) => prev.filter((p) => p.id !== id));
+    const idx = db.produce.findIndex((p) => p.id === id);
+    if (idx >= 0) db.produce.splice(idx, 1);
     setDeleteConfirm(null);
     if (selectedProduce?.id === id) closeDetail();
   };
@@ -132,7 +220,7 @@ export const ProducePage: React.FC = () => {
   }
 
   if (error) {
-    return <ErrorState message="Your produce information is temporarily unavailable." onRetry={loadProduce} />;
+    return <ErrorState message="Your produce information is temporarily unavailable." onRetry={() => setError(false)} />;
   }
 
   if (produce.length === 0) {
@@ -172,9 +260,9 @@ export const ProducePage: React.FC = () => {
       </div>
 
       {/* 11. Produce Alerts */}
-      {PRODUCE_ALERTS.length > 0 && (
+      {produceAlerts.length > 0 && (
         <div className="space-y-2">
-          {PRODUCE_ALERTS.map((alert) => (
+          {produceAlerts.map((alert) => (
             <div key={alert.id} className={`rounded-xl border px-4 py-2.5 flex items-center gap-3 text-sm ${
               alert.type === 'warning' ? 'bg-amber-50 border-amber-200' : 'bg-blue-50 border-blue-200'
             }`}>
@@ -310,7 +398,7 @@ export const ProducePage: React.FC = () => {
       <GlassCard className="p-5">
         <h3 className="text-sm font-semibold text-[#18221C] mb-3 flex items-center gap-2"><Calendar className="w-4 h-4 text-[#3F6B3F]" /> Upcoming Harvests</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          {HARVEST_CALENDAR.map((h, i) => (
+          {harvestCalendar.map((h, i) => (
             <div key={i} className={`rounded-xl border p-3 ${h.status === 'ready' ? 'bg-amber-50 border-amber-200' : 'bg-[#F5F6EF] border-[rgba(30,50,30,0.08)]'}`}>
               <div className="text-xs font-medium text-[#687268]">{h.date}</div>
               <div className="text-sm font-semibold text-[#18221C] mt-0.5">{h.crop}</div>

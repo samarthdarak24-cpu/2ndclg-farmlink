@@ -45,3 +45,8 @@ saathi.log
 pip-install.log
 introspect.txt
 introspect2.txt
+
+# Large media files
+*.mp4
+*.mov
+*.avi

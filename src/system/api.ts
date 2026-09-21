@@ -1,4 +1,5 @@
 import { db, emit, nextId, subscribe, DEMO_USERS } from './store';
+import { sellerUserIdFor } from './session';
 import type {
   ProduceListing, Order, OrderStatus, Payment, AggregationBatch, Inventory,
   Shipment, TraceabilityBatch, TraceabilityEvent, AppNotification, Role, MatchResult,
@@ -63,7 +64,7 @@ export async function addProduce(input: AddProduceInput) {
   // Pipeline: quality (CV) -> demand forecast -> price prediction -> AI recommendation
   if (input.images[0]) {
     const q = await assessQuality(input.images[0]);
-    listing.qualityScore = q.qualityScore; listing.qualityGrade = q.grade;
+    listing.qualityScore = q.qualityScore ?? 85; listing.qualityGrade = q.grade;
     db.quality.push({ ...q, produceId: id });
   } else { listing.qualityScore = 85; listing.qualityGrade = 'B'; }
   const demand = await predictDemand(input.cropName, input.location.split(',')[0]);
@@ -123,8 +124,13 @@ export async function placeOrder(input: PlaceOrderInput) {
   db.orderHistory.push({ id: nextId('OSH'), orderId, status: 'PENDING', timestamp: new Date().toISOString(), note: 'Order placed by buyer' });
   db.payments.push({ id: nextId('PAY'), orderId, buyerId: input.buyerId, sellerId: listing.farmerId, amount: subtotal, transactionId: 'TXN' + orderId.slice(-8), status: 'PENDING', method: 'Escrow' });
 
-  const sellerUserId = listing.sellerType === 'FPO' ? 'U-FPO01' : 'U-F102';
-  pushNotification({ userId: sellerUserId, role: listing.sellerType, type: 'NEW_ORDER', message: `New order ${orderId}: ${input.quantity} KG ${listing.cropName} (₹${subtotal.toLocaleString()}).` });
+  // Notify whoever actually owns the listing. This was hardcoded to a single
+  // farmer/FPO, so other sellers never learned about orders placed on their
+  // stock.
+  const sellerUserId = sellerUserIdFor(listing);
+  if (sellerUserId) {
+    pushNotification({ userId: sellerUserId, role: listing.sellerType, type: 'NEW_ORDER', message: `New order ${orderId}: ${input.quantity} KG ${listing.cropName} (₹${subtotal.toLocaleString()}).` });
+  }
   return ok(order);
 }
 
@@ -132,14 +138,25 @@ export async function setOrderStatus(orderId: string, status: OrderStatus, note?
   await net();
   const order = db.orders.find((o) => o.id === orderId);
   if (!order) return err('Order not found', 'NOT_FOUND');
-  const valid: Record<OrderStatus, OrderStatus[]> = { PENDING: ['ACCEPTED', 'CANCELLED'], ACCEPTED: ['PROCESSING', 'CANCELLED'], PROCESSING: ['READY_FOR_PICKUP', 'CANCELLED'], READY_FOR_PICKUP: ['SHIPPED', 'CANCELLED'], SHIPPED: ['DELIVERED'], DELIVERED: [], CANCELLED: [] };
+  const valid: Record<OrderStatus, OrderStatus[]> = {
+    PENDING: ['ACCEPTED', 'CANCELLED'],
+    ACCEPTED: ['CONFIRMED', 'PROCESSING', 'CANCELLED'],
+    // Sellers may dispatch straight from confirmed/processing (packing happens
+    // off-platform), so SHIPPED is reachable without passing through every step.
+    CONFIRMED: ['PROCESSING', 'SHIPPED', 'CANCELLED'],
+    PROCESSING: ['READY_FOR_PICKUP', 'SHIPPED', 'CANCELLED'],
+    READY_FOR_PICKUP: ['SHIPPED', 'CANCELLED'],
+    SHIPPED: ['DELIVERED'],
+    DELIVERED: ['COMPLETED'],
+    CANCELLED: [],
+  };
   if (!valid[order.status].includes(status)) return err(`Cannot move ${order.status} → ${status}`, 'INVALID_TRANSITION');
   order.status = status;
   db.orderHistory.push({ id: nextId('OSH'), orderId, status, timestamp: new Date().toISOString(), note: note ?? `Status → ${status}` });
 
   if (status === 'ACCEPTED') createShipmentAndTraceability(order);
   if (status === 'SHIPPED') { const s = db.shipments.find((x) => x.orderId === orderId); if (s) s.status = 'IN_TRANSIT'; addTrace(orderId, 'IN_TRANSIT', s?.pickupLocation ?? '', 'In transit'); pushNotification({ userId: order.buyerId, role: 'BUYER', type: 'ORDER_SHIPPED', message: `Order ${orderId} dispatched.` }); }
-  if (status === 'DELIVERED') { finalizeDelivery(order); }
+  if (status === 'DELIVERED' || status === 'COMPLETED') { finalizeDelivery(order); }
   if (status === 'CANCELLED') { releaseReservation(order); pushNotification({ userId: order.buyerId, role: 'BUYER', type: 'ORDER_ACCEPTED', message: `Order ${orderId} was cancelled.` }); }
   return ok(order);
 }
@@ -298,8 +315,10 @@ export async function assistant(userId: string, role: Role, question: string): P
   const q = question.toLowerCase();
   let answer = '';
   if (role === 'FARMER') {
-    const produce = db.produce.filter((p) => p.farmerId === 'F102');
-    const orders = db.orders.filter((o) => o.sellerId === 'F102');
+    // Scope to the asking farmer, not a hardcoded demo id.
+    const farmerId = db.farmers.find((f) => f.userId === userId)?.id ?? '';
+    const produce = db.produce.filter((p) => p.sellerType === 'FARMER' && p.farmerId === farmerId);
+    const orders = db.orders.filter((o) => o.sellerType === 'FARMER' && o.sellerId === farmerId);
     if (q.includes('sell') || q.includes('tomato')) {
       const p = produce.find((x) => x.cropName === 'Tomato');
       const price = p ? p.expectedPrice : 2700;
@@ -317,10 +336,91 @@ export async function assistant(userId: string, role: Role, question: string): P
     } else if (q.includes('price')) answer = 'Tomato ₹2,650–2,900/Qtl, Onion ₹1,800–1,950, Pomegranate ₹4,000–4,400. Mandi benchmark indices active.';
     else answer = `Marketplace has ${market.length} active listings. Ask about matches, price, or suppliers.`;
   } else if (role === 'FPO') {
-    const inv = db.inventory.filter((i) => i.fpoId === 'FPO01');
-    answer = `Inventory: ${inv.map((i) => `${i.cropName} ${i.available}KG`).join(', ')}. Procurement AI: Tomato demand ↑18% (sim).`;
+    // Scope to the asking FPO, not a hardcoded demo id.
+    const fpoId = db.fpos.find((f) => f.userId === userId)?.id ?? '';
+    const inv = db.inventory.filter((i) => i.fpoId === fpoId);
+    const members = db.fpoFarmers.filter((m) => m.fpoId === fpoId).length;
+    answer = `Inventory: ${inv.map((i) => `${i.cropName} ${i.available}KG`).join(', ')} across ${members} member farmers. Procurement AI: Tomato demand ↑18% (sim).`;
   } else answer = 'I can help with produce, orders, AI insights, traceability, and schemes.';
   return ok({ role: 'ai', text: answer, timestamp: new Date().toISOString() });
+}
+
+// ---------------------- DEMO-MODE MIRROR OF LIVE API SURFACE ----------------------
+// data-service.ts delegates to these in demo mode; they mirror api-client.ts names
+// so the two data layers stay contract-compatible.
+
+export async function getDashboard() {
+  const listings = db.produce.length;
+  const activeOrders = db.orders.filter((o) => !['DELIVERED', 'CANCELLED'].includes(o.status)).length;
+  const revenue = db.payments.filter((p) => p.status === 'PAID').reduce((s, p) => s + p.amount, 0);
+  return ok({ stats: { totalListings: listings, activeOrders, revenue }, listings: db.produce.slice(0, 10), orders: db.orders.slice(0, 10) });
+}
+
+export function getMarketplaceListings(filters?: { crop?: string; location?: string; quality?: string; minQty?: number; maxPrice?: number; verifiedOnly?: boolean; page?: number; limit?: number; }) {
+  const rows = getMarketplace(filters).data ?? [];
+  return ok({ listings: rows, total: rows.length, page: 1, totalPages: 1 });
+}
+
+export function getMarketplaceListing(id: string) {
+  const listing = db.produce.find((p) => p.id === id);
+  if (!listing) return err('Listing not found', 'NOT_FOUND');
+  return ok(listing);
+}
+
+export function getOrders() {
+  return ok(db.orders);
+}
+
+export async function updateOrderStatus(id: string, status: OrderStatus, note?: string) {
+  return setOrderStatus(id, status, note);
+}
+
+export function getPayments() {
+  return ok(db.payments);
+}
+
+export function getProduce() {
+  return ok(db.produce);
+}
+
+export async function scanQuality(data: { imageUrl: string; cropName: string; cropId?: string; listingId?: string }) {
+  const q = await assessQuality(data.imageUrl);
+  return ok({ id: nextId('QS'), cropName: data.cropName, imageUrl: data.imageUrl, status: 'COMPLETED', ...q });
+}
+
+export function getQualityScans() {
+  return ok(db.quality);
+}
+
+export async function markNotificationRead(id: string) {
+  return markRead(id);
+}
+
+export async function markAllNotificationsRead() {
+  db.notifications.forEach((n) => { n.read = true; });
+  return ok({ success: true });
+}
+
+export function getMarkets() {
+  return ok([]);
+}
+
+export function getPriceHistory(_cropId?: string, _marketId?: string, _days?: number) {
+  return ok(db.marketPrices.slice(0, 20));
+}
+
+export async function getDemandForecast(crop: string) {
+  const d: any = await predictDemand(crop, '');
+  return ok({ crop, region: '', currentDemand: d?.currentDemand ?? 70, predictedDemand: d?.predictedDemand ?? 75, percentageChange: d?.percentageChange ?? 5, trend: d?.trend ?? 'UP', confidence: d?.confidence ?? 0.8, history: d?.history ?? [] });
+}
+
+export async function getPricePrediction(crop: string, currentPrice: number) {
+  const p: any = await predictPrice(crop, '');
+  return ok({ crop, region: '', currentPrice, predictedFairPrice: p?.predictedFairPrice ?? Math.round(currentPrice * 1.05), minPrice: p?.minPrice ?? Math.round(currentPrice * 0.95), maxPrice: p?.maxPrice ?? Math.round(currentPrice * 1.15), confidence: p?.confidence ?? 0.8 });
+}
+
+export function getAIInsights() {
+  return ok(db.aiRecommendations);
 }
 
 // ---------------------- AI passthrough (and matching) ----------------------

@@ -102,3 +102,31 @@ async def update_listing(listing_id: str, expected_price: float | None = None, q
         return {"success": False, "error": f"Listing update failed: {e.message}", "ui_action": None}
 
 
+async def delete_listing(listing_id: str, confirm: bool = False, session_id: str = "") -> dict:
+    """Delete one of the user's own produce listings.
+
+    The caller (LLM) is expected to resolve the listing id first via
+    ``search_products`` / ``get_my_produce`` (e.g. "delete my potato listing"
+    -> find the potato listing id, then call this with confirm=True).
+    """
+    if not confirm:
+        return {
+            "success": False,
+            "error": "Confirmation required before deleting a listing",
+            "ui_action": {"type": "open_modal", "target": "confirm-delete"},
+        }
+    user_token, error = require_auth(session_id)
+    if error:
+        return error
+    try:
+        await api_client.delete_produce(listing_id, user_token=user_token)
+        return {
+            "success": True,
+            "message": "Listing deleted successfully",
+            "ui_action": {"type": "navigate", "target": "my-listings"},
+        }
+    except FarmilinkAPIError as e:
+        logger.error(f"delete_listing failed: {e.message}")
+        return {"success": False, "error": f"Listing deletion failed: {e.message}", "ui_action": None}
+
+

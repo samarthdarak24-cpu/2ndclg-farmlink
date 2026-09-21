@@ -96,11 +96,11 @@ class FarmilinkAPIClient:
     # ---------------------------------------------------------- marketplace
     async def search_marketplace(self, query: dict, user_token: Optional[str] = None) -> dict:
         params = {k: v for k, v in query.items() if v is not None}
-        data = await self._request("GET", "/marketplace", user_token=user_token, params=params)
+        data = await self._request("GET", "/marketplace/listings", user_token=user_token, params=params)
         return self._unwrap(data)
 
     async def get_marketplace_listing(self, listing_id: str, user_token: Optional[str] = None) -> dict:
-        data = await self._request("GET", f"/marketplace/{listing_id}", user_token=user_token)
+        data = await self._request("GET", f"/marketplace/listings/{listing_id}", user_token=user_token)
         return self._unwrap(data)
 
     # ------------------------------------------------------------- directory

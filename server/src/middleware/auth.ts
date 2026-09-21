@@ -7,6 +7,12 @@ declare global {
     interface Request {
       userId?: string;
       userRole?: string;
+      user?: {
+        id: string;
+        name: string;
+        email: string;
+        role: string;
+      };
     }
   }
 }
@@ -26,6 +32,12 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
 
   req.userId = user.id;
   req.userRole = user.role;
+  req.user = {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+  };
   next();
 }
 
@@ -37,7 +49,20 @@ export async function optionalAuth(req: Request, res: Response, next: NextFuncti
     if (user) {
       req.userId = user.id;
       req.userRole = user.role;
+      req.user = {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+      };
     }
   }
   next();
 }
+
+// Alias for backwards compatibility
+export { authMiddleware as authenticate };
+
+// Convenience type for handlers that read `req.userId` / `req.userRole`
+// (declared globally on Express.Request above).
+export type AuthRequest = Request;

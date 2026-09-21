@@ -1,0 +1,934 @@
+// ---------------------------------------------------------------------------
+// Buyer data layer.
+//
+// Everything the buyer dashboard renders is derived from the ONE shared
+// in-memory database (src/system/store.ts). This is what makes the buyer
+// dashboard, the FPO module and the farmer module views of a single dataset:
+//
+//   buyer places order  ->  api.placeOrder()  ->  db.orders
+//                                              -> db.payments / traceBatches
+//
+// Because the FPO + farmer screens read those same tables, an order placed by
+// the buyer shows up on the seller side immediately, and seller status changes
+// (accept / ship / deliver) flow back to the buyer. No duplicated fixtures.
+// ---------------------------------------------------------------------------
+
+import { useMemo } from 'react';
+import { db } from '../../system/store';
+import { useSystem } from '../../system/SystemContext';
+import type { AppNotification, OrderItem } from '../../system/types';
+
+/** Demo buyer account seeded in store.ts. */
+export const BUYER_ID = 'U-B001';
+
+/* ------------------------------ status styling ------------------------------ */
+
+export const STATUS_META: Record<string, { label: string; chip: string; dot: string }> = {
+  PENDING: { label: 'Pending', chip: 'bg-amber-50 text-amber-700 ring-amber-200', dot: 'bg-amber-500' },
+  ACCEPTED: { label: 'Accepted', chip: 'bg-sky-50 text-sky-700 ring-sky-200', dot: 'bg-sky-500' },
+  CONFIRMED: { label: 'Confirmed', chip: 'bg-sky-50 text-sky-700 ring-sky-200', dot: 'bg-sky-500' },
+  PROCESSING: { label: 'Processing', chip: 'bg-indigo-50 text-indigo-700 ring-indigo-200', dot: 'bg-indigo-500' },
+  READY_FOR_PICKUP: { label: 'Ready', chip: 'bg-teal-50 text-teal-700 ring-teal-200', dot: 'bg-teal-500' },
+  SHIPPED: { label: 'In Transit', chip: 'bg-violet-50 text-violet-700 ring-violet-200', dot: 'bg-violet-500' },
+  DELIVERED: { label: 'Delivered', chip: 'bg-emerald-50 text-emerald-700 ring-emerald-200', dot: 'bg-emerald-500' },
+  CANCELLED: { label: 'Cancelled', chip: 'bg-rose-50 text-rose-700 ring-rose-200', dot: 'bg-rose-500' },
+};
+
+export const statusMeta = (status: string) =>
+  STATUS_META[status] ?? {
+    label: status,
+    chip: 'bg-slate-50 text-slate-700 ring-slate-200',
+    dot: 'bg-slate-400',
+  };
+
+const ACTIVE_STATUSES = new Set([
+  'PENDING', 'ACCEPTED', 'CONFIRMED', 'PROCESSING', 'READY_FOR_PICKUP', 'SHIPPED',
+]);
+const TRANSIT_STATUSES = new Set(['PROCESSING', 'READY_FOR_PICKUP', 'SHIPPED']);
+
+/* --------------------------------- shapes ---------------------------------- */
+
+export interface BuyerOrderRow {
+  id: string;
+  crop: string;
+  quantity: number;
+  sellerId: string;
+  sellerName: string;
+  sellerType: 'FARMER' | 'FPO';
+  status: string;
+  totalAmount: number;
+  createdAt: string;
+  deliveryLocation: string;
+  eta: string;
+}
+
+export interface SupplierRow {
+  id: string;
+  name: string;
+  location: string;
+  type: 'FARMER' | 'FPO';
+  orders: number;
+  volume: number;
+  grade: string;
+  initials: string;
+}
+
+export interface ActivityRow {
+  id: string;
+  action: string;
+  detail: string;
+  time: string;
+  type: 'offer' | 'order' | 'quality' | 'payment' | 'system';
+}
+
+export interface BuyerData {
+  buyerName: string;
+  stats: {
+    activeOrders: number;
+    pendingOrders: number;
+    inTransitOrders: number;
+    deliveredOrders: number;
+    totalSpend: number;
+    pendingAmount: number;
+    paidAmount: number;
+    supplierCount: number;
+    liveListings: number;
+    avgOrderValue: number;
+  };
+  trend: { month: string; amount: number }[];
+  spendByCrop: { crop: string; amount: number; qty: number; share: number }[];
+  orders: BuyerOrderRow[];
+  pipeline: BuyerOrderRow[];
+  suppliers: SupplierRow[];
+  market: { crop: string; price: number; change: number; unit: string }[];
+  notifications: AppNotification[];
+  activity: ActivityRow[];
+  trace: { id: string; batchCode: string; crop: string; events: number }[];
+}
+
+/* -------------------------------- helpers ---------------------------------- */
+
+const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function monthKey(iso: string) {
+  return iso.slice(0, 7); // YYYY-MM
+}
+
+function monthLabel(key: string) {
+  const [y, m] = key.split('-');
+  return `${MONTH_ABBR[Number(m) - 1] ?? '?'}`;
+}
+
+/** Resolve the display name of a seller (FPO row or farmer -> user row). */
+function sellerName(sellerId: string, sellerType: 'FARMER' | 'FPO') {
+  if (sellerType === 'FPO') {
+    return db.fpos.find((f) => f.id === sellerId)?.name ?? sellerId;
+  }
+  const profile = db.farmers.find((f) => f.id === sellerId);
+  const user = profile ? db.users.find((u) => u.id === profile.userId) : undefined;
+  return user?.name ?? profile?.code ?? sellerId;
+}
+
+function sellerLocation(sellerId: string, sellerType: 'FARMER' | 'FPO') {
+  if (sellerType === 'FPO') return db.fpos.find((f) => f.id === sellerId)?.location ?? '—';
+  const profile = db.farmers.find((f) => f.id === sellerId);
+  if (!profile) return '—';
+  return [profile.village, profile.district].filter(Boolean).join(', ') || '—';
+}
+
+function initials(name: string) {
+  return name
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0] ?? '')
+    .join('')
+    .toUpperCase();
+}
+
+/* ------------------------------- the selector ------------------------------- */
+
+/**
+ * Recomputes whenever the shared store emits (SystemProvider bumps `version`).
+ * Cheap enough to run on every mutation for the seeded data volumes.
+ */
+export function useBuyerData(): BuyerData {
+  const { version } = useSystem();
+
+  return useMemo(() => {
+    // Resolve produce ids -> listings so order items can show a crop name even
+    // when the seed only stored a produceId (this is the buyer <-> catalogue
+    // link that makes the two modules agree with each other).
+    const produceById = new Map(db.produce.map((p) => [p.id, p]));
+    const cropOf = (item: OrderItem) =>
+      item.cropName ?? produceById.get(item.produceId)?.cropName ?? 'Produce';
+
+    const orders = db.orders.filter((o) => o.buyerId === BUYER_ID);
+    const orderIds = new Set(orders.map((o) => o.id));
+    const payments = db.payments.filter((p) => p.buyerId === BUYER_ID);
+
+    /* ------------------------------- rows --------------------------------- */
+
+    const rows: BuyerOrderRow[] = orders.map((o) => {
+      const first: OrderItem | undefined = o.items[0];
+      const qty = o.items.reduce((s, i) => s + (i.quantity ?? 0), 0);
+      const shipment = db.shipments.find((s) => s.orderId === o.id);
+      return {
+        id: o.id,
+        crop: first ? cropOf(first) : 'Produce',
+        quantity: qty,
+        sellerId: o.sellerId,
+        sellerName: sellerName(o.sellerId, o.sellerType),
+        sellerType: o.sellerType,
+        status: o.status,
+        totalAmount: o.totalAmount,
+        createdAt: o.createdAt,
+        deliveryLocation: o.deliveryLocation,
+        eta: shipment?.estimatedDelivery ?? o.deliveredAt ?? '',
+      };
+    });
+
+    const byNewest = [...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    /* ------------------------------- stats -------------------------------- */
+
+    const totalSpend = orders.reduce((s, o) => s + o.totalAmount, 0);
+    const stats = {
+      activeOrders: orders.filter((o) => ACTIVE_STATUSES.has(o.status)).length,
+      pendingOrders: orders.filter((o) => o.status === 'PENDING').length,
+      inTransitOrders: orders.filter((o) => TRANSIT_STATUSES.has(o.status)).length,
+      deliveredOrders: orders.filter((o) => o.status === 'DELIVERED').length,
+      totalSpend,
+      pendingAmount: payments.filter((p) => p.status === 'PENDING').reduce((s, p) => s + p.amount, 0),
+      paidAmount: payments.filter((p) => p.status === 'PAID').reduce((s, p) => s + p.amount, 0),
+      supplierCount: new Set(orders.map((o) => o.sellerId)).size || db.fpos.length,
+      liveListings: db.produce.filter((p) => p.status === 'ACTIVE' && p.availableQuantity > 0).length,
+      avgOrderValue: orders.length ? Math.round(totalSpend / orders.length) : 0,
+    };
+
+    /* --------------------------- monthly trend ---------------------------- */
+
+    // Trailing 6 months relative to the newest order (or today when empty).
+    const anchor = orders.length
+      ? orders.map((o) => o.createdAt).sort().at(-1)!
+      : new Date().toISOString().slice(0, 10);
+    const buckets: { key: string; amount: number }[] = [];
+    const [ay, am] = anchor.split('-').map(Number);
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(Date.UTC(ay, am - 1 - i, 1));
+      buckets.push({ key: `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`, amount: 0 });
+    }
+    orders.forEach((o) => {
+      const k = monthKey(o.createdAt);
+      const b = buckets.find((x) => x.key === k);
+      if (b) b.amount += o.totalAmount;
+    });
+    const trend = buckets.map((b) => ({ month: monthLabel(b.key), amount: b.amount }));
+
+    /* -------------------------- spend by crop ----------------------------- */
+
+    const cropMap = new Map<string, { amount: number; qty: number }>();
+    orders.forEach((o) => {
+      o.items.forEach((it) => {
+        const crop = cropOf(it);
+        const cur = cropMap.get(crop) ?? { amount: 0, qty: 0 };
+        cur.amount += it.subtotal ?? (it.price ?? 0) * (it.quantity ?? 0);
+        cur.qty += it.quantity ?? 0;
+        cropMap.set(crop, cur);
+      });
+    });
+    const cropTotal = [...cropMap.values()].reduce((s, c) => s + c.amount, 0) || 1;
+    const spendByCrop = [...cropMap.entries()]
+      .map(([crop, v]) => ({ crop, amount: v.amount, qty: v.qty, share: v.amount / cropTotal }))
+      .sort((a, b) => b.amount - a.amount)
+      .slice(0, 5);
+
+    /* ----------------------------- suppliers ------------------------------ */
+
+    const supMap = new Map<string, SupplierRow>();
+    orders.forEach((o) => {
+      const cur = supMap.get(o.sellerId) ?? {
+        id: o.sellerId,
+        name: sellerName(o.sellerId, o.sellerType),
+        location: sellerLocation(o.sellerId, o.sellerType),
+        type: o.sellerType,
+        orders: 0,
+        volume: 0,
+        grade: '—',
+        initials: initials(sellerName(o.sellerId, o.sellerType)),
+      };
+      cur.orders += 1;
+      cur.volume += o.items.reduce((s, i) => s + (i.quantity ?? 0), 0);
+      supMap.set(o.sellerId, cur);
+    });
+    // Grade = best quality grade currently listed by that seller.
+    supMap.forEach((s) => {
+      const best = db.produce.find((p) => p.farmerId === s.id || p.fpoId === s.id);
+      if (best) s.grade = best.qualityGrade;
+    });
+    const suppliers = [...supMap.values()].sort((a, b) => b.orders - a.orders).slice(0, 5);
+
+    /* --------------------------- market snapshot -------------------------- */
+
+    const latestByCrop = new Map<string, { price: number; prev: number }>();
+    [...db.marketPrices]
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .forEach((m) => {
+        const cur = latestByCrop.get(m.crop);
+        latestByCrop.set(m.crop, { price: m.price, prev: cur ? cur.price : m.price });
+      });
+    const market = [...latestByCrop.entries()].map(([crop, v]) => ({
+      crop,
+      price: v.price,
+      change: v.prev ? Number((((v.price - v.prev) / v.prev) * 100).toFixed(1)) : 0,
+      unit: 'q',
+    }));
+
+    /* ------------------------------ activity ------------------------------ */
+
+    const activity: ActivityRow[] = db.orderHistory
+      .filter((h) => orderIds.has(h.orderId))
+      .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+      .slice(0, 6)
+      .map((h) => {
+        const order = rows.find((r) => r.id === h.orderId);
+        const type: ActivityRow['type'] =
+          h.status === 'DELIVERED' ? 'order'
+            : h.status === 'ACCEPTED' || h.status === 'CONFIRMED' ? 'offer'
+              : h.status === 'SHIPPED' ? 'order'
+                : 'system';
+        return {
+          id: h.id,
+          action: statusMeta(h.status).label,
+          detail: `${h.orderId} · ${order?.crop ?? 'Produce'} · ${h.note}`,
+          time: h.timestamp.slice(0, 10),
+          type,
+        };
+      });
+
+    // Payments surface as their own activity entries.
+    payments
+      .filter((p) => p.status === 'PAID')
+      .slice(0, 2)
+      .forEach((p) => {
+        activity.push({
+          id: `pay-${p.id}`,
+          action: 'Payment Released',
+          detail: `₹${p.amount.toLocaleString('en-IN')} for ${p.orderId} via ${p.method}`,
+          time: p.paidAt?.slice(0, 10) ?? p.createdAt ?? '',
+          type: 'payment',
+        });
+      });
+
+    /* ---------------------------- traceability ---------------------------- */
+
+    const trace = db.traceBatches
+      .filter((t) => t.orderId && orderIds.has(t.orderId))
+      .slice(0, 5)
+      .map((t) => ({
+        id: t.id,
+        batchCode: t.batchCode,
+        crop: produceById.get(t.produceId)?.cropName ?? 'Produce',
+        events: db.traceEvents.filter((e) => e.batchId === t.id).length,
+      }));
+
+    /* --------------------------- notifications ---------------------------- */
+
+    const notifications = db.notifications.filter((n) => n.userId === BUYER_ID);
+
+    return {
+      buyerName: db.users.find((u) => u.id === BUYER_ID)?.name ?? 'Buyer',
+      stats,
+      trend,
+      spendByCrop,
+      orders: byNewest,
+      pipeline: byNewest.filter((o) => ACTIVE_STATUSES.has(o.status)).slice(0, 6),
+      suppliers,
+      market,
+      notifications,
+      activity: activity.slice(0, 6),
+      trace,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [version]);
+}
+
+export interface SupplierProfile {
+  id: string;
+  name: string;
+  location: string;
+  state: string;
+  crops: string[];
+  qualityScore: number;
+  reliabilityScore: number;
+  completedOrders: number;
+  avgDeliveryTime: number;
+  distance: number;
+  favorite: boolean;
+  contactPerson: string;
+  phone: string;
+  since: string;
+  description: string;
+  image: string;
+  /** Total value the buyer has transacted with this supplier. */
+  spend: number;
+}
+
+export interface SupplierPerformancePoint {
+  month: string;
+  quality: number;
+  delivery: number;
+  price: number;
+}
+
+/**
+ * The supplier directory, built from the sellers the buyer has traded with
+ * PLUS every seller with a live listing — so the directory is a real view of
+ * the marketplace rather than a hand-written fixture.
+ */
+export function useBuyerSuppliers(): {
+  suppliers: SupplierProfile[];
+  performance: SupplierPerformancePoint[];
+} {
+  const { version } = useSystem();
+
+  return useMemo(() => {
+    const orders = db.orders.filter((o) => o.buyerId === BUYER_ID);
+    const traded = new Set(orders.map((o) => o.sellerId));
+
+    // Sellers the buyer can actually buy from right now.
+    const listed = new Map<string, { id: string; type: 'FARMER' | 'FPO' }>();
+    db.produce.forEach((p) => {
+      const id = p.fpoId || p.farmerId;
+      if (!id) return;
+      listed.set(id, { id, type: p.fpoId ? 'FPO' : 'FARMER' });
+    });
+    traded.forEach((id) => {
+      if (!listed.has(id)) {
+        const o = orders.find((x) => x.sellerId === id)!;
+        listed.set(id, { id, type: o.sellerType });
+      }
+    });
+
+    const suppliers: SupplierProfile[] = [...listed.values()].map(({ id, type }) => {
+      const mine = orders.filter((o) => o.sellerId === id);
+      const listings = db.produce.filter((p) => (p.fpoId || p.farmerId) === id);
+      const delivered = mine.filter((o) => o.status === 'DELIVERED');
+
+      const grades = listings.map((l) => l.qualityScore ?? 80);
+      const qualityScore = grades.length
+        ? Math.round(grades.reduce((s, g) => s + g, 0) / grades.length)
+        : 85;
+
+      const leadTimes = delivered
+        .filter((o) => o.deliveredAt)
+        .map((o) => {
+          const ms = new Date(o.deliveredAt!).getTime() - new Date(o.createdAt).getTime();
+          return Math.max(1, Math.round(ms / 86400000));
+        });
+      const avgDeliveryTime = leadTimes.length
+        ? Number((leadTimes.reduce((s, d) => s + d, 0) / leadTimes.length).toFixed(1))
+        : 0;
+
+      const reliabilityScore = mine.length
+        ? Math.round((delivered.length / mine.length) * 100)
+        : qualityScore;
+
+      const profile = db.farmers.find((f) => f.id === id);
+      const user = profile ? db.users.find((u) => u.id === profile.userId) : undefined;
+      const fpo = db.fpos.find((f) => f.id === id);
+      const name = type === 'FPO' ? (fpo?.name ?? id) : sellerName(id, type);
+      const state = profile?.state ?? 'Maharashtra';
+
+      return {
+        id,
+        name,
+        location: type === 'FPO'
+          ? fpo?.location ?? '—'
+          : [profile?.village, profile?.district].filter(Boolean).join(', ') || '—',
+        state,
+        crops: [...new Set(listings.map((l) => l.cropName))],
+        qualityScore,
+        reliabilityScore: Math.max(60, Math.min(99, reliabilityScore)),
+        completedOrders: delivered.length,
+        avgDeliveryTime,
+        distance: 0, // no geocoding in the demo dataset
+        favorite: false,
+        contactPerson: user?.name ?? fpo?.name ?? name,
+        phone: user?.phone ?? '',
+        since: (user?.createdAt ?? '2025').slice(0, 4),
+        description:
+          `${type === 'FPO' ? 'Producer organisation' : 'Grower'} supplying ` +
+          `${[...new Set(listings.map((l) => l.cropName))].slice(0, 3).join(', ') || 'seasonal produce'}` +
+          `${profile?.district ? ` from ${profile.district}` : ''}.`,
+        image: listings.find((l) => l.images?.length)?.images?.[0] ?? '',
+        spend: mine.reduce((s, o) => s + o.totalAmount, 0),
+      };
+    });
+
+    suppliers.sort((a, b) => b.spend - a.spend || b.completedOrders - a.completedOrders);
+
+    /* ------------- performance trend (from real deliveries) -------------- */
+    const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const byMonth = new Map<string, { quality: number[]; lead: number[]; amount: number; count: number }>();
+    orders.forEach((o) => {
+      const key = o.createdAt.slice(0, 7);
+      const cur = byMonth.get(key) ?? { quality: [], lead: [], amount: 0, count: 0 };
+      const listing = db.produce.find((p) => p.id === o.items[0]?.produceId);
+      if (listing?.qualityScore != null) cur.quality.push(listing.qualityScore);
+      if (o.deliveredAt) {
+        cur.lead.push(Math.max(1, Math.round((new Date(o.deliveredAt).getTime() - new Date(o.createdAt).getTime()) / 86400000)));
+      }
+      cur.amount += o.totalAmount;
+      cur.count += 1;
+      byMonth.set(key, cur);
+    });
+
+    const keys = [...byMonth.keys()].sort().slice(-6);
+    const avg = (a: number[]) => (a.length ? a.reduce((s, n) => s + n, 0) / a.length : 0);
+    const maxAmount = Math.max(1, ...keys.map((k) => byMonth.get(k)!.amount));
+    const performance: SupplierPerformancePoint[] = keys.map((k) => {
+      const b = byMonth.get(k)!;
+      return {
+        month: MONTH_ABBR[Number(k.slice(5, 7)) - 1] ?? k,
+        quality: Math.round(avg(b.quality)) || 85,
+        delivery: Math.round(Math.max(0, 100 - (avg(b.lead) - 1) * 15)) || 90,
+        price: Math.round((b.amount / maxAmount) * 100),
+      };
+    });
+
+    return { suppliers, performance };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [version]);
+}
+
+/* ==========================================================================
+ * Row-level selectors used by the individual buyer screens.
+ *
+ * These exist so the Orders / Payments / Suppliers / Quality / Traceability
+ * screens read the SAME records as the dashboard. Without them each screen
+ * carried its own fixture array, so an order placed on the marketplace would
+ * show on the dashboard but never appear under "Orders".
+ * ========================================================================== */
+
+/** Statuses an order passes through, in order, for the progress timeline. */
+export const ORDER_FLOW = [
+  'PENDING',
+  'ACCEPTED',
+  'CONFIRMED',
+  'PROCESSING',
+  'READY_FOR_PICKUP',
+  'SHIPPED',
+  'DELIVERED',
+] as const;
+
+export interface OrderDetail {
+  id: string;
+  crop: string;
+  variety: string;
+  quantity: number;
+  unit: string;
+  pricePerUnit: number;
+  totalAmount: number;
+  sellerId: string;
+  sellerName: string;
+  sellerLocation: string;
+  sellerType: 'FARMER' | 'FPO';
+  quality: string;
+  orderedAt: string;
+  deliveryDate: string;
+  deliveryLocation: string;
+  status: string;
+  trackingId: string;
+  paymentStatus: string;
+  timeline: { status: string; timestamp: string; note: string }[];
+}
+
+/**
+ * Every order belonging to the demo buyer, decorated with the seller name,
+ * the shipment tracking id, the payment state and the full status timeline.
+ */
+export function useBuyerOrders(): OrderDetail[] {
+  const { version } = useSystem();
+
+  return useMemo(() => {
+    const produceById = new Map(db.produce.map((p) => [p.id, p]));
+    const paymentsByOrder = new Map(
+      db.payments.filter((p) => p.buyerId === BUYER_ID).map((p) => [p.orderId, p]),
+    );
+
+    return db.orders
+      .filter((o) => o.buyerId === BUYER_ID)
+      .map((o) => {
+        const first = o.items[0];
+        const listing = first ? produceById.get(first.produceId) : undefined;
+        const shipment = db.shipments.find((s) => s.orderId === o.id);
+        const payment = paymentsByOrder.get(o.id);
+        const quality = db.quality.find((q) => q.produceId === first?.produceId);
+
+        return {
+          id: o.id,
+          crop: first?.cropName ?? listing?.cropName ?? 'Produce',
+          variety: quality?.variety ?? listing?.cropName ?? '—',
+          quantity: o.items.reduce((s, i) => s + (i.quantity ?? 0), 0),
+          unit: listing?.unit ?? 'KG',
+          pricePerUnit: first?.price ?? listing?.expectedPrice ?? 0,
+          totalAmount: o.totalAmount,
+          sellerId: o.sellerId,
+          sellerName: sellerName(o.sellerId, o.sellerType),
+          sellerLocation: sellerLocation(o.sellerId, o.sellerType),
+          sellerType: o.sellerType,
+          quality: listing?.qualityGrade ?? quality?.grade ?? '—',
+          orderedAt: o.createdAt,
+          deliveryDate: shipment?.estimatedDelivery ?? o.deliveredAt ?? '',
+          deliveryLocation: o.deliveryLocation,
+          status: o.status,
+          trackingId: shipment?.id ?? '',
+          paymentStatus: payment?.status ?? 'PENDING',
+          timeline: db.orderHistory
+            .filter((h) => h.orderId === o.id)
+            .sort((a, b) => a.timestamp.localeCompare(b.timestamp))
+            .map((h) => ({ status: h.status, timestamp: h.timestamp, note: h.note })),
+        };
+      })
+      .sort((a, b) => b.orderedAt.localeCompare(a.orderedAt));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [version]);
+}
+
+export interface PaymentRow {
+  id: string;
+  orderId: string;
+  transactionId: string;
+  sellerName: string;
+  crop: string;
+  quantity: number;
+  amount: number;
+  status: 'PENDING' | 'COMPLETED' | 'ESCROW' | 'REFUNDED' | 'FAILED';
+  method: string;
+  paidAt: string;
+  /** paidAt when settled, otherwise the date the payment was raised. */
+  date: string;
+  invoiceAvailable: boolean;
+  deliveryStatus: 'PENDING' | 'SHIPPED' | 'DELIVERED' | 'CONFIRMED';
+  escrowStatus: 'NONE' | 'HELD' | 'RELEASED' | 'REFUNDED';
+  blockchainHash: string;
+}
+
+/** Payments made by the demo buyer, joined to their order + blockchain hash. */
+export function useBuyerPayments(): PaymentRow[] {
+  const { version } = useSystem();
+
+  return useMemo(() => {
+    const produceById = new Map(db.produce.map((p) => [p.id, p]));
+    const orderById = new Map(db.orders.map((o) => [o.id, o]));
+
+    return db.payments
+      .filter((p) => p.buyerId === BUYER_ID)
+      .map((p) => {
+        const order = orderById.get(p.orderId);
+        const first = order?.items[0];
+        const listing = first ? produceById.get(first.produceId) : undefined;
+        const chain = db.blockchain.find((b) => b.entityId === p.orderId);
+
+        const status: PaymentRow['status'] =
+          p.status === 'PAID' ? 'COMPLETED'
+            : p.status === 'REFUNDED' ? 'REFUNDED'
+              : p.status === 'FAILED' ? 'FAILED'
+                : p.method === 'Escrow' ? 'ESCROW'
+                  : 'PENDING';
+
+        const deliveryStatus: PaymentRow['deliveryStatus'] =
+          order?.status === 'DELIVERED' ? 'DELIVERED'
+            : order?.status === 'SHIPPED' ? 'SHIPPED'
+              : order?.status === 'ACCEPTED' || order?.status === 'CONFIRMED' ? 'CONFIRMED'
+                : 'PENDING';
+
+        return {
+          id: p.id,
+          orderId: p.orderId,
+          transactionId: p.transactionId,
+          sellerName: order ? sellerName(order.sellerId, order.sellerType) : '—',
+          crop: first?.cropName ?? listing?.cropName ?? '—',
+          quantity: order?.items.reduce((s, i) => s + (i.quantity ?? 0), 0) ?? 0,
+          amount: p.amount,
+          status,
+          method: p.method,
+          paidAt: p.paidAt ?? '',
+          date: p.paidAt ?? p.createdAt ?? order?.createdAt ?? '',
+          invoiceAvailable: p.status === 'PAID',
+          deliveryStatus,
+          escrowStatus: (
+            p.status === 'PAID' ? 'RELEASED'
+              : p.status === 'REFUNDED' ? 'REFUNDED'
+                : p.method === 'Escrow' ? 'HELD'
+                  : 'NONE'
+          ) as PaymentRow['escrowStatus'],
+          blockchainHash: chain?.hash ?? '',
+        };
+      })
+      .sort((a, b) => (b.paidAt || b.orderId).localeCompare(a.paidAt || a.orderId));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [version]);
+}
+
+export interface QualityRow {
+  id: string;
+  batchId: string;
+  crop: string;
+  sellerName: string;
+  aiScore: number;
+  grade: string;
+  images: string[];
+  parameters: { name: string; value: string; status: 'PASS' | 'WARN' | 'FAIL' }[];
+  verifiedAt: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'DISPUTED';
+  certificateUrl: string;
+}
+
+/**
+ * Quality certificates for produce the buyer has actually ordered — so the
+ * quality screen is a view of real supply-chain data, not a separate catalogue.
+ */
+export function useBuyerQuality(): QualityRow[] {
+  const { version } = useSystem();
+
+  return useMemo(() => {
+    const produceById = new Map(db.produce.map((p) => [p.id, p]));
+    const ordered = db.orders.filter((o) => o.buyerId === BUYER_ID);
+    const sellerOf = new Map(ordered.map((o) => [o.items[0]?.produceId, o]));
+
+    return db.quality
+      .filter((q) => sellerOf.has(q.produceId))
+      .map((q) => {
+        const listing = produceById.get(q.produceId);
+        const order = sellerOf.get(q.produceId);
+        const score = q.qualityScore ?? q.score ?? 0;
+        const damage = q.damagePercent ?? 0;
+
+        return {
+          id: q.id,
+          batchId: q.certificateId ?? q.id,
+          crop: q.crop ?? listing?.cropName ?? 'Produce',
+          sellerName: order ? sellerName(order.sellerId, order.sellerType) : '—',
+          aiScore: score,
+          grade: q.grade,
+          images: q.imageUrl ? [q.imageUrl, ...(listing?.images ?? [])].slice(0, 2) : listing?.images?.slice(0, 2) ?? [],
+          parameters: [
+            { name: 'Overall Score', value: `${score}/100`, status: score >= 85 ? 'PASS' : score >= 70 ? 'WARN' : 'FAIL' },
+            { name: 'Colour', value: q.color ?? '—', status: (q.colorQuality ?? 100) >= 80 ? 'PASS' : 'WARN' },
+            { name: 'Size', value: q.size ?? '—', status: (q.sizeUniformity ?? 100) >= 80 ? 'PASS' : 'WARN' },
+            { name: 'Freshness', value: q.freshnessScore != null ? `${q.freshnessScore}/100` : '—', status: (q.freshnessScore ?? 100) >= 80 ? 'PASS' : 'WARN' },
+            { name: 'Damage', value: `${damage}%`, status: damage <= 3 ? 'PASS' : damage <= 8 ? 'WARN' : 'FAIL' },
+            { name: 'Confidence', value: q.confidence != null ? `${q.confidence}%` : '—', status: (q.confidence ?? 100) >= 80 ? 'PASS' : 'WARN' },
+          ] as QualityRow['parameters'],
+          verifiedAt: (q.producedAt ?? listing?.harvestDate ?? '').slice(0, 10),
+          status: score >= 85 ? 'APPROVED' : score >= 70 ? 'PENDING' : 'REJECTED',
+          certificateUrl: q.certificateId ? `/certificates/${q.certificateId}.pdf` : '',
+        };
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [version]);
+}
+
+export interface TraceRecord {
+  batchId: string;
+  crop: string;
+  variety: string;
+  farmerName: string;
+  farmLocation: string;
+  sellerName: string;
+  harvestDate: string;
+  /** Stage dates pulled out of the trace events; empty when not yet reached. */
+  collectionDate: string;
+  qualityCheckDate: string;
+  storageDate: string;
+  transportDate: string;
+  deliveryDate: string;
+  certifications: string[];
+  transactions: { date: string; action: string; actor: string; location: string }[];
+}
+
+/** Traceability chains for the batches behind the buyer's own orders. */
+export function useBuyerTrace(): TraceRecord[] {
+  const { version } = useSystem();
+
+  return useMemo(() => {
+    const produceById = new Map(db.produce.map((p) => [p.id, p]));
+    const qualityById = new Map(db.quality.map((q) => [q.produceId, q]));
+    const orderIds = new Set(db.orders.filter((o) => o.buyerId === BUYER_ID).map((o) => o.id));
+
+    return db.traceBatches
+      .filter((t) => t.orderId && orderIds.has(t.orderId))
+      .map((t) => {
+        const listing = produceById.get(t.produceId);
+        const cert = qualityById.get(t.produceId);
+        const order = db.orders.find((o) => o.id === t.orderId);
+        const profile = db.farmers.find((f) => f.id === t.farmerId);
+        const farmerUser = profile ? db.users.find((u) => u.id === profile.userId) : undefined;
+
+        const events = db.traceEvents
+          .filter((e) => e.batchId === t.id)
+          .sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+        const dateOf = (...types: string[]) =>
+          events.find((e) => types.includes(e.eventType))?.timestamp.slice(0, 10) ?? '';
+
+        return {
+          batchId: t.batchCode,
+          crop: listing?.cropName ?? 'Produce',
+          variety: cert?.variety ?? listing?.cropName ?? '—',
+          farmerName: farmerUser?.name ?? profile?.code ?? 'Member farmer',
+          farmLocation: t.origin,
+          sellerName: order ? sellerName(order.sellerId, order.sellerType) : '—',
+          harvestDate: t.harvestDate,
+          collectionDate: dateOf('AGGREGATED', 'COLLECTED', 'LISTED'),
+          qualityCheckDate: dateOf('QUALITY_CHECKED', 'GRADED'),
+          storageDate: dateOf('STORED'),
+          transportDate: dateOf('SHIPPED', 'DISPATCHED', 'IN_TRANSIT'),
+          deliveryDate: dateOf('DELIVERED'),
+          certifications: (listing?.qualityGrade ? [`Grade ${listing.qualityGrade}`] : []).concat('FSSAI'),
+          transactions: events.map((e) => ({
+            date: e.timestamp.slice(0, 10),
+            action: e.eventType.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()),
+            actor: e.location,
+            location: e.location,
+          })),
+        };
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [version]);
+}
+
+/* ============================ requirements (RFQ) =========================== */
+
+export interface RfqRow {
+  id: string;
+  crop: string;
+  variety: string;
+  quantity: number;
+  unit: string;
+  qualityRequired: string;
+  targetPrice: number;
+  deliveryLocation: string;
+  deliveryDate: string;
+  recurring: boolean;
+  packaging: string;
+  status: 'OPEN' | 'QUOTED' | 'CLOSED';
+  responses: number;
+  createdAt: string;
+  description: string;
+}
+
+export interface OfferRow {
+  id: string;
+  rfqId: string;
+  sellerId: string;
+  sellerName: string;
+  sellerLocation: string;
+  crop: string;
+  quantity: number;
+  unit: string;
+  pricePerUnit: number;
+  quality: string;
+  deliveryDate: string;
+  matchScore: number;
+  status: 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'NEGOTIATING';
+  notes: string;
+  submittedAt: string;
+}
+
+/**
+ * How well a live listing answers a requirement: 50% price fit, 30% quantity
+ * cover, 20% quality. Deterministic, so the same listing always scores the same.
+ */
+export function requirementMatchScore(
+  requirement: { crop: string; quantity: number; quality: string; maxPrice: number },
+  listing: { cropName: string; availableQuantity: number; qualityGrade?: string; expectedPrice: number; qualityScore?: number },
+): number {
+  if (listing.cropName !== requirement.crop) return 0;
+
+  const priceFit = listing.expectedPrice <= requirement.maxPrice
+    ? 1
+    : Math.max(0, 1 - (listing.expectedPrice - requirement.maxPrice) / requirement.maxPrice);
+  const qtyFit = Math.min(1, listing.availableQuantity / Math.max(1, requirement.quantity));
+
+  const rank = (g?: string) => (g === 'A+' ? 4 : g === 'A' ? 3 : g === 'B' ? 2 : 1);
+  const qualityFit = rank(listing.qualityGrade) >= rank(requirement.quality)
+    ? 1
+    : Math.max(0, 1 - (rank(requirement.quality) - rank(listing.qualityGrade)) * 0.15);
+
+  return Math.round(Math.min(99, (priceFit * 0.5 + qtyFit * 0.3 + qualityFit * 0.2) * 100));
+}
+
+/** Buyer's published requirements plus the offers live listings make on them. */
+export function useBuyerRequirements(): { rfqs: RfqRow[]; offers: OfferRow[] } {
+  const { version } = useSystem();
+
+  return useMemo(() => {
+    const rfqs: RfqRow[] = db.requirements
+      .filter((r) => r.buyerId === BUYER_ID)
+      .map((r) => ({
+        id: r.id,
+        crop: r.crop,
+        variety: r.variety,
+        quantity: r.quantity,
+        unit: r.unit,
+        qualityRequired: r.quality,
+        targetPrice: r.maxPrice,
+        deliveryLocation: r.deliveryLocation || r.buyerLocation,
+        deliveryDate: r.deliveryDate,
+        recurring: !!r.recurring,
+        packaging: r.packaging ?? '—',
+        status: r.status === 'Open' ? 'OPEN' : r.status === 'Quoted' ? 'QUOTED' : 'CLOSED',
+        responses: 0,
+        createdAt: r.postedDate,
+        description: r.description ?? '',
+      }));
+
+    // An "offer" is a live listing that can answer the requirement. Nothing is
+    // invented: every offer maps to real stock in db.produce.
+    const offers: OfferRow[] = [];
+    db.requirements
+      .filter((r) => r.buyerId === BUYER_ID && r.status !== 'Closed')
+      .forEach((r) => {
+        db.produce
+          .filter((p) => p.status === 'ACTIVE' && p.availableQuantity > 0 && p.cropName === r.crop)
+          .forEach((p) => {
+            const match = requirementMatchScore(
+              { crop: r.crop, quantity: r.quantity, quality: r.quality, maxPrice: r.maxPrice },
+              p,
+            );
+            if (match <= 0) return;
+            const q = db.quality.find((x) => x.produceId === p.id);
+            offers.push({
+              id: `OFF-${r.id}-${p.id}`,
+              rfqId: r.id,
+              sellerId: p.fpoId ?? p.farmerId ?? '',
+              sellerName: p.sellerName ?? 'Supplier',
+              sellerLocation: p.location,
+              crop: p.cropName,
+              quantity: Math.min(p.availableQuantity, r.quantity),
+              unit: p.unit,
+              pricePerUnit: p.expectedPrice,
+              quality: p.qualityGrade ?? 'B',
+              deliveryDate: r.deliveryDate,
+              matchScore: match,
+              status: 'PENDING',
+              notes: q
+                ? `Grade ${q.grade} · CV score ${q.qualityScore ?? q.score ?? '—'}/100 · ${q.recommendations?.[0] ?? ''}`
+                : 'Freshly listed lot pending a CV quality scan.',
+              submittedAt: p.createdAt,
+            });
+          });
+      });
+
+    rfqs.forEach((r) => {
+      r.responses = offers.filter((o) => o.rfqId === r.id).length;
+    });
+
+    return {
+      rfqs: rfqs.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')),
+      offers: offers.sort((a, b) => b.matchScore - a.matchScore),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [version]);
+}

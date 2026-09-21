@@ -37,8 +37,15 @@ python -m venv .venv
 source .venv/bin/activate  # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp .env.example .env
-uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+
+# Run from inside saathi/ — main.py uses package-relative imports, so uvicorn
+# has to be pointed at `backend.main`, not `main`.
+cd ..
+uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
 ```
+
+From the repo root, `./start-all.sh` boots the API server, the web app and this
+service together.
 
 ### Frontend
 
@@ -56,6 +63,15 @@ Key variables:
 - `FARMILINK_API_URL` - Existing Farmilink API URL
 - `FARMILINK_API_KEY` - API key for Farmilink backend
 - `WS_ALLOWED_ORIGINS` - Frontend origins for WebSocket
+- `STT_MODEL` - Sarvam STT model (default `saaras:v3`)
+
+### LLM / conversational engine
+The voice agent's brain is selectable via `LLM_SERVICE`:
+
+- `LLM_SERVICE=sarvam` (default) - uses `SARVAM_API_KEY` + `LLM_MODEL` (Sarvam 105B). Real-time and works out of the box with your Sarvam key.
+- `LLM_SERVICE=gemini` - uses `GEMINI_API_KEY` + `GEMINI_MODEL` (default `gemini-2.5-flash`). Get a key at https://aistudio.google.com/apikey. Best for broad "full conversational help" beyond the farm tools.
+
+The system prompt is configured so the agent always holds a real conversation (answers general questions about weather, MSP, crop practices, schemes, etc.) and only calls tools when exact live data is needed.
 
 ## Adding new tools
 

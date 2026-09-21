@@ -1,5 +1,7 @@
 // Centralized mock data for KisanNexus Buyer Portal
 
+export type QualityGrade = 'A+' | 'A' | 'B' | 'C';
+
 export interface BuyerProfile {
   company: string;
   contactPerson: string;
@@ -63,7 +65,7 @@ export interface Order {
   status: 'PENDING' | 'CONFIRMED' | 'PROCESSING' | 'PACKED' | 'DISPATCHED' | 'IN_TRANSIT' | 'DELIVERED' | 'CANCELLED';
   orderedAt: string;
   trackingId: string;
-  paymentStatus: 'PENDING' | 'PAID' | 'ESCROW';
+  paymentStatus: 'PENDING' | 'PAID' | 'ESCROW' | 'REFUNDED';
 }
 
 export interface Payment {
@@ -78,6 +80,9 @@ export interface Payment {
   method: string;
   paidAt: string;
   invoiceAvailable: boolean;
+  deliveryStatus: 'PENDING' | 'SHIPPED' | 'DELIVERED' | 'CONFIRMED';
+  escrowStatus: 'NONE' | 'HELD' | 'RELEASED' | 'REFUNDED';
+  blockchainHash: string;
 }
 
 export interface Supplier {
@@ -576,6 +581,9 @@ export const PAYMENTS: Payment[] = [
     method: 'Bank Transfer',
     paidAt: '2026-08-14',
     invoiceAvailable: true,
+    deliveryStatus: 'DELIVERED',
+    escrowStatus: 'RELEASED',
+    blockchainHash: '0x7f9e3d2a1b4c6e8f0a2d4b6c8e0f2a4d6b8c0e2f',
   },
   {
     id: 'PAY-BR-002',
@@ -589,6 +597,9 @@ export const PAYMENTS: Payment[] = [
     method: 'UPI',
     paidAt: '2026-08-10',
     invoiceAvailable: true,
+    deliveryStatus: 'DELIVERED',
+    escrowStatus: 'RELEASED',
+    blockchainHash: '0x3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c',
   },
   {
     id: 'PAY-BR-003',
@@ -602,6 +613,9 @@ export const PAYMENTS: Payment[] = [
     method: 'Escrow',
     paidAt: '',
     invoiceAvailable: true,
+    deliveryStatus: 'SHIPPED',
+    escrowStatus: 'HELD',
+    blockchainHash: '0x9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d',
   },
   {
     id: 'PAY-BR-004',
@@ -615,6 +629,9 @@ export const PAYMENTS: Payment[] = [
     method: 'Bank Transfer',
     paidAt: '2026-08-07',
     invoiceAvailable: true,
+    deliveryStatus: 'DELIVERED',
+    escrowStatus: 'RELEASED',
+    blockchainHash: '0x2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f',
   },
   {
     id: 'PAY-BR-005',
@@ -628,6 +645,9 @@ export const PAYMENTS: Payment[] = [
     method: 'Pending',
     paidAt: '',
     invoiceAvailable: false,
+    deliveryStatus: 'PENDING',
+    escrowStatus: 'NONE',
+    blockchainHash: '',
   },
   {
     id: 'PAY-BR-006',
@@ -641,6 +661,9 @@ export const PAYMENTS: Payment[] = [
     method: 'Bank Transfer',
     paidAt: '2026-08-04',
     invoiceAvailable: true,
+    deliveryStatus: 'DELIVERED',
+    escrowStatus: 'RELEASED',
+    blockchainHash: '0x5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c',
   },
   {
     id: 'PAY-BR-007',
@@ -654,6 +677,9 @@ export const PAYMENTS: Payment[] = [
     method: 'Bank Transfer',
     paidAt: '2026-07-30',
     invoiceAvailable: true,
+    deliveryStatus: 'DELIVERED',
+    escrowStatus: 'RELEASED',
+    blockchainHash: '0x8c0e2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a4c6e',
   },
   {
     id: 'PAY-BR-008',
@@ -667,6 +693,9 @@ export const PAYMENTS: Payment[] = [
     method: 'Refund',
     paidAt: '2026-07-25',
     invoiceAvailable: true,
+    deliveryStatus: 'PENDING',
+    escrowStatus: 'REFUNDED',
+    blockchainHash: '0x1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d',
   },
 ];
 
@@ -901,7 +930,7 @@ export const QUALITY_VERIFICATIONS: QualityVerification[] = [
       { name: 'Color', value: 'Green-Yellow', status: 'PASS' },
       { name: 'Sugar Content', value: '18 Brix', status: 'PASS' },
       { name: 'Shattering', value: '3%', status: 'WARN' },
-      { MRL Compliance: 'Within Limits', status: 'PASS' },
+      { name: 'MRL Compliance', value: 'Within Limits', status: 'PASS' },
     ],
     verifiedAt: '2026-08-24',
     status: 'APPROVED',

@@ -1,0 +1,245 @@
+import React, { useState } from 'react';
+import {
+  Eye, X, CheckCircle, AlertCircle, XCircle, Award, ShieldCheck,
+  ChevronRight, FileText, AlertTriangle, RefreshCw,
+} from 'lucide-react';
+import { useBuyerQuality, type QualityRow } from './buyerLive';
+
+const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string; icon: React.ReactNode }> = {
+  PENDING: { label: 'Pending Review', color: 'text-amber-700', bg: 'bg-amber-50 border-amber-200', icon: <AlertCircle className="w-4 h-4 text-amber-600" /> },
+  APPROVED: { label: 'Approved', color: 'text-emerald-700', bg: 'bg-emerald-50 border-emerald-200', icon: <CheckCircle className="w-4 h-4 text-emerald-600" /> },
+  REJECTED: { label: 'Rejected', color: 'text-red-700', bg: 'bg-red-50 border-red-200', icon: <XCircle className="w-4 h-4 text-red-600" /> },
+  DISPUTED: { label: 'Disputed', color: 'text-violet-700', bg: 'bg-violet-50 border-violet-200', icon: <AlertTriangle className="w-4 h-4 text-violet-600" /> },
+};
+
+const PARAM_STATUS_STYLES = {
+  PASS: { bg: 'bg-emerald-50 text-emerald-700 border-emerald-200', label: 'Pass' },
+  WARN: { bg: 'bg-amber-50 text-amber-700 border-amber-200', label: 'Warning' },
+  FAIL: { bg: 'bg-red-50 text-red-700 border-red-200', label: 'Fail' },
+};
+
+const BuyerQuality: React.FC = () => {
+  const baseVerifications = useBuyerQuality();
+  // Rows come from the shared store; approve / reject / dispute are the
+  // buyer's review decisions, held locally until a review API exists.
+  const [reviewState, setReviewState] = useState<Record<string, QualityRow['status']>>({});
+  const [selectedQv, setSelectedQv] = useState<QualityRow | null>(null);
+
+  const verifications = baseVerifications.map((v) => ({ ...v, status: reviewState[v.id] ?? v.status }));
+
+  const setStatus = (id: string, status: QualityRow['status']) =>
+    setReviewState((prev) => ({ ...prev, [id]: status }));
+
+  const handleApprove = (id: string) => {
+    setStatus(id, 'APPROVED');
+    alert('Quality approved! Payment will be released from escrow.');
+  };
+
+  const handleReject = (id: string) => {
+    setStatus(id, 'REJECTED');
+    alert('Quality rejected. Dispute has been raised with the supplier.');
+  };
+
+  const handleDispute = (id: string) => {
+    const reason = prompt('Please describe the quality issue:');
+    if (reason) {
+      setStatus(id, 'DISPUTED');
+      alert(`Dispute raised: "${reason}". QC team will review within 24 hours.`);
+    }
+  };
+
+  const stats = {
+    total: verifications.length,
+    approved: verifications.filter(v => v.status === 'APPROVED').length,
+    pending: verifications.filter(v => v.status === 'PENDING').length,
+    avgScore: verifications.length
+      ? Math.round(verifications.reduce((s, v) => s + v.aiScore, 0) / verifications.length)
+      : 0,
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-lg font-semibold text-[#18221C]">Quality Verification</h2>
+          <p className="text-xs text-[#687268]">Review AI quality assessments and batch certifications</p>
+        </div>
+        <button onClick={() => alert('Refreshing quality data...')} className="h-10 px-4 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center gap-2">
+          <RefreshCw className="w-4 h-4" /> Refresh
+        </button>
+      </div>
+
+      {/* Stats */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="rounded-xl border border-[rgba(30,50,30,0.12)] bg-white p-4">
+          <div className="text-xs text-[#687268] mb-1">Total Verifications</div>
+          <div className="text-lg font-bold text-[#18221C] font-mono">{stats.total}</div>
+        </div>
+        <div className="rounded-xl border border-[rgba(30,50,30,0.12)] bg-white p-4">
+          <div className="text-xs text-[#687268] mb-1">Approved</div>
+          <div className="text-lg font-bold text-emerald-600 font-mono">{stats.approved}</div>
+        </div>
+        <div className="rounded-xl border border-[rgba(30,50,30,0.12)] bg-white p-4">
+          <div className="text-xs text-[#687268] mb-1">Pending Review</div>
+          <div className="text-lg font-bold text-amber-600 font-mono">{stats.pending}</div>
+        </div>
+        <div className="rounded-xl border border-[rgba(30,50,30,0.12)] bg-white p-4">
+          <div className="text-xs text-[#687268] mb-1">Avg AI Score</div>
+          <div className="text-lg font-bold text-[#3F6B3F] font-mono">{stats.avgScore}/100</div>
+        </div>
+      </div>
+
+      {/* Quality Verifications */}
+      <div className="space-y-3">
+        {verifications.length === 0 && (
+          <div className="rounded-xl border border-[rgba(30,50,30,0.12)] bg-white p-10 text-center">
+            <ShieldCheck className="w-8 h-8 mx-auto mb-2 text-[#8A938A] opacity-40" />
+            <p className="text-sm text-[#687268]">
+              No quality certificates yet — place an order to see AI assessments here.
+            </p>
+          </div>
+        )}
+        {verifications.map((qv) => (
+          <div key={qv.id} className="rounded-xl border border-[rgba(30,50,30,0.12)] bg-white p-4">
+            <div className="flex items-start justify-between mb-3">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-lg bg-[#EEF3E8] grid place-items-center">
+                  {STATUS_CONFIG[qv.status]?.icon}
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h4 className="text-sm font-semibold text-[#18221C]">{qv.crop}</h4>
+                    <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full border ${STATUS_CONFIG[qv.status]?.bg} ${STATUS_CONFIG[qv.status]?.color}`}>
+                      {STATUS_CONFIG[qv.status]?.label}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#687268] mt-0.5">Batch: {qv.batchId} · {qv.sellerName}</p>
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="flex items-center gap-1">
+                  <Award className="w-4 h-4 text-[#3F6B3F]" />
+                  <span className="text-lg font-bold font-mono text-[#3F6B3F]">{qv.aiScore}</span>
+                </div>
+                <span className="text-[10px] text-[#8A938A]">{qv.grade} Grade</span>
+              </div>
+            </div>
+
+            {/* Parameters Preview */}
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 mb-3">
+              {qv.parameters.slice(0, 6).map((p, i) => (
+                <div key={i} className={`p-2 rounded-lg border ${PARAM_STATUS_STYLES[p.status].bg}`}>
+                  <div className="text-[9px] text-[#687268]">{p.name}</div>
+                  <div className="text-[10px] font-mono font-medium">{p.value}</div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-between pt-3 border-t border-[rgba(30,50,30,0.08)]">
+              <div className="flex items-center gap-2 text-xs text-[#687268]">
+                <span>Verified: {qv.verifiedAt}</span>
+                {qv.certificateUrl && <span className="flex items-center gap-0.5"><ShieldCheck className="w-3 h-3 text-emerald-500" /> Cert Available</span>}
+              </div>
+              <div className="flex items-center gap-2">
+                <button onClick={() => setSelectedQv(qv)} className="text-xs text-[#3F6B3F] font-medium flex items-center gap-1 hover:underline">
+                  <Eye className="w-3 h-3" /> View Details
+                </button>
+                {qv.status === 'PENDING' && (
+                  <>
+                    <button onClick={() => handleApprove(qv.id)} className="h-7 px-3 rounded-lg bg-[#3F6B3F] text-white text-xs font-medium hover:bg-[#2d5a3d]">Approve</button>
+                    <button onClick={() => handleReject(qv.id)} className="h-7 px-3 rounded-lg border border-red-200 text-red-600 text-xs font-medium hover:bg-red-50">Reject</button>
+                  </>
+                )}
+                {qv.status === 'APPROVED' && (
+                  <button onClick={() => handleDispute(qv.id)} className="h-7 px-3 rounded-lg border border-violet-200 text-violet-600 text-xs font-medium hover:bg-violet-50">Raise Dispute</button>
+                )}
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Quality Detail Modal */}
+      {selectedQv && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30 backdrop-blur-sm" onClick={() => setSelectedQv(null)}>
+          <div className="w-full max-w-lg bg-white rounded-3xl shadow-2xl max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between p-5 border-b border-[rgba(30,50,30,0.08)]">
+              <h3 className="text-base font-semibold text-[#18221C]">Quality Report — {selectedQv.batchId}</h3>
+              <button onClick={() => setSelectedQv(null)} className="w-8 h-8 rounded-full bg-[#F5F6EF] flex items-center justify-center"><X className="w-4 h-4" /></button>
+            </div>
+            <div className="p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className={`text-xs font-medium px-2.5 py-1 rounded-full border ${STATUS_CONFIG[selectedQv.status]?.bg} ${STATUS_CONFIG[selectedQv.status]?.color}`}>
+                    {STATUS_CONFIG[selectedQv.status]?.label}
+                  </span>
+                  <span className="text-xs font-mono text-[#3F6B3F] bg-[#EEF3E8] px-2 py-0.5 rounded">{selectedQv.grade} Grade</span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <Award className="w-5 h-5 text-[#3F6B3F]" />
+                  <span className="text-2xl font-bold font-mono text-[#3F6B3F]">{selectedQv.aiScore}/100</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 text-sm">
+                <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-[#687268] block">Crop</span><span className="font-medium text-[#18221C]">{selectedQv.crop}</span></div>
+                <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-[#687268] block">Supplier</span><span className="font-medium text-[#18221C]">{selectedQv.sellerName}</span></div>
+                <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-[#687268] block">Verified</span><span className="font-mono text-[#18221C]">{selectedQv.verifiedAt}</span></div>
+                <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-[#687268] block">Batch ID</span><span className="font-mono text-[#18221C]">{selectedQv.batchId}</span></div>
+              </div>
+
+              {/* Images */}
+              {selectedQv.images.length > 0 && (
+                <div>
+                  <span className="text-xs font-medium text-[#687268] block mb-2">Crop Images</span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {selectedQv.images.map((img, i) => (
+                      <div key={i} className="h-24 rounded-lg overflow-hidden bg-[#EEF3E8]">
+                        <img src={img} alt={`Quality ${i + 1}`} className="w-full h-full object-cover" />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Parameters */}
+              <div>
+                <span className="text-xs font-medium text-[#687268] uppercase tracking-wide block mb-2">Quality Parameters</span>
+                <div className="space-y-1.5">
+                  {selectedQv.parameters.map((p, i) => (
+                    <div key={i} className="flex items-center justify-between p-2.5 rounded-lg bg-[#F5F6EF]">
+                      <span className="text-sm text-[#18221C]">{p.name}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-mono text-[#18221C]">{p.value}</span>
+                        <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full border ${PARAM_STATUS_STYLES[p.status].bg}`}>
+                          {PARAM_STATUS_STYLES[p.status].label}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex gap-2">
+                {selectedQv.certificateUrl && (
+                  <button onClick={() => alert(`Downloading certificate: ${selectedQv.certificateUrl}`)} className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center justify-center gap-2">
+                    <FileText className="w-4 h-4" /> View Certificate
+                  </button>
+                )}
+                {selectedQv.status === 'PENDING' && (
+                  <>
+                    <button onClick={() => { handleApprove(selectedQv.id); setSelectedQv(null); }} className="flex-1 h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d]">Approve Quality</button>
+                    <button onClick={() => { handleDispute(selectedQv.id); setSelectedQv(null); }} className="h-10 px-4 rounded-xl border border-violet-200 text-violet-600 text-sm font-medium">Dispute</button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default BuyerQuality;

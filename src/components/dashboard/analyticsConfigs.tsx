@@ -7,6 +7,8 @@ import {
 import type { AnalyticsConfig } from './AnalyticsDashboard';
 import AnalyticsDashboard from './AnalyticsDashboard';
 import { DashboardLayout } from './DashboardLayout';
+import FpoDashboard from './FpoDashboard';
+import BuyerDashboard from './BuyerDashboard';
 
 /* Shared status pill classes (kept literal so Tailwind can scan them) */
 const ST = {
@@ -316,12 +318,12 @@ export const FarmerAnalyticsDashboard: React.FC = () => (
 
 export const FpoAnalyticsDashboard: React.FC = () => (
   <DashboardLayout role="fpo">
-    <AnalyticsDashboard config={FPO_ANALYTICS_CONFIG} />
+    <FpoDashboard />
   </DashboardLayout>
 );
 
 export const BuyerAnalyticsDashboard: React.FC = () => (
   <DashboardLayout role="buyer">
-    <AnalyticsDashboard config={BUYER_ANALYTICS_CONFIG} />
+    <BuyerDashboard />
   </DashboardLayout>
 );

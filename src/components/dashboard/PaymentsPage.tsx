@@ -1,4 +1,5 @@
-import React, { useState, useCallback, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
+import { motion, AnimatePresence, type Variants } from 'framer-motion';
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
 } from 'recharts';
@@ -11,10 +12,12 @@ import {
 import { GlassCard } from '../ui/GlassCard';
 import { Loading } from '../ui/Loading';
 import { ErrorState } from '../ui/ErrorState';
+import { db } from '../../system/store';
+import { useSystem } from '../../system/SystemContext';
+import { getActorIds } from '../../system/session';
+import { resolveCropName, resolveUserName } from '../../system/relations';
 
 import {
-  PAYMENTS, MONTHLY_EARNINGS, PAYMENT_METHODS, PAYMENT_ALERTS,
-  EARNINGS_BREAKDOWN, generateChartData, PAYMENT_FLOW_STEPS,
   type Payment, type PaymentStatus,
 } from './paymentsData';
 
@@ -44,6 +47,16 @@ const compactFormatter = new Intl.NumberFormat('en-IN', {
   maximumFractionDigits: 1,
 });
 
+const container: Variants = {
+  hidden: { opacity: 0 },
+  show: { opacity: 1, transition: { staggerChildren: 0.08, delayChildren: 0.05 } },
+};
+
+const item: Variants = {
+  hidden: { opacity: 0, y: 16 },
+  show: { opacity: 1, y: 0, transition: { duration: 0.45, ease: [0.16, 1, 0.3, 1] as [number, number, number, number] } },
+};
+
 const FlowIcon: React.FC<{ icon: string; active: boolean }> = ({ icon, active }) => {
   const icons: Record<string, React.ReactNode> = {
     ShoppingCart: <ShoppingCart className="w-4 h-4" />,
@@ -69,10 +82,37 @@ const SkeletonCard: React.FC = () => (
   </div>
 );
 
+/** Map a store Payment record to the Payment view-model shape this page expects. */
+function dbPaymentToView(
+  p: typeof db.payments[number],
+  orders: typeof db.orders[number][],
+): Payment {
+  const order = orders.find((o) => o.id === p.orderId);
+  const crop = order?.items?.[0] ? resolveCropName(order.items[0]) : 'Produce';
+  const buyerUser = db.users.find((u) => u.id === p.buyerId);
+  const sellerProfile = db.farmers.find((f) => f.id === p.sellerId);
+  const quantity = order?.items?.reduce((s, i) => s + i.quantity, 0) ?? 0;
+  return {
+    id: p.id,
+    transactionId: p.transactionId,
+    orderId: p.orderId,
+    buyer: resolveUserName(p.buyerId),
+    buyerLocation: buyerUser ? [sellerProfile?.village, sellerProfile?.district].filter(Boolean).join(', ') : '',
+    crop,
+    quantity,
+    amount: p.amount,
+    status: p.status as PaymentStatus,
+    method: p.method,
+    platformFee: Math.round(p.amount * 0.02),
+    netAmount: Math.round(p.amount * 0.98),
+    expectedReleaseDate: p.paidAt ?? '',
+    createdAt: p.createdAt ?? p.paidAt ?? '',
+  } as Payment;
+}
+
 export const PaymentsPage: React.FC = () => {
-  const [loading, setLoading] = useState(true);
+  const { version } = useSystem();
   const [error, setError] = useState(false);
-  const [payments, setPayments] = useState<Payment[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [dateFilter, setDateFilter] = useState<DateFilter>('all');
@@ -80,20 +120,16 @@ export const PaymentsPage: React.FC = () => {
   const [selectedPayment, setSelectedPayment] = useState<Payment | null>(null);
   const [showDetail, setShowDetail] = useState(false);
 
-  const loadPayments = useCallback(async () => {
-    setLoading(true);
-    setError(false);
-    try {
-      await new Promise((r) => setTimeout(r, 600));
-      setPayments(PAYMENTS);
-    } catch {
-      setError(true);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  // Load payments from the store, scoped to the current farmer (seller).
+  const payments = useMemo(() => {
+    const actor = getActorIds('FARMER');
+    if (!actor.farmerId) return [];
+    return db.payments
+      .filter((p) => p.sellerId === actor.farmerId)
+      .map((p) => dbPaymentToView(p, db.orders));
+  }, [version]);
 
-  useEffect(() => { loadPayments(); }, [loadPayments]);
+  const loading = false;
 
   const stats = useMemo(() => {
     const totalReceived = payments.filter((p) => p.status === 'PAID').reduce((s, p) => s + p.amount, 0);
@@ -139,7 +175,80 @@ export const PaymentsPage: React.FC = () => {
     return result;
   }, [payments, statusFilter, searchQuery, dateFilter]);
 
-  const chartData = useMemo(() => generateChartData(chartPeriod), [chartPeriod]);
+  // Build chart data from real payments.
+  const chartData = useMemo(() => {
+    const buckets: { date: string; earnings: number; pending: number }[] = [];
+    const now = new Date();
+    const days = chartPeriod === '7d' ? 7 : chartPeriod === '30d' ? 30 : chartPeriod === '3m' ? 90 : 365;
+    for (let i = days; i >= 0; i -= Math.max(1, Math.floor(days / 12))) {
+      const d = new Date(now.getTime() - i * 864e5);
+      const label = `${d.getDate()}/${d.getMonth() + 1}`;
+      const dayEarnings = payments
+        .filter((p) => p.status === 'PAID' && new Date(p.createdAt) <= d)
+        .reduce((s, p) => s + p.netAmount, 0);
+      const dayPending = payments
+        .filter((p) => (p.status === 'PENDING' || p.status === 'ESCROW') && new Date(p.createdAt) <= d)
+        .reduce((s, p) => s + p.amount, 0);
+      buckets.push({ date: label, earnings: dayEarnings, pending: dayPending });
+    }
+    return buckets;
+  }, [payments, chartPeriod]);
+
+  // Derive payment flow steps from the data.
+  const PAYMENT_FLOW_STEPS = [
+    { icon: 'ShoppingCart', label: 'Order Placed' },
+    { icon: 'Shield', label: 'Escrow Secured' },
+    { icon: 'Truck', label: 'In Transit' },
+    { icon: 'CheckCircle', label: 'Delivered' },
+    { icon: 'Banknote', label: 'Payment Released' },
+  ];
+
+  // Derive alerts from the store data.
+  const paymentAlerts = useMemo(() => {
+    const alerts: { id: string; type: 'success' | 'warning' | 'info'; message: string }[] = [];
+    const pendingPayments = payments.filter((p) => p.status === 'PENDING' || p.status === 'ESCROW');
+    if (pendingPayments.length > 0) {
+      alerts.push({ id: 'pending', type: 'warning', message: `${pendingPayments.length} payment${pendingPayments.length !== 1 ? 's' : ''} pending in escrow.` });
+    }
+    const recentlyPaid = payments.filter((p) => p.status === 'PAID').slice(0, 1);
+    recentlyPaid.forEach((p) => {
+      alerts.push({ id: `paid-${p.id}`, type: 'success', message: `Payment of ₹${p.amount.toLocaleString('en-IN')} received for ${p.orderId}.` });
+    });
+    return alerts;
+  }, [payments]);
+
+  // Derive earnings breakdown from the store.
+  const earningsBreakdown = useMemo(() => {
+    const gross = payments.filter((p) => p.status === 'PAID').reduce((s, p) => s + p.amount, 0);
+    const fees = payments.filter((p) => p.status === 'PAID').reduce((s, p) => s + p.platformFee, 0);
+    return {
+      grossSales: gross,
+      platformFees: fees,
+      otherCharges: 0,
+      netEarnings: gross - fees,
+    };
+  }, [payments]);
+
+  // Derive monthly earnings from the store.
+  const monthlyEarnings = useMemo(() => {
+    const months: { month: string; earnings: number }[] = [];
+    const now = new Date();
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const monthName = d.toLocaleString('en', { month: 'short' });
+      const earnings = payments
+        .filter((p) => p.status === 'PAID' && p.createdAt && new Date(p.createdAt) >= d && new Date(p.createdAt) < new Date(d.getFullYear(), d.getMonth() + 1, 1))
+        .reduce((s, p) => s + p.netAmount, 0);
+      months.push({ month: monthName, earnings });
+    }
+    return months;
+  }, [payments]);
+
+  // Static payment methods (demo defaults).
+  const paymentMethods = [
+    { type: 'BANK_ACCOUNT', identifier: 'HDFC Bank ****4521', primary: true, verified: true },
+    { type: 'UPI', identifier: 'farmer@upi', primary: false, verified: true },
+  ];
 
   const openDetail = (payment: Payment) => {
     setSelectedPayment(payment);
@@ -159,7 +268,7 @@ export const PaymentsPage: React.FC = () => {
   }
 
   if (error) {
-    return <ErrorState message="Payment information is temporarily unavailable." onRetry={loadPayments} />;
+    return <ErrorState message="Payment information is temporarily unavailable." onRetry={() => setError(false)} />;
   }
 
   if (payments.length === 0) {
@@ -176,68 +285,93 @@ export const PaymentsPage: React.FC = () => {
   }
 
   return (
-    <div className="space-y-6">
+    <motion.div
+      className="space-y-6"
+      initial="hidden"
+      animate="show"
+      variants={container}
+    >
       {/* 1. Payment Overview */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <GlassCard className="p-5">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-[#687268] uppercase tracking-wide">Total Earnings</span>
-            <TrendingUp className="w-4 h-4 text-[#3F6B3F]" />
-          </div>
-          <div className="text-2xl font-bold text-[#18221C] font-mono">{compactFormatter.format(stats.totalEarnings)}</div>
-          <div className="flex items-center gap-1 mt-1">
-            {stats.changePercent >= 0 ? <ArrowUpRight className="w-3.5 h-3.5 text-emerald-600" /> : <ArrowDownRight className="w-3.5 h-3.5 text-red-500" />}
-            <span className={`text-xs font-medium ${stats.changePercent >= 0 ? 'text-emerald-600' : 'text-red-500'}`}>
-              {Math.abs(stats.changePercent).toFixed(1)}% this month
-            </span>
-          </div>
-        </GlassCard>
+      <motion.div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" variants={container}>
+        <motion.div variants={item}>
+          <GlassCard className="p-5 interactive-glass">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-medium text-[#687268] uppercase tracking-wide">Total Earnings</span>
+              <motion.div whileHover={{ scale: 1.15, rotate: 5 }} transition={{ duration: 0.2 }}>
+                <TrendingUp className="w-4 h-4 text-[#3F6B3F]" />
+              </motion.div>
+            </div>
+            <div className="text-2xl font-bold text-[#18221C] font-mono">{compactFormatter.format(stats.totalEarnings)}</div>
+            <div className="flex items-center gap-1 mt-1">
+              {stats.changePercent >= 0 ? <ArrowUpRight className="w-3.5 h-3.5 text-emerald-600" /> : <ArrowDownRight className="w-3.5 h-3.5 text-red-500" />}
+              <span className={`text-xs font-medium ${stats.changePercent >= 0 ? 'text-emerald-600' : 'text-red-500'}`}>
+                {Math.abs(stats.changePercent).toFixed(1)}% this month
+              </span>
+            </div>
+          </GlassCard>
+        </motion.div>
 
-        <GlassCard className="p-5">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-[#687268] uppercase tracking-wide">Received</span>
-            <Wallet className="w-4 h-4 text-emerald-600" />
-          </div>
-          <div className="text-2xl font-bold text-[#18221C] font-mono">{compactFormatter.format(stats.totalReceived)}</div>
-          <span className="text-xs text-[#687268] mt-1">From {payments.filter((p) => p.status === 'PAID').length} payments</span>
-        </GlassCard>
+        <motion.div variants={item}>
+          <GlassCard className="p-5 interactive-glass">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-medium text-[#687268] uppercase tracking-wide">Received</span>
+              <motion.div whileHover={{ scale: 1.15 }} transition={{ duration: 0.2 }}>
+                <Wallet className="w-4 h-4 text-emerald-600" />
+              </motion.div>
+            </div>
+            <div className="text-2xl font-bold text-[#18221C] font-mono">{compactFormatter.format(stats.totalReceived)}</div>
+            <span className="text-xs text-[#687268] mt-1">From {payments.filter((p) => p.status === 'PAID').length} payments</span>
+          </GlassCard>
+        </motion.div>
 
-        <GlassCard className="p-5">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-[#687268] uppercase tracking-wide">Pending</span>
-            <Clock className="w-4 h-4 text-amber-500" />
-          </div>
-          <div className="text-2xl font-bold text-[#18221C] font-mono">{compactFormatter.format(stats.pendingAmount)}</div>
-          <span className="text-xs text-[#687268] mt-1">{stats.pendingCount} payment{stats.pendingCount !== 1 ? 's' : ''}</span>
-        </GlassCard>
+        <motion.div variants={item}>
+          <GlassCard className="p-5 interactive-glass">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-medium text-[#687268] uppercase tracking-wide">Pending</span>
+              <motion.div whileHover={{ scale: 1.15 }} transition={{ duration: 0.2 }}>
+                <Clock className="w-4 h-4 text-amber-500" />
+              </motion.div>
+            </div>
+            <div className="text-2xl font-bold text-[#18221C] font-mono">{compactFormatter.format(stats.pendingAmount)}</div>
+            <span className="text-xs text-[#687268] mt-1">{stats.pendingCount} payment{stats.pendingCount !== 1 ? 's' : ''}</span>
+          </GlassCard>
+        </motion.div>
 
-        <GlassCard className="p-5">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-[#687268] uppercase tracking-wide">In Escrow</span>
-            <Shield className="w-4 h-4 text-blue-500" />
-          </div>
-          <div className="text-2xl font-bold text-[#18221C] font-mono">{compactFormatter.format(stats.escrow)}</div>
-          <span className="text-xs text-[#687268] mt-1">{payments.filter((p) => p.status === 'ESCROW').length} order(s)</span>
-        </GlassCard>
-      </div>
+        <motion.div variants={item}>
+          <GlassCard className="p-5 interactive-glass">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-medium text-[#687268] uppercase tracking-wide">In Escrow</span>
+              <motion.div whileHover={{ scale: 1.15 }} transition={{ duration: 0.2 }}>
+                <Shield className="w-4 h-4 text-blue-500" />
+              </motion.div>
+            </div>
+            <div className="text-2xl font-bold text-[#18221C] font-mono">{compactFormatter.format(stats.escrow)}</div>
+            <span className="text-xs text-[#687268] mt-1">{payments.filter((p) => p.status === 'ESCROW').length} order(s)</span>
+          </GlassCard>
+        </motion.div>
+      </motion.div>
 
       {/* 2. Earnings Analytics */}
-      <GlassCard className="p-5">
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h3 className="text-base font-semibold text-[#18221C]">Earnings Analytics</h3>
-            <p className="text-xs text-[#687268]">Payment trends over time</p>
+      <motion.div variants={item}>
+        <GlassCard className="p-5 interactive-glass">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h3 className="text-base font-semibold text-[#18221C]">Earnings Analytics</h3>
+              <p className="text-xs text-[#687268]">Payment trends over time</p>
+            </div>
+            <motion.div className="flex gap-1 bg-[#EEF3E8] rounded-xl p-1">
+              {(['7d', '30d', '3m', '1y'] as ChartPeriod[]).map((p) => (
+                <motion.button key={p} onClick={() => setChartPeriod(p)}
+                  whileHover={{ scale: 1.05 }}
+                  whileTap={{ scale: 0.97 }}
+                  transition={{ duration: 0.15 }}
+                  className={`px-3 py-1 text-xs font-medium rounded-lg transition-colors ${chartPeriod === p ? 'bg-brand-deep text-white shadow-sm' : 'text-[#687268] hover:text-[#18221C]'}`}>
+                  {p === '7d' ? '7 Days' : p === '30d' ? '30 Days' : p === '3m' ? '3 Months' : '1 Year'}
+                </motion.button>
+              ))}
+            </motion.div>
           </div>
-          <div className="flex gap-1 bg-[#EEF3E8] rounded-xl p-1">
-            {(['7d', '30d', '3m', '1y'] as ChartPeriod[]).map((p) => (
-              <button key={p} onClick={() => setChartPeriod(p)}
-                className={`px-3 py-1 text-xs font-medium rounded-lg transition-colors ${chartPeriod === p ? 'bg-white text-[#18221C] shadow-sm' : 'text-[#687268] hover:text-[#18221C]'}`}>
-                {p === '7d' ? '7 Days' : p === '30d' ? '30 Days' : p === '3m' ? '3 Months' : '1 Year'}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="h-56">
+          <div className="h-56">
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={chartData}>
               <defs>
@@ -260,91 +394,163 @@ export const PaymentsPage: React.FC = () => {
           </ResponsiveContainer>
         </div>
       </GlassCard>
+      </motion.div>
 
       {/* 3. Payment Flow */}
-      <GlassCard className="p-5">
-        <h3 className="text-base font-semibold text-[#18221C] mb-3">Payment Lifecycle</h3>
-        <div className="flex items-center gap-2 overflow-x-auto pb-2">
-          {PAYMENT_FLOW_STEPS.map((step, i) => (
-            <React.Fragment key={i}>
-              <div className="flex flex-col items-center gap-1 min-w-[70px]">
-                <FlowIcon icon={step.icon} active={i < 4} />
-                <span className="text-[10px] text-[#687268] text-center leading-tight">{step.label}</span>
-              </div>
-              {i < PAYMENT_FLOW_STEPS.length - 1 && (
-                <ArrowRight className="w-3.5 h-3.5 text-[#8A938A] shrink-0" />
-              )}
-            </React.Fragment>
-          ))}
-        </div>
-      </GlassCard>
+      <motion.div variants={item}>
+        <GlassCard className="p-5">
+          <h3 className="text-base font-semibold text-[#18221C] mb-3">Payment Lifecycle</h3>
+          <motion.div className="flex items-center gap-2 overflow-x-auto pb-2"
+            initial="hide"
+            animate="show"
+            variants={{
+              hide: { opacity: 0 },
+              show: { opacity: 1, transition: { staggerChildren: 0.12, delayChildren: 0.2 } }
+            }}>
+            {PAYMENT_FLOW_STEPS.map((step, i) => (
+              <React.Fragment key={i}>
+                <motion.div
+                  variants={{ hide: { opacity: 0, y: 10 }, show: { opacity: 1, y: 0 } }}
+                  transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+                  className="flex flex-col items-center gap-1 min-w-[70px]"
+                >
+                  <motion.div
+                    initial={{ scale: 0.8, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    transition={{ duration: 0.3, delay: 0.15 + i * 0.08 }}
+                  >
+                    <FlowIcon icon={step.icon} active={i < 4} />
+                  </motion.div>
+                  <span className="text-[10px] text-[#687268] text-center leading-tight">{step.label}</span>
+                </motion.div>
+                {i < PAYMENT_FLOW_STEPS.length - 1 && (
+                  <motion.div
+                    initial={{ scaleX: 0 }}
+                    animate={{ scaleX: 1 }}
+                    transition={{ duration: 0.4, delay: 0.2 + i * 0.08 }}
+                  >
+                    <ArrowRight className="w-3.5 h-3.5 text-[#8A938A] shrink-0" />
+                  </motion.div>
+                )}
+              </React.Fragment>
+            ))}
+          </motion.div>
+        </GlassCard>
+      </motion.div>
 
       {/* 11. Payment Alerts */}
-      {PAYMENT_ALERTS.length > 0 && (
-        <div className="space-y-2">
-          {PAYMENT_ALERTS.map((alert) => (
-            <div key={alert.id} className={`rounded-xl border px-4 py-3 flex items-start gap-3 ${
-              alert.type === 'success' ? 'bg-emerald-50 border-emerald-200' :
-              alert.type === 'warning' ? 'bg-amber-50 border-amber-200' :
-              'bg-blue-50 border-blue-200'
-            }`}>
+      {paymentAlerts.length > 0 && (
+        <motion.div
+          className="space-y-2"
+          initial="hide"
+          animate="show"
+          variants={{
+            hide: { opacity: 0 },
+            show: { opacity: 1, transition: { staggerChildren: 0.08, delayChildren: 0.1 } }
+          }}
+        >
+          {paymentAlerts.map((alert) => (
+            <motion.div
+              key={alert.id}
+              variants={{ hide: { opacity: 0, x: -10 }, show: { opacity: 1, x: 0 } }}
+              transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+              className={`rounded-xl border px-4 py-3 flex items-start gap-3 ${
+                alert.type === 'success' ? 'bg-emerald-50 border-emerald-200' :
+                alert.type === 'warning' ? 'bg-amber-50 border-amber-200' :
+                'bg-blue-50 border-blue-200'
+              }`}
+            >
               {alert.type === 'success' ? <CheckCircle className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" /> :
                alert.type === 'warning' ? <AlertCircle className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" /> :
                <Clock className="w-4 h-4 text-blue-600 mt-0.5 shrink-0" />}
               <span className="text-sm text-[#18221C]">{alert.message}</span>
-            </div>
+            </motion.div>
           ))}
-        </div>
+        </motion.div>
       )}
 
       {/* 7. Earnings Breakdown + 8. Payment Methods + 9. Monthly Earnings */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <GlassCard className="p-5">
-          <h3 className="text-sm font-semibold text-[#18221C] mb-3">Earnings Breakdown</h3>
-          <div className="space-y-2.5">
-            <div className="flex justify-between text-sm"><span className="text-[#687268]">Gross Sales</span><span className="font-mono text-[#18221C]">{formatter.format(EARNINGS_BREAKDOWN.grossSales)}</span></div>
-            <div className="flex justify-between text-sm"><span className="text-[#687268]">Platform Fees</span><span className="font-mono text-red-600">-{formatter.format(EARNINGS_BREAKDOWN.platformFees)}</span></div>
-            <div className="flex justify-between text-sm"><span className="text-[#687268]">Other Charges</span><span className="font-mono text-red-600">-{formatter.format(EARNINGS_BREAKDOWN.otherCharges)}</span></div>
-            <div className="border-t border-[rgba(30,50,30,0.1)] pt-2 flex justify-between text-sm font-semibold"><span className="text-[#18221C]">Net Earnings</span><span className="font-mono text-emerald-700">{formatter.format(EARNINGS_BREAKDOWN.netEarnings)}</span></div>
-          </div>
-        </GlassCard>
+      <motion.div className="grid grid-cols-1 lg:grid-cols-3 gap-4" variants={container} initial="hidden" animate="show">
+        <motion.div variants={item}>
+          <GlassCard className="p-5 interactive-glass">
+            <h3 className="text-sm font-semibold text-[#18221C] mb-3">Earnings Breakdown</h3>
+            <motion.div
+              className="space-y-2.5"
+              initial="hide" animate="show"
+              variants={{ hide: { opacity: 0 }, show: { opacity: 1, transition: { staggerChildren: 0.08, delayChildren: 0.15 } } }}
+            >
+              <motion.div variants={{ hide: { opacity: 0, x: -8 }, show: { opacity: 1, x: 0 } }} className="flex justify-between text-sm"><span className="text-[#687268]">Gross Sales</span><motion.span whileHover={{ color: '#3F6B3F' }} className="font-mono text-[#18221C]">{formatter.format(earningsBreakdown.grossSales)}</motion.span></motion.div>
+              <motion.div variants={{ hide: { opacity: 0, x: -8 }, show: { opacity: 1, x: 0 } }} className="flex justify-between text-sm"><span className="text-[#687268]">Platform Fees</span><span className="font-mono text-red-600">-{formatter.format(earningsBreakdown.platformFees)}</span></motion.div>
+              <motion.div variants={{ hide: { opacity: 0, x: -8 }, show: { opacity: 1, x: 0 } }} className="flex justify-between text-sm"><span className="text-[#687268]">Other Charges</span><span className="font-mono text-red-600">-{formatter.format(earningsBreakdown.otherCharges)}</span></motion.div>
+              <motion.div variants={{ hide: { opacity: 0, x: -8 }, show: { opacity: 1, x: 0 } }} className="border-t border-[rgba(30,50,30,0.1)] pt-2 flex justify-between text-sm font-semibold"><span className="text-[#18221C]">Net Earnings</span><motion.span whileHover={{ scale: 1.05, color: '#16a34a' }} className="font-mono text-emerald-700">{formatter.format(earningsBreakdown.netEarnings)}</motion.span></motion.div>
+            </motion.div>
+          </GlassCard>
+        </motion.div>
 
-        <GlassCard className="p-5">
-          <h3 className="text-sm font-semibold text-[#18221C] mb-3">Payment Methods</h3>
-          <div className="space-y-2.5">
-            {PAYMENT_METHODS.map((pm, i) => (
-              <div key={i} className="flex items-center gap-3 p-2.5 rounded-xl bg-[#F5F6EF]">
-                <div className="w-9 h-9 rounded-lg bg-white flex items-center justify-center border border-[rgba(30,50,30,0.08)]">
-                  {pm.type === 'BANK_ACCOUNT' ? <Banknote className="w-4 h-4 text-[#3F6B3F]" /> : <Wallet className="w-4 h-4 text-[#3F6B3F]" />}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-sm font-medium text-[#18221C] truncate">{pm.identifier}</span>
-                    {pm.primary && <span className="text-[9px] px-1.5 py-0.5 bg-[#9CCB45]/20 text-[#3F6B3F] rounded-full font-medium">Primary</span>}
+        <motion.div variants={item}>
+          <GlassCard className="p-5 interactive-glass">
+            <h3 className="text-sm font-semibold text-[#18221C] mb-3">Payment Methods</h3>
+            <motion.div
+              className="space-y-2.5"
+              initial="hide" animate="show"
+              variants={{ hide: { opacity: 0 }, show: { opacity: 1, transition: { staggerChildren: 0.06, delayChildren: 0.1 } } }}
+            >
+              {paymentMethods.map((pm, i) => (
+                <motion.div
+                  key={i}
+                  variants={{ hide: { opacity: 0, y: 6 }, show: { opacity: 1, y: 0 } }}
+                  transition={{ duration: 0.3 }}
+                  whileHover={{ scale: 1.02, x: 4 }}
+                  className="flex items-center gap-3 p-2.5 rounded-xl bg-[#F5F6EF] transition-colors cursor-pointer"
+                >
+                  <motion.div
+                    animate={{ rotate: pm.verified ? 360 : 0 }}
+                    transition={{ duration: 0.4 }}
+                    className="w-9 h-9 rounded-lg bg-white flex items-center justify-center border border-[rgba(30,50,30,0.08)]"
+                  >
+                    {pm.type === 'BANK_ACCOUNT' ? <Banknote className="w-4 h-4 text-[#3F6B3F]" /> : <Wallet className="w-4 h-4 text-[#3F6B3F]" />}
+                  </motion.div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <motion.span className="text-sm font-medium text-[#18221C] truncate" whileHover={{ color: '#3F6B3F' }}>{pm.identifier}</motion.span>
+                      {pm.primary && <span className="text-[9px] px-1.5 py-0.5 bg-[#9CCB45]/20 text-[#3F6B3F] rounded-full font-medium">Primary</span>}
+                    </div>
+                    <span className="text-xs text-[#687268]">{pm.type === 'BANK_ACCOUNT' ? 'Bank Account' : 'UPI'}</span>
                   </div>
-                  <span className="text-xs text-[#687268]">{pm.type === 'BANK_ACCOUNT' ? 'Bank Account' : 'UPI'}</span>
-                </div>
-                {pm.verified && <CheckCircle className="w-4 h-4 text-emerald-500 shrink-0" />}
-              </div>
-            ))}
-          </div>
-        </GlassCard>
+                  {pm.verified && <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ delay: 0.2 + i * 0.1, duration: 0.3 }}><CheckCircle className="w-4 h-4 text-emerald-500 shrink-0" /></motion.div>}
+                </motion.div>
+              ))}
+            </motion.div>
+          </GlassCard>
+        </motion.div>
 
-        <GlassCard className="p-5">
-          <h3 className="text-sm font-semibold text-[#18221C] mb-3">Monthly Earnings</h3>
-          <div className="space-y-2">
-            {MONTHLY_EARNINGS.slice(-4).map((m) => (
-              <div key={m.month} className="flex items-center gap-3">
-                <span className="text-xs text-[#687268] w-10">{m.month}</span>
-                <div className="flex-1 h-2 bg-[#EEF3E8] rounded-full overflow-hidden">
-                  <div className="h-full bg-[#3F6B3F] rounded-full" style={{ width: `${(m.earnings / 200000) * 100}%` }} />
+        <motion.div variants={item}>
+          <GlassCard className="p-5 interactive-glass">
+            <h3 className="text-sm font-semibold text-[#18221C] mb-3">Monthly Earnings</h3>
+            <div className="space-y-2">
+              {monthlyEarnings.slice(-4).map((m) => (
+                <div key={m.month} className="flex items-center gap-3">
+                  <span className="text-xs text-[#687268] w-10">{m.month}</span>
+                  <div className="flex-1 h-2 bg-[#EEF3E8] rounded-full overflow-hidden">
+                    <motion.div
+                      className="h-full bg-[#3F6B3F] rounded-full"
+                      initial={{ width: 0 }}
+                      animate={{ width: `${Math.min(100, (m.earnings / Math.max(1, Math.max(...monthlyEarnings.map((x) => x.earnings)))) * 100)}%` }}
+                      transition={{ duration: 0.8, delay: 0.1 + monthlyEarnings.slice(-4).indexOf(m) * 0.1, ease: [0.16, 1, 0.3, 1] as [number, number, number, number] }}
+                    />
+                  </div>
+                  <motion.span
+                    className="text-xs font-mono text-[#18221C] w-14 text-right"
+                    whileHover={{ scale: 1.05, color: '#3F6B3F' }}
+                  >
+                    ₹{(m.earnings / 100000).toFixed(1)}L
+                  </motion.span>
                 </div>
-                <span className="text-xs font-mono text-[#18221C] w-14 text-right">₹{(m.earnings / 100000).toFixed(1)}L</span>
-              </div>
-            ))}
-          </div>
-        </GlassCard>
-      </div>
+              ))}
+            </div>
+          </GlassCard>
+        </motion.div>
+      </motion.div>
 
       {/* 10. Search & Filters */}
       <div className="flex flex-col sm:flex-row gap-3">
@@ -386,154 +592,304 @@ export const PaymentsPage: React.FC = () => {
 
       {/* 4. Pending Payments */}
       {filteredPayments.filter((p) => p.status === 'ESCROW' || p.status === 'PENDING' || p.status === 'PROCESSING').length > 0 && (
-        <div>
-          <h3 className="text-base font-semibold text-[#18221C] mb-3">Needs Attention</h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <motion.div
+          className="mb-6"
+          initial="hide"
+          animate="show"
+          variants={{
+            hide: { opacity: 0, y: 10 },
+            show: { opacity: 1, y: 0, transition: { staggerChildren: 0.08, delayChildren: 0.1 } }
+          }}
+        >
+          <motion.h3 variants={{ hide: { opacity: 0, x: -10 }, show: { opacity: 1, x: 0 } }} className="text-base font-semibold text-[#18221C] mb-3">Needs Attention</motion.h3>
+          <motion.div className="grid grid-cols-1 md:grid-cols-2 gap-4" variants={{ show: { transition: { staggerChildren: 0.08, delayChildren: 0.05 } } }}>
             {filteredPayments.filter((p) => p.status === 'ESCROW' || p.status === 'PENDING' || p.status === 'PROCESSING').map((p) => (
-              <div key={p.id} className={`rounded-2xl border p-4 ${STATUS_CONFIG[p.status].bg}`}>
+              <motion.div
+                key={p.id}
+                variants={{ show: { opacity: 1, y: 0 }, hide: { opacity: 0, y: 10 } }}
+                transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+                initial={{ opacity: 0, scale: 0.98 }}
+                animate={{ opacity: 1, scale: 1 }}
+                whileHover={{ y: -3, boxShadow: '0 12px 30px rgba(37,56,45,0.1)' }}
+                className={`rounded-2xl border p-4 ${STATUS_CONFIG[p.status].bg} cursor-pointer transition-all`}
+              >
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-xs font-mono text-[#687268]">{p.orderId}</span>
-                  <span className={`text-xs font-medium px-2 py-0.5 rounded-full border ${STATUS_CONFIG[p.status].bg} ${STATUS_CONFIG[p.status].color}`}>
+                  <motion.span
+                    whileHover={{ scale: 1.05 }}
+                    className={`text-xs font-medium px-2 py-0.5 rounded-full border ${STATUS_CONFIG[p.status].bg} ${STATUS_CONFIG[p.status].color}`}
+                  >
                     {STATUS_CONFIG[p.status].label}
-                  </span>
+                  </motion.span>
                 </div>
                 <div className="text-sm font-medium text-[#18221C]">{p.buyer} · {p.buyerLocation}</div>
                 <div className="text-xs text-[#687268] mt-0.5">{p.crop} · {p.quantity} kg</div>
                 <div className="flex items-center justify-between mt-3">
                   <span className="text-lg font-bold font-mono text-[#18221C]">{formatter.format(p.amount)}</span>
-                  <button onClick={() => openDetail(p)} className="text-xs text-[#3F6B3F] font-medium flex items-center gap-1 hover:underline">
+                  <motion.button
+                    onClick={() => openDetail(p)}
+                    whileHover={{ x: 3 }}
+                    whileTap={{ scale: 0.95 }}
+                    transition={{ duration: 0.2 }}
+                    className="text-xs text-[#3F6B3F] font-medium flex items-center gap-1 hover:underline"
+                  >
                     View Details <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
+                  </motion.button>
                 </div>
-                <div className="text-xs text-[#687268] mt-1.5">
+                <motion.div
+                  className="text-xs text-[#687268] mt-1.5"
+                  initial={{ opacity: 0.6 }}
+                  whileHover={{ opacity: 1 }}
+                >
                   {p.status === 'ESCROW' ? `Expected release: ${p.expectedReleaseDate}` :
                    p.status === 'PROCESSING' ? 'Delivery in progress' :
                    'Awaiting order confirmation'}
-                </div>
-              </div>
+                </motion.div>
+              </motion.div>
             ))}
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       )}
 
       {/* 5. Recent Transactions */}
-      <GlassCard className="p-0 overflow-hidden">
-        <div className="p-5 border-b border-[rgba(30,50,30,0.08)]">
-          <div className="flex items-center justify-between">
-            <h3 className="text-base font-semibold text-[#18221C]">Recent Transactions</h3>
-            <button className="text-xs text-[#3F6B3F] font-medium flex items-center gap-1 hover:underline">
-              <Download className="w-3.5 h-3.5" /> Statement
-            </button>
+      <motion.div variants={item}>
+        <GlassCard className="p-0 overflow-hidden interactive-glass">
+          <div className="p-5 border-b border-[rgba(30,50,30,0.08)]">
+            <div className="flex items-center justify-between">
+              <motion.h3
+                className="text-base font-semibold text-[#18221C]"
+                initial={{ opacity: 0, x: -10 }}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ duration: 0.4, delay: 0.1 }}
+              >
+                Recent Transactions
+              </motion.h3>
+              <motion.button
+                whileHover={{ scale: 1.05, x: 2 }}
+                whileTap={{ scale: 0.95 }}
+                transition={{ duration: 0.2 }}
+                className="text-xs text-[#3F6B3F] font-medium flex items-center gap-1 hover:underline"
+              >
+                <Download className="w-3.5 h-3.5" /> Statement
+              </motion.button>
+            </div>
           </div>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-[rgba(30,50,30,0.08)] bg-[#FAFAF5]">
-                <th className="text-left px-5 py-3 text-xs font-medium text-[#687268]">Transaction</th>
-                <th className="text-left px-5 py-3 text-xs font-medium text-[#687268]">Order</th>
-                <th className="text-left px-5 py-3 text-xs font-medium text-[#687268] hidden md:table-cell">Buyer</th>
-                <th className="text-left px-5 py-3 text-xs font-medium text-[#687268] hidden lg:table-cell">Crop</th>
-                <th className="text-right px-5 py-3 text-xs font-medium text-[#687268]">Amount</th>
-                <th className="text-center px-5 py-3 text-xs font-medium text-[#687268]">Status</th>
-                <th className="text-center px-5 py-3 text-xs font-medium text-[#687268] hidden sm:table-cell">Method</th>
-                <th className="text-right px-5 py-3 text-xs font-medium text-[#687268] hidden lg:table-cell">Date</th>
-                <th className="text-center px-5 py-3 text-xs font-medium text-[#687268]"></th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredPayments.length === 0 ? (
-                <tr><td colSpan={9} className="px-5 py-8 text-center text-sm text-[#8A938A]">No transactions match your filters.</td></tr>
-              ) : filteredPayments.map((p) => (
-                <tr key={p.id} className="border-b border-[rgba(30,50,30,0.05)] hover:bg-[#FAFAF5] transition-colors">
-                  <td className="px-5 py-3 font-mono text-xs text-[#18221C]">{p.transactionId}</td>
-                  <td className="px-5 py-3 text-[#18221C]">{p.orderId}</td>
-                  <td className="px-5 py-3 text-[#18221C] hidden md:table-cell">{p.buyer}</td>
-                  <td className="px-5 py-3 text-[#687268] hidden lg:table-cell">{p.crop}</td>
-                  <td className="px-5 py-3 text-right font-mono font-medium text-[#18221C]">{formatter.format(p.amount)}</td>
-                  <td className="px-5 py-3 text-center">
-                    <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full border ${STATUS_CONFIG[p.status].bg} ${STATUS_CONFIG[p.status].color}`}>
-                      {STATUS_CONFIG[p.status].label}
-                    </span>
-                  </td>
-                  <td className="px-5 py-3 text-center text-[#687268] hidden sm:table-cell">{p.method === 'BANK_TRANSFER' ? 'Bank' : p.method}</td>
-                  <td className="px-5 py-3 text-right text-[#687268] hidden lg:table-cell">{p.createdAt}</td>
-                  <td className="px-5 py-3 text-center">
-                    <button onClick={() => openDetail(p)} className="w-7 h-7 rounded-lg bg-[#EEF3E8] hover:bg-[#3F6B3F] hover:text-white flex items-center justify-center transition-colors">
-                      <Eye className="w-3.5 h-3.5" />
-                    </button>
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-[rgba(30,50,30,0.08)] bg-[#FAFAF5]">
+                  <th className="text-left px-5 py-3 text-xs font-medium text-[#687268]">Transaction</th>
+                  <th className="text-left px-5 py-3 text-xs font-medium text-[#687268]">Order</th>
+                  <th className="text-left px-5 py-3 text-xs font-medium text-[#687268] hidden md:table-cell">Buyer</th>
+                  <th className="text-left px-5 py-3 text-xs font-medium text-[#687268] hidden lg:table-cell">Crop</th>
+                  <th className="text-right px-5 py-3 text-xs font-medium text-[#687268]">Amount</th>
+                  <th className="text-center px-5 py-3 text-xs font-medium text-[#687268]">Status</th>
+                  <th className="text-center px-5 py-3 text-xs font-medium text-[#687268] hidden sm:table-cell">Method</th>
+                  <th className="text-right px-5 py-3 text-xs font-medium text-[#687268] hidden lg:table-cell">Date</th>
+                  <th className="text-center px-5 py-3 text-xs font-medium text-[#687268]"></th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </GlassCard>
+              </thead>
+              <tbody>
+                {filteredPayments.length === 0 ? (
+                  <tr><td colSpan={9} className="px-5 py-8 text-center text-sm text-[#8A938A]">No transactions match your filters.</td></tr>
+                ) : filteredPayments.map((p, idx) => (
+                  <motion.tr
+                    key={p.id}
+                    initial={{ opacity: 0, x: -20 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ duration: 0.35, delay: idx * 0.05, ease: [0.16, 1, 0.3, 1] }}
+                    whileHover={{ backgroundColor: 'rgba(231, 236, 226, 0.4)' }}
+                    className="border-b border-[rgba(30,50,30,0.05)] table-row-interactive"
+                  >
+                    <td className="px-5 py-3 font-mono text-xs text-[#18221C]">{p.transactionId}</td>
+                    <td className="px-5 py-3 text-[#18221C]">{p.orderId}</td>
+                    <td className="px-5 py-3 text-[#18221C] hidden md:table-cell">{p.buyer}</td>
+                    <td className="px-5 py-3 text-[#687268] hidden lg:table-cell">{p.crop}</td>
+                    <td className="px-5 py-3 text-right font-mono font-medium text-[#18221C]">{formatter.format(p.amount)}</td>
+                    <td className="px-5 py-3 text-center">
+                      <motion.span
+                        whileHover={{ scale: 1.05 }}
+                        className={`text-[10px] font-medium px-2 py-0.5 rounded-full border ${STATUS_CONFIG[p.status].bg} ${STATUS_CONFIG[p.status].color}`}
+                      >
+                        {STATUS_CONFIG[p.status].label}
+                      </motion.span>
+                    </td>
+                    <td className="px-5 py-3 text-center text-[#687268] hidden sm:table-cell">{p.method === 'BANK_TRANSFER' ? 'Bank' : p.method}</td>
+                    <td className="px-5 py-3 text-right text-[#687268] hidden lg:table-cell">{p.createdAt}</td>
+                    <td className="px-5 py-3 text-center">
+                      <motion.button
+                        onClick={() => openDetail(p)}
+                        whileHover={{ scale: 1.1, backgroundColor: '#3F6B3F', color: '#FFFFFF' }}
+                        whileTap={{ scale: 0.9 }}
+                        transition={{ duration: 0.2 }}
+                        className="w-7 h-7 rounded-lg bg-[#EEF3E8] text-[#687268] flex items-center justify-center transition-colors"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                      </motion.button>
+                    </td>
+                  </motion.tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </GlassCard>
+      </motion.div>
 
       {/* 12. Quick Actions */}
-      <div className="flex flex-wrap gap-3">
-        <button onClick={() => (window.location.href = '/farmer/orders')} className="h-10 px-4 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center gap-2">
-          <ShoppingCart className="w-4 h-4" /> View Orders
-        </button>
-        <button className="h-10 px-4 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center gap-2">
-          <Download className="w-4 h-4" /> Download Statement
-        </button>
-        <button className="h-10 px-4 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center gap-2">
-          <CreditCard className="w-4 h-4" /> Manage Methods
-        </button>
-        <button onClick={() => { setStatusFilter('PENDING'); }} className="h-10 px-4 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center gap-2">
-          <Clock className="w-4 h-4" /> Pending Payments
-        </button>
-      </div>
+      <motion.div className="flex flex-wrap gap-3" variants={container} initial="hidden" animate="show">
+        <motion.button
+          variants={item}
+          onClick={() => (window.location.href = '/farmer/orders')}
+          whileHover={{ y: -2, borderColor: '#3F6B3F' }}
+          whileTap={{ scale: 0.97 }}
+          className="h-10 px-4 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm font-medium text-[#18221C] flex items-center gap-2 interactive-btn"
+        >
+          <ShoppingCart className="w-4 h-4 text-brand-primary" /> View Orders
+        </motion.button>
+        <motion.button
+          variants={item}
+          whileHover={{ y: -2, borderColor: '#3F6B3F' }}
+          whileTap={{ scale: 0.97 }}
+          className="h-10 px-4 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm font-medium text-[#18221C] flex items-center gap-2 interactive-btn"
+        >
+          <Download className="w-4 h-4 text-brand-primary" /> Download Statement
+        </motion.button>
+        <motion.button
+          variants={item}
+          whileHover={{ y: -2, borderColor: '#3F6B3F' }}
+          whileTap={{ scale: 0.97 }}
+          className="h-10 px-4 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm font-medium text-[#18221C] flex items-center gap-2 interactive-btn"
+        >
+          <CreditCard className="w-4 h-4 text-brand-primary" /> Manage Methods
+        </motion.button>
+        <motion.button
+          variants={item}
+          onClick={() => { setStatusFilter('PENDING'); }}
+          whileHover={{ y: -2, borderColor: '#F59E0B' }}
+          whileTap={{ scale: 0.97 }}
+          className="h-10 px-4 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm font-medium text-[#18221C] flex items-center gap-2 interactive-btn"
+        >
+          <Clock className="w-4 h-4 text-amber-500" /> Pending Payments
+        </motion.button>
+      </motion.div>
 
       {/* 6. Payment Detail Modal */}
-      {showDetail && selectedPayment && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30 backdrop-blur-sm" onClick={() => setShowDetail(false)}>
-          <div className="w-full max-w-lg bg-white rounded-3xl shadow-2xl max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between p-5 border-b border-[rgba(30,50,30,0.08)]">
-              <h3 className="text-base font-semibold text-[#18221C]">Payment Details</h3>
-              <button onClick={() => setShowDetail(false)} className="w-8 h-8 rounded-full bg-[#F5F6EF] flex items-center justify-center hover:bg-[#E7ECE2]"><X className="w-4 h-4" /></button>
-            </div>
-            <div className="p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <span className={`text-xs font-medium px-2.5 py-1 rounded-full border ${STATUS_CONFIG[selectedPayment.status].bg} ${STATUS_CONFIG[selectedPayment.status].color}`}>
-                  {STATUS_CONFIG[selectedPayment.status].label}
-                </span>
-                <span className="text-2xl font-bold font-mono text-[#18221C]">{formatter.format(selectedPayment.amount)}</span>
-              </div>
-              <div className="grid grid-cols-2 gap-3 text-sm">
-                <div><span className="text-xs text-[#687268] block">Transaction ID</span><span className="font-mono text-[#18221C]">{selectedPayment.transactionId}</span></div>
-                <div><span className="text-xs text-[#687268] block">Order ID</span><span className="text-[#18221C]">{selectedPayment.orderId}</span></div>
-                <div><span className="text-xs text-[#687268] block">Buyer</span><span className="text-[#18221C]">{selectedPayment.buyer} · {selectedPayment.buyerLocation}</span></div>
-                <div><span className="text-xs text-[#687268] block">Crop</span><span className="text-[#18221C]">{selectedPayment.crop} · {selectedPayment.quantity}kg</span></div>
-                <div><span className="text-xs text-[#687268] block">Method</span><span className="text-[#18221C]">{selectedPayment.method === 'BANK_TRANSFER' ? 'Bank Transfer' : selectedPayment.method}</span></div>
-                <div><span className="text-xs text-[#687268] block">Date</span><span className="text-[#18221C]">{selectedPayment.createdAt}</span></div>
-              </div>
-              <div className="rounded-xl bg-[#F5F6EF] p-3 space-y-1.5 text-sm">
-                <div className="flex justify-between"><span className="text-[#687268]">Gross Amount</span><span className="font-mono text-[#18221C]">{formatter.format(selectedPayment.amount)}</span></div>
-                <div className="flex justify-between"><span className="text-[#687268]">Platform Fee</span><span className="font-mono text-red-600">-{formatter.format(selectedPayment.platformFee)}</span></div>
-                <div className="border-t border-[rgba(30,50,30,0.1)] pt-1.5 flex justify-between font-semibold"><span className="text-[#18221C]">Net Received</span><span className="font-mono text-emerald-700">{formatter.format(selectedPayment.netAmount)}</span></div>
-              </div>
-              <div>
-                <span className="text-xs font-medium text-[#687268] uppercase tracking-wide block mb-2">Payment Timeline</span>
-                <div className="space-y-2">
-                  {['Payment Initiated', 'Secured', 'In Escrow', 'Delivery Confirmed', 'Released'].map((step, i) => {
-                    const completed = i <= 3;
-                    return (
-                      <div key={step} className="flex items-center gap-2.5">
-                        <div className={`w-5 h-5 rounded-full flex items-center justify-center ${completed ? 'bg-emerald-500' : 'bg-[#E7ECE2]'}`}>
-                          {completed ? <CheckCircle className="w-3 h-3 text-white" /> : <div className="w-2 h-2 rounded-full bg-[#8A938A]" />}
-                        </div>
-                        <span className={`text-sm ${completed ? 'text-[#18221C]' : 'text-[#8A938A]'}`}>{step}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
+      <AnimatePresence>
+        {showDetail && selectedPayment && (
+          <motion.div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30 backdrop-blur-sm"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setShowDetail(false)}
+          >
+            <motion.div
+              className="w-full max-w-lg bg-white rounded-3xl shadow-2xl max-h-[90vh] overflow-y-auto"
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              transition={{ type: 'spring', damping: 25, stiffness: 300 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <motion.div
+                className="flex items-center justify-between p-5 border-b border-[rgba(30,50,30,0.08)]"
+                initial={{ opacity: 0, y: -10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.1 }}
+              >
+                <h3 className="text-base font-semibold text-[#18221C]">Payment Details</h3>
+                <motion.button
+                  onClick={() => setShowDetail(false)}
+                  whileHover={{ rotate: 90, scale: 1.1 }}
+                  whileTap={{ scale: 0.9 }}
+                  className="w-8 h-8 rounded-full bg-[#F5F6EF] flex items-center justify-center hover:bg-[#E7ECE2]"
+                >
+                  <X className="w-4 h-4" />
+                </motion.button>
+              </motion.div>
+              <motion.div
+                className="p-5 space-y-4"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.15, staggerChildren: 0.06 }}
+                variants={container}
+              >
+                <motion.div className="flex items-center justify-between" variants={item}>
+                  <motion.span
+                    whileHover={{ scale: 1.05 }}
+                    className={`text-xs font-medium px-2.5 py-1 rounded-full border ${STATUS_CONFIG[selectedPayment.status].bg} ${STATUS_CONFIG[selectedPayment.status].color}`}
+                  >
+                    {STATUS_CONFIG[selectedPayment.status].label}
+                  </motion.span>
+                  <motion.span
+                    className="text-2xl font-bold font-mono text-[#18221C]"
+                    whileHover={{ scale: 1.05, color: '#3F6B3F' }}
+                  >
+                    {formatter.format(selectedPayment.amount)}
+                  </motion.span>
+                </motion.div>
+                <motion.div variants={item} className="grid grid-cols-2 gap-3 text-sm">
+                  <motion.div whileHover={{ x: 2 }}><span className="text-xs text-[#687268] block">Transaction ID</span><motion.span className="font-mono text-[#18221C]" whileHover={{ color: '#3F6B3F' }}>{selectedPayment.transactionId}</motion.span></motion.div>
+                  <motion.div whileHover={{ x: 2 }}><span className="text-xs text-[#687268] block">Order ID</span><span className="text-[#18221C]">{selectedPayment.orderId}</span></motion.div>
+                  <motion.div whileHover={{ x: 2 }}><span className="text-xs text-[#687268] block">Buyer</span><span className="text-[#18221C]">{selectedPayment.buyer} · {selectedPayment.buyerLocation}</span></motion.div>
+                  <motion.div whileHover={{ x: 2 }}><span className="text-xs text-[#687268] block">Crop</span><span className="text-[#18221C]">{selectedPayment.crop} · {selectedPayment.quantity}kg</span></motion.div>
+                  <motion.div whileHover={{ x: 2 }}><span className="text-xs text-[#687268] block">Method</span><span className="text-[#18221C]">{selectedPayment.method === 'BANK_TRANSFER' ? 'Bank Transfer' : selectedPayment.method}</span></motion.div>
+                  <motion.div whileHover={{ x: 2 }}><span className="text-xs text-[#687268] block">Date</span><motion.span className="text-[#18221C]" whileHover={{ color: '#3F6B3F' }}>{selectedPayment.createdAt}</motion.span></motion.div>
+                </motion.div>
+                <motion.div variants={item}>
+                  <motion.div
+                    className="rounded-xl bg-[#F5F6EF] p-3 space-y-1.5 text-sm"
+                    whileHover={{ backgroundColor: 'rgba(63,107,63,0.08)' }}
+                  >
+                    <div className="flex justify-between"><span className="text-[#687268]">Gross Amount</span><span className="font-mono text-[#18221C]">{formatter.format(selectedPayment.amount)}</span></div>
+                    <div className="flex justify-between"><span className="text-[#687268]">Platform Fee</span><span className="font-mono text-red-600">-{formatter.format(selectedPayment.platformFee)}</span></div>
+                    <div className="border-t border-[rgba(30,50,30,0.1)] pt-1.5 flex justify-between font-semibold"><span className="text-[#18221C]">Net Received</span><motion.span className="font-mono text-emerald-700" whileHover={{ scale: 1.05 }}>{formatter.format(selectedPayment.netAmount)}</motion.span></div>
+                  </motion.div>
+                </motion.div>
+                <motion.div variants={item}>
+                  <span className="text-xs font-medium text-[#687268] uppercase tracking-wide block mb-2">Payment Timeline</span>
+                  <motion.div
+                    className="space-y-2"
+                    initial="hide" animate="show"
+                    variants={{
+                      hide: { opacity: 0 },
+                      show: { opacity: 1, transition: { staggerChildren: 0.08, delayChildren: 0.1 } }
+                    }}
+                  >
+                    {['Payment Initiated', 'Secured', 'In Escrow', 'Delivery Confirmed', 'Released'].map((step, i) => {
+                      const completed = i <= 3;
+                      return (
+                        <motion.div
+                          key={step}
+                          variants={{ hide: { opacity: 0, x: -6 }, show: { opacity: 1, x: 0 } }}
+                          transition={{ duration: 0.3, delay: i * 0.08 }}
+                          className="flex items-center gap-2.5"
+                        >
+                          <motion.div
+                            className={`w-5 h-5 rounded-full flex items-center justify-center ${completed ? 'bg-emerald-500' : 'bg-[#E7ECE2]'}`}
+                            animate={{ scale: completed ? 1.1 : 1 }}
+                            transition={{ duration: 0.4, delay: 0.2 + i * 0.08 }}
+                          >
+                            {completed ? <CheckCircle className="w-3 h-3 text-white" /> : <div className="w-2 h-2 rounded-full bg-[#8A938A]" />}
+                          </motion.div>
+                          <motion.span
+                            className={`text-sm ${completed ? 'text-[#18221C]' : 'text-[#8A938A]'}`}
+                            whileHover={{ color: completed ? '#3F6B3F' : '#8A938A' }}
+                          >
+                            {step}
+                          </motion.span>
+                        </motion.div>
+                      );
+                    })}
+                  </motion.div>
+                </motion.div>
+              </motion.div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
   );
 };
+
+export default PaymentsPage;

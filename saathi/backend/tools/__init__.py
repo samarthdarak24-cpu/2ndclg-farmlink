@@ -1,7 +1,7 @@
 from .navigation import navigate_to_page, open_marketplace_search, open_dashboard, fill_field, open_modal
 from .marketplace import (
     search_marketplace, search_products, search_buyers, search_fpos,
-    create_listing, create_produce_listing, update_listing,
+    create_listing, create_produce_listing, update_listing, delete_listing,
 )
 from .pricing import get_market_prices, get_current_price, predict_price, get_fair_price_prediction
 from .demand import get_demand_forecast
@@ -27,6 +27,7 @@ try:
         FunctionTool(create_listing),
         FunctionTool(create_produce_listing),
         FunctionTool(update_listing),
+        FunctionTool(delete_listing),
         FunctionTool(get_market_prices),
         FunctionTool(get_current_price),
         FunctionTool(get_demand_forecast),

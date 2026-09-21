@@ -3,6 +3,7 @@ import { prisma } from '../index.js';
 import { authenticate, optionalAuth } from '../middleware/auth.js';
 import { asyncHandler, ok, fail } from '../config/response.js';
 import type { AuthRequest } from '../middleware/auth.js';
+import * as aiService from '../services/ai.service.js';
 
 const router = Router();
 
@@ -254,43 +255,66 @@ router.get('/assistant/conversations', authenticate, asyncHandler(async (req: Au
 }));
 
 async function generateAIResponse(message: string, userId: string, role: string): Promise<string> {
-  const lower = message.toLowerCase();
-  const profile = await prisma.farmerProfile.findUnique({ where: { userId } });
-  const farms = profile ? await prisma.farm.findMany({ where: { farmerId: profile.id } }) : [];
-  const produce = profile ? await prisma.produce.findMany({ where: { farmerId: profile.id } }) : [];
-  const orders = await prisma.order.findMany({ where: { sellerId: userId } });
+  try {
+    // Gather user context
+    const profile = await prisma.farmerProfile.findUnique({ where: { userId } });
+    const farms = profile ? await prisma.farm.findMany({ where: { farmerId: profile.id } }) : [];
+    const produce = profile ? await prisma.produce.findMany({ where: { farmerId: profile.id } }) : [];
+    const orders = await prisma.order.findMany({ where: { sellerId: userId } });
 
-  if (lower.includes('demand') && (lower.includes('tomato') || lower.includes('crop'))) {
-    const tomatoProduce = produce.filter((p) => p.cropName.toLowerCase().includes('tomato'));
-    return `Based on current marketplace data, tomato demand in your region is showing a positive trend. You have ${tomatoProduce.length} active tomato listing(s). Consider listing within the next 7 days for optimal pricing.`;
+    const context = {
+      farms: farms.length,
+      totalAcreage: farms.reduce((s, f) => s + f.totalAcreage, 0),
+      produceListings: produce.length,
+      activeOrders: orders.filter(o => ['PENDING', 'ACCEPTED', 'CONFIRMED'].includes(o.status)).length,
+      completedOrders: orders.filter(o => o.status === 'DELIVERED').length,
+      village: profile?.village,
+    };
+
+    // Use AI service to generate response
+    return await aiService.generateAssistantResponse(message, role, context);
+  } catch (error) {
+    console.error('AI Response Error:', error);
+    
+    // Fallback to rule-based responses if AI service fails
+    const lower = message.toLowerCase();
+    const profile = await prisma.farmerProfile.findUnique({ where: { userId } }).catch(() => null);
+    const farms = profile ? await prisma.farm.findMany({ where: { farmerId: profile.id } }).catch(() => []) : [];
+    const produce = profile ? await prisma.produce.findMany({ where: { farmerId: profile.id } }).catch(() => []) : [];
+    const orders = await prisma.order.findMany({ where: { sellerId: userId } }).catch(() => []);
+
+    if (lower.includes('demand') && (lower.includes('tomato') || lower.includes('crop'))) {
+      const tomatoProduce = produce.filter((p) => p.cropName.toLowerCase().includes('tomato'));
+      return `Based on current marketplace data, tomato demand in your region is showing a positive trend. You have ${tomatoProduce.length} active tomato listing(s). Consider listing within the next 7 days for optimal pricing.`;
+    }
+
+    if (lower.includes('price') || lower.includes('cost')) {
+      const avgPrice = produce.length
+        ? Math.round(produce.reduce((s, p) => s + (p.expectedPrice || 0), 0) / produce.length)
+        : 2700;
+      return `Based on recent mandi prices and your listings, the average expected price is around ₹${avgPrice}/quintal. Current market conditions suggest stable to slight upward movement. I recommend monitoring for 5-7 days before listing if price is your priority.`;
+    }
+
+    if (lower.includes('order')) {
+      const pending = orders.filter((o) => o.status === 'PENDING').length;
+      return `You have ${pending} pending order(s). As a farmer, you can accept or reject pending orders from your Orders dashboard. Accepted orders will reserve inventory automatically.`;
+    }
+
+    if (lower.includes('harvest') || lower.includes('farm')) {
+      return `You have ${farms.length} farm(s) registered. ${profile?.village ? `Located in ${profile.village}` : ''}. Your total cultivated area is ${farms.reduce((s, f) => s + f.totalAcreage, 0)} acres. You can manage farms from the My Farm section.`;
+    }
+
+    if (lower.includes('scheme') || lower.includes('government') || lower.includes('subsidy')) {
+      return `There are several government schemes available for farmers including PM-KISAN (₹6,000/yr direct income support), Agri Infrastructure Fund (3% interest subvention for cold storage/packhouse), and PMFBY crop insurance. Visit the Schemes section to see which ones you're eligible for based on your state and crops.`;
+    }
+
+    if (lower.includes('payment') || lower.includes('money') || lower.includes('earning')) {
+      const paid = orders.filter((o) => o.status === 'DELIVERED').reduce((s, o) => s + o.totalAmount, 0);
+      return `Your total completed earnings are ₹${paid.toLocaleString()}. Payments are released to your account within 24-48 hours after order delivery. You can view detailed payment history in the Payments section.`;
+    }
+
+    return `I'm here to help with your farming operations. I can assist with:\n• Market prices and demand trends\n• Order management\n• Quality check analysis\n• Government schemes\n• Farm management\n• Payment status\n\nWhat would you like to know about?`;
   }
-
-  if (lower.includes('price') || lower.includes('cost')) {
-    const avgPrice = produce.length
-      ? Math.round(produce.reduce((s, p) => s + (p.expectedPrice || 0), 0) / produce.length)
-      : 2700;
-    return `Based on recent mandi prices and your listings, the average expected price is around ₹${avgPrice}/quintal. Current market conditions suggest stable to slight upward movement. I recommend monitoring for 5-7 days before listing if price is your priority.`;
-  }
-
-  if (lower.includes('order')) {
-    const pending = orders.filter((o) => o.status === 'PENDING').length;
-    return `You have ${pending} pending order(s). As a farmer, you can accept or reject pending orders from your Orders dashboard. Accepted orders will reserve inventory automatically.`;
-  }
-
-  if (lower.includes('harvest') || lower.includes('farm')) {
-    return `You have ${farms.length} farm(s) registered. ${profile?.village ? `Located in ${profile.village}` : ''}. Your total cultivated area is ${farms.reduce((s, f) => s + f.totalAcreage, 0)} acres. You can manage farms from the My Farm section.`;
-  }
-
-  if (lower.includes('scheme') || lower.includes('government') || lower.includes('subsidy')) {
-    return `There are several government schemes available for farmers including PM-KISAN (₹6,000/yr direct income support), Agri Infrastructure Fund (3% interest subvention for cold storage/packhouse), and PMFBY crop insurance. Visit the Schemes section to see which ones you're eligible for based on your state and crops.`;
-  }
-
-  if (lower.includes('payment') || lower.includes('money') || lower.includes('earning')) {
-    const paid = orders.filter((o) => o.status === 'DELIVERED').reduce((s, o) => s + o.totalAmount, 0);
-    return `Your total completed earnings are ₹${paid.toLocaleString()}. Payments are released to your account within 24-48 hours after order delivery. You can view detailed payment history in the Payments section.`;
-  }
-
-  return `I'm here to help with your farming operations. I can assist with:\n• Market prices and demand trends\n• Order management\n• Quality check analysis\n• Government schemes\n• Farm management\n• Payment status\n\nWhat would you like to know about?`;
 }
 
 export default router;

@@ -1,6 +1,8 @@
 import { db, emit, nextId, DEMO_USERS } from './store';
+import { getActorIds } from './session';
+import { createAggregation } from './api';
 import { predictDemand, predictPrice, assessQuality } from './ai';
-import type { ProduceListing, Order, OrderStatus, Payment, AppNotification, GovernmentScheme } from './types';
+import type { ProduceListing, Order, OrderStatus, Payment, AppNotification, GovernmentScheme, TraceabilityBatch } from './types';
 
 const ok = <T>(data: T): any => ({
   success: true,
@@ -15,6 +17,188 @@ const err = (message: string, errorCode = 'ERROR'): any => ({
   timestamp: new Date().toISOString()
 });
 
+// ----------------------------------------------------
+// BLOCKCHAIN SUPPORT — shape IndexedDB demo data like the
+// real /blockchain REST routes so the Blockchain Verify page
+// receives full TraceRecord objects (journey, certifications…).
+// ----------------------------------------------------
+const BATCH_CROP_NAMES: Record<string, string> = {
+  TOM: 'Tomato', ONI: 'Onion', WHE: 'Wheat', POM: 'Pomegranate',
+  POT: 'Potato', SOY: 'Soybean', COT: 'Cotton', TMT: 'Tomato'
+};
+
+const EVENT_STAGE: Record<string, string> = {
+  HARVESTED: 'Farm Harvest',
+  QUALITY_CHECKED: 'Quality Check',
+  AGGREGATED: 'Aggregation',
+  ORDERED: 'Order Accepted',
+  PACKED: 'Packaging',
+  PICKED_UP: 'Pickup',
+  SHIPPED: 'Dispatch',
+  IN_TRANSIT: 'In Transit',
+  DELIVERED: 'Delivery Complete'
+};
+
+const EVENT_ACTOR: Record<string, string> = {
+  HARVESTED: 'Farmer',
+  QUALITY_CHECKED: 'FPO Inspector',
+  AGGREGATED: 'FPO System',
+  ORDERED: 'Marketplace',
+  PACKED: 'Packing Staff',
+  PICKED_UP: 'Logistics',
+  SHIPPED: 'Logistics Partner',
+  IN_TRANSIT: 'GPS Tracker',
+  DELIVERED: 'Buyer'
+};
+
+/** Deterministic pseudo block-hash (UI only slices the first 24 chars). */
+function pseudoHash(input: string): string {
+  const bytes = new TextEncoder().encode(input + '::kisannexus');
+  const out: string[] = [];
+  let seed = 0x811c9dc5;
+  for (let round = 0; round < 8; round++) {
+    let h = (seed ^ (round * 0x9e3779b9)) >>> 0;
+    for (const b of bytes) {
+      h ^= b;
+      h = Math.imul(h, (0x01000193 + round) >>> 0) >>> 0;
+    }
+    out.push(h.toString(16).padStart(8, '0'));
+    seed = h;
+  }
+  return out.join('');
+}
+
+function toTraceRecord(tb: TraceabilityBatch): any {
+  const produce = db.produce.find(p => p.id === tb.produceId);
+  const cropCode = (tb.batchCode.split('-')[1] || 'FARM').toUpperCase();
+  const product = produce?.cropName || BATCH_CROP_NAMES[cropCode] || 'Farm Produce';
+  const grade = produce?.qualityGrade || 'A';
+  const farmerName = DEMO_USERS.FARMER?.name || 'Demo Farmer';
+
+  const events = Array.from(db.traceEvents)
+    .filter(e => e.batchId === tb.id)
+    .sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+
+  const journey = events.length
+    ? events.map((e, i) => ({
+        stage: EVENT_STAGE[e.eventType] || e.eventType.replace(/_/g, ' '),
+        location: e.location || tb.origin,
+        timestamp: e.timestamp,
+        verified: true,
+        hash: pseudoHash(`${tb.batchCode}-${e.id}-${i}`),
+        actor: EVENT_ACTOR[e.eventType] || 'System'
+      }))
+    : [{
+        stage: 'Farm Origin',
+        location: tb.origin,
+        timestamp: new Date(`${tb.harvestDate}T08:00:00Z`).toISOString(),
+        verified: true,
+        hash: pseudoHash(`${tb.batchCode}-origin`),
+        actor: 'Farmer'
+      }];
+
+  const numCode = parseInt(tb.id.replace(/\D/g, ''), 10) || 1;
+
+  return {
+    id: tb.id,
+    batchCode: tb.batchCode,
+    product,
+    farmerId: tb.farmerId,
+    farmerName,
+    origin: tb.origin,
+    harvestDate: tb.harvestDate,
+    qualityGrade: grade,
+    currentHolder: events.length ? tb.destination || 'In Transit' : 'Farm',
+    journey,
+    certifications: [
+      { name: `Quality Grade ${grade}`, issuer: 'KisanNexus AI', validUntil: 'Permanent' },
+      { name: 'Farm Verified Origin', issuer: 'APEDA', validUntil: '2027-08-20' }
+    ],
+    nftCertId: `NFT-KNX-${pseudoHash(tb.id).slice(0, 10).toUpperCase()}`,
+    consumerViews: (numCode * 137) % 1500,
+    trustScore: 85 + (numCode % 14),
+        createdAt: events[0]?.timestamp || new Date(`${tb.harvestDate}T08:00:00Z`).toISOString(),
+    stagesCount: journey.length
+  };
+}
+
+/** Build a demo farmer dashboard from the seeded IndexedDB store. */
+function buildDashboard(farmerId: string, farmerUserId: string): any {
+  const farmer = db.farmers.find(f => f.userId === farmerUserId);
+  const user = db.users.find(u => u.id === farmerUserId) || DEMO_USERS.FARMER;
+  const farms = db.farms.filter(f => f.farmerId === farmerId);
+  const produce = db.produce.filter(p => p.farmerId === farmerId);
+  const orders = db.orders.filter(o => o.sellerId === farmerId);
+  const payments = db.payments.filter(p => p.sellerId === farmerId);
+
+  const totalLandArea = farms.reduce((s, f) => s + (f.landArea || 0), 0)
+    || (farmer as any)?.totalLandArea || 0;
+
+  const cropMap = new Map<string, number>();
+  produce.forEach(p => cropMap.set(p.cropName, (cropMap.get(p.cropName) || 0) + p.quantity));
+  const cropDistribution = Array.from(cropMap.entries()).map(([name, value]) => ({ name, value }));
+
+  const cropHealth = cropDistribution.slice(0, 6).map(({ name: cropName }) => {
+    const listing = produce.find(p => p.cropName === cropName);
+    const health = listing?.qualityScore || 80;
+    return {
+      crop: cropName,
+      health,
+      status: health >= 90 ? 'Healthy' : health >= 75 ? 'Attention' : 'Critical'
+    };
+  });
+
+  const recentOrders = orders.slice(0, 5).map(o => {
+    const item = o.items?.[0];
+    const listing = item ? db.produce.find(p => p.id === item.produceId) : null;
+    return {
+      id: o.id, status: o.status, totalAmount: o.totalAmount, createdAt: o.createdAt,
+      crop: listing?.cropName || 'Produce', quantity: item?.quantity || 0
+    };
+  });
+
+  const activeListings = produce.filter(l => l.status === 'ACTIVE').map(l => ({
+    id: l.id, cropName: l.cropName, quantity: l.availableQuantity,
+    price: l.expectedPrice, qualityGrade: l.qualityGrade
+  }));
+
+  return {
+    user: { name: user?.name, email: user?.email, role: user?.role, avatar: user?.avatar },
+    location: {
+      city: farmer?.district || 'Pune', district: farmer?.district || 'Pune',
+      state: farmer?.state || 'Maharashtra', village: farmer?.village || 'Ozar',
+      latitude: farms[0]?.latitude || 18.5204, longitude: farms[0]?.longitude || 73.8567
+    },
+    stats: {
+      totalLandArea: Math.round(totalLandArea * 100) / 100,
+      totalProduction: produce.reduce((s, p) => s + p.quantity, 0),
+      totalRevenue: payments.filter(p => p.status === 'PAID').reduce((s, p) => s + (p.amount || 0), 0),
+      pendingRevenue: payments.filter(p => ['PENDING', 'PROCESSING'].includes(p.status)).reduce((s, p) => s + (p.amount || 0), 0),
+      activeListings: activeListings.length,
+      pendingOrders: orders.filter(o => o.status === 'PENDING').length,
+      confirmedOrders: orders.filter(o => ['ACCEPTED', 'PROCESSING', 'SHIPPED', 'CONFIRMED', 'READY_FOR_DISPATCH'].includes(o.status)).length,
+      totalOrders: orders.length
+    },
+    cropDistribution,
+    production: { total: cropDistribution.reduce((s, c) => s + c.value, 0), breakdown: cropDistribution },
+    recentOrders,
+    activeListings,
+    cropHealth,
+    yieldHistory: Array.from({ length: 6 }, (_, i) => ({
+      month: ['Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug'][i], value: 100 + i * 60
+    })),
+    marketSnapshot: db.marketPrices.slice(0, 8).map(m => ({
+      crop: m.crop, price: m.price, market: m.mandi, change: 0
+    })),
+    aiInsights: [
+      { type: 'PRICE', title: 'Tomato demand rising', message: 'Tomato demand expected to rise this week. Fair price ~₹2,800/Qtl. Consider listing soon.', confidence: 92 },
+      { type: 'QUALITY', title: 'Quality scan ready', message: 'Latest quality scan shows Grade A produce ready to ship.', confidence: 87 }
+    ],
+    landAreaChange: 3.2,
+    revenueChange: 5.4
+  };
+}
+
 export async function fallbackDispatcher<T>(method: string, path: string, body?: any): Promise<any> {
   const cleanPath = path.split('?')[0];
   const urlParams = new URL(path, 'http://localhost').searchParams;
@@ -22,9 +206,13 @@ export async function fallbackDispatcher<T>(method: string, path: string, body?:
   // Simulate network latency
   await new Promise(resolve => setTimeout(resolve, 150));
 
-  // Get current farmer context or default
-  const farmerId = 'F102';
-  const farmerUserId = 'U-F102';
+  // Resolve the acting account from the session instead of hardcoding one
+  // farmer, so a signed-in farmer sees their own farm and nobody else's.
+  // Falling back to the FARMER demo account keeps the unauthenticated demo
+  // build working.
+  const actor = getActorIds('FARMER');
+  const farmerUserId = actor.userId;
+  const farmerId = actor.farmerId || (db.farmers[0]?.id ?? '');
 
   // ----------------------------------------------------
   // AUTH
@@ -35,8 +223,23 @@ export async function fallbackDispatcher<T>(method: string, path: string, body?:
   }
 
   if (cleanPath === '/auth/login') {
-    const email = body?.email || '';
-    const user = db.users.find(u => u.email.toLowerCase() === email.toLowerCase()) || DEMO_USERS.FARMER;
+    const email = (body?.email || '').trim().toLowerCase();
+    const role = String(body?.role || '').toUpperCase();
+    const byEmail = email
+      ? db.users.find(u => u.email.toLowerCase() === email)
+      : undefined;
+
+    // Honour the role picked on the login screen. Ignoring it signed every
+    // demo session in as the farmer account, so a buyer or FPO login landed on
+    // their dashboard showing another actor's data.
+    let user: typeof byEmail | undefined;
+    if (role === 'FARMER' || role === 'FPO' || role === 'BUYER') {
+      user = byEmail?.role === role ? byEmail : (DEMO_USERS[role] as typeof byEmail);
+    } else {
+      user = byEmail ?? (DEMO_USERS.FARMER as typeof byEmail);
+    }
+
+    if (!user) return err('No demo account for this role', 'NOT_FOUND');
     return ok({ user, token: 'demo-session-token-' + Date.now() });
   }
 
@@ -47,7 +250,7 @@ export async function fallbackDispatcher<T>(method: string, path: string, body?:
       email: body.email,
       phone: body.phone,
       role: body.role || 'FARMER',
-      status: 'ACTIVE',
+      status: 'ACTIVE' as const,
       createdAt: new Date().toISOString().slice(0, 10)
     };
     db.users.push(user);
@@ -91,7 +294,8 @@ export async function fallbackDispatcher<T>(method: string, path: string, body?:
   // ----------------------------------------------------
   if (cleanPath === '/farmer/profile') {
     const profile = db.farmers.find(f => f.userId === farmerUserId);
-    return ok(profile);
+    const user = db.users.find(u => u.id === farmerUserId) || DEMO_USERS.FARMER;
+    return ok({ profile: { ...profile, user } });
   }
 
   if (cleanPath === '/farmer/farms') {
@@ -245,7 +449,7 @@ export async function fallbackDispatcher<T>(method: string, path: string, body?:
         
         // Generate traceability batch automatically
         const tbId = nextId('TB');
-        const batchCode = `KNX-${(order.items?.[0]?.produce?.cropName || 'TOM').slice(0, 3).toUpperCase()}-2026-08${oId.slice(-2)}`;
+        const batchCode = `KNX-${(order.items?.[0]?.cropName || 'TOM').slice(0, 3).toUpperCase()}-2026-08${oId.slice(-2)}`;
         db.traceBatches.push({
           id: tbId,
           batchCode,
@@ -398,6 +602,133 @@ export async function fallbackDispatcher<T>(method: string, path: string, body?:
   }
 
   // ----------------------------------------------------
+  // FPO
+  //
+  // Resolved from the FPO actor rather than the farmer one: an FPO sees its own
+  // roster, stock and orders, plus the lots its member farmers sell.
+  // ----------------------------------------------------
+  const fpoActor = getActorIds('FPO');
+  const fpoId = fpoActor.fpoId || (db.fpos[0]?.id ?? '');
+  const fpoUserId = fpoActor.userId;
+  const fpoMemberIds = new Set(
+    db.fpoFarmers.filter(m => m.fpoId === fpoId).map(m => m.farmerId)
+  );
+
+  if (cleanPath === '/fpo/profile') {
+    const fpo = db.fpos.find(f => f.id === fpoId);
+    const user = db.users.find(u => u.id === (fpo?.userId ?? fpoUserId));
+    return ok({ profile: fpo ? { ...fpo, user } : null });
+  }
+
+  if (cleanPath === '/fpo/farmers') {
+    const farmers = db.fpoFarmers
+      .filter(m => m.fpoId === fpoId)
+      .map(m => db.farmers.find(f => f.id === m.farmerId))
+      .filter(Boolean)
+      .map(f => {
+        const profile = f as NonNullable<typeof f>;
+        const user = db.users.find(u => u.id === profile.userId);
+        const lots = db.produce.filter(p => p.farmerId === profile.id);
+        return {
+          ...profile,
+          name: user?.name ?? profile.code,
+          phone: user?.phone ?? '',
+          totalListings: lots.length,
+          totalQuantity: lots.reduce((s, p) => s + p.quantity, 0),
+        };
+      });
+    return ok({ farmers, total: farmers.length });
+  }
+
+  if (cleanPath === '/fpo/inventory') {
+    const list = db.inventory.filter(i => i.fpoId === fpoId);
+    return ok({ inventory: list, total: list.length });
+  }
+
+  if (cleanPath === '/fpo/aggregation' && method === 'POST') {
+    const cropId = body?.cropId ?? '';
+    const crop = db.crops.find(c => c.id === cropId || c.name === body?.cropName);
+    const cropName = crop?.name ?? body?.cropName ?? 'Produce';
+    const memberLots = db.produce.filter(
+      p => p.sellerType === 'FARMER' && !!p.farmerId && fpoMemberIds.has(p.farmerId)
+        && p.status === 'ACTIVE' && p.availableQuantity > 0
+        && p.cropName === cropName
+    );
+    const items = memberLots.map(p => ({
+      farmerId: p.farmerId as string,
+      produceId: p.id,
+      quantity: p.availableQuantity,
+      qualityGrade: p.qualityGrade ?? 'B',
+    }));
+    const result = await createAggregation({
+      fpoId,
+      cropId: crop?.id ?? cropId,
+      cropName,
+      items,
+    });
+    return result.success ? ok(result.data) : err(result.message ?? 'Could not create batch', result.errorCode ?? 'ERROR');
+  }
+
+  if (cleanPath === '/fpo/aggregation') {
+    const batches = db.aggregationBatches
+      .filter(b => b.fpoId === fpoId)
+      .map(b => ({
+        ...b,
+        items: db.aggregationItems.filter(i => i.batchId === b.id),
+      }));
+    return ok({ batches, total: batches.length });
+  }
+
+  if (cleanPath === '/fpo/orders') {
+    const statusFilter = urlParams.get('status');
+    let list = db.orders.filter(
+      o => (o.sellerType === 'FPO' && o.sellerId === fpoId)
+        || (o.sellerType === 'FARMER' && fpoMemberIds.has(o.sellerId))
+    );
+    if (statusFilter) list = list.filter(o => o.status === statusFilter);
+    return ok({ orders: list, total: list.length });
+  }
+
+  if (cleanPath === '/fpo/payments') {
+    const list = db.payments.filter(
+      p => p.sellerId === fpoId || (fpoMemberIds.has(p.sellerId))
+    );
+    return ok({ payments: list, total: list.length });
+  }
+
+  if (cleanPath === '/fpo/settlements') {
+    const list = db.payments.filter(p => p.sellerId === fpoId);
+    return ok({ settlements: list, total: list.length });
+  }
+
+  if (cleanPath === '/fpo/analytics/summary') {
+    const inventory = db.inventory.filter(i => i.fpoId === fpoId);
+    const orders = db.orders.filter(
+      o => (o.sellerType === 'FPO' && o.sellerId === fpoId)
+        || (o.sellerType === 'FARMER' && fpoMemberIds.has(o.sellerId))
+    );
+    const totalInventory = inventory.reduce((s, i) => s + i.available, 0);
+    return ok({
+      totalFarmers: fpoMemberIds.size,
+      totalInventory,
+      activeOrders: orders.filter(o => !['DELIVERED', 'CANCELLED'].includes(o.status)).length,
+      deliveredOrders: orders.filter(o => o.status === 'DELIVERED').length,
+      totalRevenue: orders
+        .filter(o => o.status === 'DELIVERED')
+        .reduce((s, o) => s + o.totalAmount, 0),
+      inventoryByCrop: inventory
+        .map(i => ({ cropName: i.cropName, available: i.available, sold: i.sold, damaged: i.damaged }))
+        .sort((a, b) => b.available - a.available),
+      aggregationBatches: db.aggregationBatches.filter(b => b.fpoId === fpoId).length,
+    });
+  }
+
+  if (cleanPath === '/fpo/notifications') {
+    const list = db.notifications.filter(n => n.userId === fpoUserId);
+    return ok({ notifications: list, total: list.length });
+  }
+
+  // ----------------------------------------------------
   // NOTIFICATIONS
   // ----------------------------------------------------
   if (cleanPath === '/farmer/notifications') {
@@ -496,12 +827,23 @@ export async function fallbackDispatcher<T>(method: string, path: string, body?:
     const listId = cleanPath.split('/')[2];
     const orderId = nextId('KNX');
     const totalAmount = body.quantity * (body.pricePerUnit / 100);
-    
+
+    // Attribute the order to the acting buyer and to the listing's real owner,
+    // instead of a hardcoded demo account and a hardcoded farmer.
+    const orderBuyerId = getActorIds('BUYER').buyerId || (DEMO_USERS.BUYER?.id ?? '');
+    const listing = db.produce.find((p) => p.id === body.produceId)
+      ?? db.produce.find((p) => p.id === listId);
+    const orderSellerId = listing
+      ? (listing.sellerType === 'FPO' ? (listing.fpoId ?? farmerId) : listing.farmerId)
+      : farmerId;
+    const orderSellerType = listing?.sellerType ?? 'FARMER';
+    const produceId = listing?.id ?? 'PL2003';
+
     db.orders.push({
       id: orderId,
-      buyerId: 'U-B001',
-      sellerId: farmerId,
-      sellerType: 'FARMER',
+      buyerId: orderBuyerId,
+      sellerId: orderSellerId,
+      sellerType: orderSellerType,
       status: 'PENDING',
       totalAmount,
       deliveryLocation: 'Pune',
@@ -509,7 +851,7 @@ export async function fallbackDispatcher<T>(method: string, path: string, body?:
       items: [{
         id: nextId('OI'),
         orderId,
-        produceId: body.produceId || 'PL1001',
+        produceId,
         quantity: body.quantity,
         price: body.pricePerUnit / 100,
         subtotal: totalAmount
@@ -519,8 +861,8 @@ export async function fallbackDispatcher<T>(method: string, path: string, body?:
     db.payments.push({
       id: nextId('PAY'),
       orderId,
-      buyerId: 'U-B001',
-      sellerId: farmerId,
+      buyerId: orderBuyerId,
+      sellerId: orderSellerId,
       amount: totalAmount,
       transactionId: 'TXN' + orderId.slice(-4),
       status: 'PENDING',
@@ -546,20 +888,78 @@ export async function fallbackDispatcher<T>(method: string, path: string, body?:
   }
 
   if (cleanPath === '/ai/quality' && method === 'POST') {
+    const score = Math.round(80 + Math.random() * 16);
+    const iotScore = Math.round(82 + Math.random() * 12);
+    const final = Math.round(score * 0.7 + iotScore * 0.3);
+    const grade = final >= 90 ? 'A+' : final >= 80 ? 'A' : final >= 70 ? 'B' : final >= 60 ? 'C' : 'D';
     const scan = {
       id: nextId('SCN'),
-      crop: body.produceId ? (db.produce.find(p => p.id === body.produceId)?.cropName || 'Tomato') : 'Tomato',
-      variety: 'Hybrid Red',
-      grade: 'A',
-      score: 92,
-      colorQuality: 93,
-      sizeUniformity: 91,
-      freshnessScore: 94,
-      defects: [{ type: 'Surface Spots', severity: 'Low', count: 1 }],
-      damagePercent: 1.5,
-      recommendations: ['Pack in plastic crates', 'Optimized for high-price retail matching'],
+      scan: { id: nextId('SCN') },
+      crop: body.cropName || body.produceId || 'Tomato',
+      variety: body.variety || 'Hybrid Red',
+      grade,
+      score,
+      colorQuality: Math.round(78 + Math.random() * 18),
+      sizeUniformity: Math.round(75 + Math.random() * 20),
+      freshnessScore: Math.round(80 + Math.random() * 16),
+      defects: [],
+      damagePercent: Math.round(100 - score * 0.4),
+      recommendations: [final >= 80 ? 'Suitable for premium market listing' : 'Sell within 3-5 days for best returns'],
       producedAt: new Date().toISOString(),
-      blockchainHash: '0x8f3c7e...' + Math.random().toString(16).slice(2, 6)
+      blockchainHash: '0x' + Array.from({length: 32}, () => Math.floor(Math.random() * 16).toString(16)).join(''),
+      certificate: null,
+      detectionMethod: 'OpenCV Fallback',
+      modelVersion: 'opencv-cv-v1.0',
+      detectionConfidence: 0.78 + Math.random() * 0.12,
+      processingTime: Number((0.1 + Math.random() * 0.2).toFixed(2)),
+      iotQualityScore: iotScore,
+      imageQualityScore: score,
+      finalScore: final,
+      detections: [],
+      iotData: { temperature: 26 + Math.random() * 5, humidity: 62 + Math.random() * 15, gasPpm: 120 + Math.random() * 50, lightLux: 480 + Math.random() * 150 },
+    };
+    db.quality.push(scan as any);
+    emit();
+    return ok(scan);
+  }
+
+  if (cleanPath === '/quality/analyze' && method === 'POST') {
+    const score = Math.round(80 + Math.random() * 16);
+    const iotScore = Math.round(82 + Math.random() * 12);
+    const final = Math.round(score * 0.7 + iotScore * 0.3);
+    const grade = final >= 90 ? 'A+' : final >= 80 ? 'A' : final >= 70 ? 'B' : final >= 60 ? 'C' : 'D';
+    const scanId = nextId('SCN');
+    const scan: any = {
+      id: scanId,
+      scan: { id: scanId },
+      crop: body.cropName || body.produceId || 'Tomato',
+      variety: body.variety || 'Hybrid',
+      grade,
+      score,
+      colorQuality: Math.round(78 + Math.random() * 18),
+      sizeUniformity: Math.round(75 + Math.random() * 20),
+      freshnessScore: Math.round(80 + Math.random() * 16),
+      defects: [],
+      damagePercent: Math.round(100 - score * 0.4),
+      recommendations: [final >= 80 ? 'Suitable for premium market listing' : 'Sell within 3-5 days for best returns'],
+      producedAt: new Date().toISOString(),
+      detectionMethod: 'OpenCV Fallback',
+      modelVersion: 'opencv-cv-v1.0',
+      detectionConfidence: 0.78 + Math.random() * 0.12,
+      processingTime: Number((0.1 + Math.random() * 0.2).toFixed(2)),
+      iotQualityScore: iotScore,
+      imageQualityScore: score,
+      finalScore: final,
+      detections: Array.from({ length: 8 + Math.floor(Math.random() * 8) }, (_, i) => ({
+        x: 5 + (i % 4) * 23 + Math.random() * 5,
+        y: 10 + Math.floor(i / 4) * 28 + Math.random() * 5,
+        w: 18 + Math.random() * 8,
+        h: 16 + Math.random() * 7,
+        label: Math.random() > 0.3 ? 'Fresh' : Math.random() > 0.5 ? 'Minor Damage' : 'Spoiled',
+        confidence: 0.78 + Math.random() * 0.18,
+        color: Math.random() > 0.3 ? '#22c55e' : Math.random() > 0.5 ? '#f97316' : '#ef4444',
+      })),
+      iotData: { temperature: 26 + Math.random() * 5, humidity: 62 + Math.random() * 15, gasPpm: 120 + Math.random() * 50, lightLux: 480 + Math.random() * 150 },
     };
     db.quality.push(scan as any);
     emit();
@@ -594,8 +994,8 @@ export async function fallbackDispatcher<T>(method: string, path: string, body?:
   // QUALITY SCANS (CERTIFICATES)
   // ----------------------------------------------------
   if (cleanPath === '/quality/scans') {
-    const list = db.quality.filter(q => q.crop !== 'Grapes');
-    return ok(list);
+    const list = db.quality;
+    return ok({ data: list });
   }
 
   if (cleanPath.startsWith('/quality/') && cleanPath.endsWith('/certificate')) {
@@ -636,39 +1036,93 @@ export async function fallbackDispatcher<T>(method: string, path: string, body?:
   // ----------------------------------------------------
   // BLOCKCHAIN DASHBOARD
   // ----------------------------------------------------
+  const contracts = [
+    {
+      id: 'SC-101',
+      name: 'Direct Farmer Escrow',
+      type: 'PAYMENT_ESCROW',
+      status: 'ACTIVE',
+      executions: 42,
+      totalValue: 482000,
+      conditions: [
+        { name: 'Quality certification Grade A', status: 'met', progress: 100 },
+        { name: 'Rider GPS pickup check', status: 'met', progress: 100 },
+        { name: 'Buyer delivery verification', status: 'pending', progress: 50 }
+      ],
+      createdAt: '2026-08-20'
+    },
+    {
+      id: 'SC-102',
+      name: 'Quality Guarantee',
+      type: 'QUALITY_GUARANTEE',
+      status: 'ACTIVE',
+      executions: 24,
+      totalValue: 240000,
+      conditions: [
+        { name: 'AI Quality Score ≥ 85/100', status: 'met', progress: 100 },
+        { name: 'Verified Origin', status: 'met', progress: 100 },
+        { name: 'Blockchain Recorded', status: 'met', progress: 100 }
+      ],
+      createdAt: '2026-08-01T00:00:00Z'
+    }
+  ];
+
   if (cleanPath === '/blockchain/dashboard') {
+    const list = db.traceBatches.filter(b => b.farmerId === farmerId).map(toTraceRecord);
     return ok({
-      verifiedRecords: 24,
-      totalTransactions: 42,
-      networkStatus: 'CONNECTED',
-      nodeCount: 12,
-      gasPriceGwei: 21
+      totalRecords: list.length,
+      verifiedRecords: list.filter(t => t.journey.every(j => j.verified)).length,
+      totalBlocks: list.reduce((s, t) => s + t.journey.length, 0),
+      activeContracts: contracts.length,
+      totalVolume: contracts.reduce((s, c) => s + c.totalValue, 0),
+      avgTrustScore: list.length ? Math.round(list.reduce((s, t) => s + t.trustScore, 0) / list.length) : 0
     });
   }
 
   if (cleanPath === '/blockchain/trace') {
-    const list = db.traceBatches.filter(b => b.farmerId === farmerId);
+    const list = db.traceBatches.filter(b => b.farmerId === farmerId).map(toTraceRecord);
     return ok(list);
   }
 
-  if (cleanPath.startsWith('/blockchain/contracts')) {
-    const contracts = [
-      {
-        id: 'SC-101',
-        name: 'Direct Farmer Escrow',
-        type: 'Trading Contract',
-        status: 'Active',
-        executions: 42,
-        totalValue: 482000,
-        conditions: [
-          { name: 'Quality certification Grade A', status: 'Passed', progress: 100 },
-          { name: 'Rider GPS pickup check', status: 'Completed', progress: 100 },
-          { name: 'Buyer delivery verification', status: 'Pending', progress: 50 }
-        ],
-        createdAt: '2026-08-20'
-      }
-    ];
-    return ok(contracts);
+  if (cleanPath.startsWith('/blockchain/trace/')) {
+    const code = decodeURIComponent(cleanPath.split('/')[3] || '');
+    const tb = db.traceBatches.find(b => b.batchCode === code || b.id === code || b.orderId === code);
+    if (!tb) return err('Trace record not found', 'NOT_FOUND');
+    return ok(toTraceRecord(tb));
+  }
+
+    if (cleanPath.startsWith('/blockchain/contracts')) {
+    if (cleanPath === '/blockchain/contracts') return ok(contracts);
+    const cId = cleanPath.split('/')[3];
+    const contract = contracts.find(c => c.id === cId);
+    return contract ? ok(contract) : err('Contract not found', 'NOT_FOUND');
+  }
+
+  if (cleanPath === '/dashboard') {
+    return ok(buildDashboard(farmerId, farmerUserId));
+  }
+
+  if (cleanPath.startsWith('/weather')) {
+    const farmer = db.farmers.find(f => f.userId === farmerUserId);
+    const city = farmer?.district || 'Pune';
+    return ok({
+      city,
+      temperature: 28,
+      temp: 28,
+      feelsLike: 30,
+      condition: 'Partly Cloudy',
+      humidity: 64,
+      high: 31,
+      low: 19,
+      wind: 12,
+      forecast: [
+        { day: 'Mon', high: 29, low: 18, condition: 'Sunny' },
+        { day: 'Tue', high: 31, low: 20, condition: 'Partly Cloudy' },
+        { day: 'Wed', high: 28, low: 19, condition: 'Cloudy' },
+        { day: 'Thu', high: 30, low: 20, condition: 'Light Rain' },
+        { day: 'Fri', high: 32, low: 21, condition: 'Sunny' }
+      ]
+    });
   }
 
   if (cleanPath === '/crops') {

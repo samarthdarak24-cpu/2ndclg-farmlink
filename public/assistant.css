@@ -1,0 +1,351 @@
+/* ============================================================================
+   Saathi — Farmilink Voice Assistant
+   Adapted from the Vocentra voice-widget design, re-themed for Farmilink Saathi
+   (green / agricultural palette). Injected automatically by /assistant.js.
+   ============================================================================ */
+
+#vocentra-widget-container {
+  position: fixed;
+  bottom: 22px;
+  right: 22px;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 14px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+/* ----------------------------- Launcher bubble ----------------------------- */
+.vocentra-launcher-wrap {
+  position: relative;
+}
+.vocentra-launcher-btn {
+  position: relative;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  border: none;
+  cursor: pointer;
+  background: linear-gradient(135deg, #2d5a3d 0%, #1c3a28 100%);
+  box-shadow: 0 12px 28px rgba(28, 58, 40, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.06) inset;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+.vocentra-launcher-btn:hover { transform: scale(1.06); }
+.vocentra-launcher-btn:active { transform: scale(0.96); }
+.vocentra-launcher-glow {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: rgba(156, 203, 69, 0.5);
+  filter: blur(10px);
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+.vocentra-launcher-wrap:hover .vocentra-launcher-glow { opacity: 0.55; }
+.vocentra-launcher-mic-icon { position: relative; z-index: 1; display: flex; }
+.vocentra-launcher-close-icon {
+  position: absolute;
+  width: 22px; height: 22px;
+  opacity: 0;
+  transform: rotate(-90deg) scale(0.6);
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+.vocentra-widget-open .vocentra-launcher-mic-icon { opacity: 0; transform: scale(0.5); }
+.vocentra-widget-open .vocentra-launcher-close-icon { opacity: 1; transform: rotate(0) scale(1); }
+
+.vocentra-launcher-badge {
+  position: absolute;
+  top: -8px; left: -10px;
+  transform: translateX(-100%);
+  white-space: nowrap;
+  background: #9CCB45;
+  color: #1c3a28;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  box-shadow: 0 6px 14px rgba(0,0,0,0.18);
+  pointer-events: none;
+}
+
+/* ------------------------------- Popup card -------------------------------- */
+.vocentra-popup {
+  display: none;
+  width: 360px;
+  max-width: calc(100vw - 36px);
+  border-radius: 26px;
+  padding: 22px 20px 20px;
+  background: linear-gradient(180deg, #ffffff 0%, #f3f8f2 60%, #e9f3e8 100%);
+  border: 1px solid rgba(45, 90, 61, 0.18);
+  box-shadow: 0 32px 64px -12px rgba(28, 58, 40, 0.35), 0 0 0 1px rgba(255,255,255,0.6) inset;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  overflow: hidden;
+  animation: voc-pop-in 0.25s ease;
+}
+.vocentra-widget-open .vocentra-popup { display: flex; }
+@keyframes voc-pop-in {
+  from { opacity: 0; transform: translateY(14px) scale(0.97); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+.vocentra-popup--glass {
+  background: rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.vocentra-close-btn {
+  position: absolute;
+  top: 14px; right: 14px;
+  width: 30px; height: 30px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(28, 58, 40, 0.06);
+  color: #1c3a28;
+  cursor: pointer;
+  display: grid; place-items: center;
+  transition: background 0.2s ease;
+}
+.vocentra-close-btn:hover { background: rgba(28, 58, 40, 0.14); }
+.vocentra-close-btn svg { width: 16px; height: 16px; }
+
+/* --------------------------------- Orb ------------------------------------ */
+.vocentra-orb-wrap { position: relative; width: 92px; height: 92px; margin-top: 6px; }
+.vocentra-orb {
+  position: absolute; inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 180deg, #9CCB45, #2d5a3d, #1c3a28, #9CCB45);
+  box-shadow: 0 8px 24px rgba(45, 90, 61, 0.4);
+  transition: transform 0.4s ease, filter 0.4s ease;
+}
+.vocentra-orb-glow {
+  position: absolute; inset: -10px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(156,203,69,0.55), transparent 70%);
+  filter: blur(12px);
+  opacity: 0.6;
+  transition: opacity 0.4s ease, transform 0.4s ease;
+}
+.vocentra-orb.orb--listening { animation: voc-spin 3s linear infinite; }
+.vocentra-orb.orb--thinking  { animation: voc-pulse 1.4s ease-in-out infinite; }
+.vocentra-orb.orb--speaking  { animation: voc-breathe 1.6s ease-in-out infinite; }
+@keyframes voc-spin { to { transform: rotate(360deg); } }
+@keyframes voc-pulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.08); } }
+@keyframes voc-breathe { 0%,100% { transform: scale(1); filter: hue-rotate(0deg); } 50% { transform: scale(1.05); filter: hue-rotate(20deg); } }
+
+.vocentra-title { margin: 14px 0 2px; font-size: 18px; font-weight: 800; color: #1c3a28; }
+.vocentra-sub { margin: 0; font-size: 12px; color: #5b7a66; }
+
+.vocentra-listening {
+  margin: 10px 0 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  color: #2d5a3d;
+  min-height: 16px;
+}
+
+.vocentra-transcript {
+  margin: 6px 2px 4px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #243b2e;
+  background: rgba(45, 90, 61, 0.06);
+  border: 1px solid rgba(45, 90, 61, 0.12);
+  border-radius: 14px;
+  padding: 10px 12px;
+  width: 100%;
+  min-height: 20px;
+  max-height: 120px;
+  overflow-y: auto;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  text-align: left;
+}
+
+/* ------------------------------ Language picker ---------------------------- */
+.vocentra-langs {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0 2px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.vocentra-lang-btn {
+  font-size: 12px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(45, 90, 61, 0.25);
+  background: #fff;
+  color: #2d5a3d;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+.vocentra-lang-btn:hover { background: rgba(45, 90, 61, 0.08); }
+.vocentra-lang-btn.active {
+  background: #2d5a3d;
+  color: #fff;
+  border-color: #2d5a3d;
+}
+
+/* -------------------------------- Waveform -------------------------------- */
+.vocentra-waveform {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 34px;
+  margin: 6px 0 10px;
+}
+.vocentra-wave-bar {
+  width: 3px;
+  border-radius: 3px;
+  background: #9CCB45;
+  opacity: 0.4;
+}
+.vocentra-wave-bar:not(.idle) {
+  opacity: 1;
+  animation: voc-wave 1s ease-in-out infinite;
+}
+@keyframes voc-wave {
+  0%, 100% { transform: scaleY(0.4); }
+  50%      { transform: scaleY(1); }
+}
+
+/* --------------------------------- Mic ------------------------------------ */
+.vocentra-mic-wrap { position: relative; margin-top: 2px; }
+.vocentra-mic-glow {
+  position: absolute; inset: -8px;
+  border-radius: 50%;
+  background: rgba(156, 203, 69, 0.55);
+  filter: blur(12px);
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+.vocentra-mic-btn {
+  position: relative;
+  width: 58px; height: 58px;
+  border-radius: 50%;
+  border: none;
+  cursor: pointer;
+  color: #fff;
+  background: linear-gradient(135deg, #2d5a3d 0%, #1c3a28 100%);
+  box-shadow: 0 10px 26px rgba(28, 58, 40, 0.4);
+  display: grid; place-items: center;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+.vocentra-mic-btn:hover { transform: scale(1.05); }
+.vocentra-mic-btn:active { transform: scale(0.96); }
+.vocentra-mic-btn.listening { box-shadow: 0 0 0 5px rgba(156,203,69,0.35), 0 10px 26px rgba(28,58,40,0.4); }
+
+/* ------------------------------ Text fallback ------------------------------ */
+.vocentra-text-row {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+  margin-top: 10px;
+}
+.vocentra-text-input {
+  flex: 1;
+  height: 38px;
+  border-radius: 999px;
+  border: 1px solid rgba(45, 90, 61, 0.25);
+  background: #fff;
+  padding: 0 14px;
+  font-size: 13px;
+  color: #243b2e;
+  outline: none;
+}
+.vocentra-text-input:focus { border-color: #2d5a3d; }
+.vocentra-text-send {
+  width: 38px; height: 38px;
+  border-radius: 50%;
+  border: none;
+  background: #2d5a3d;
+  color: #fff;
+  cursor: pointer;
+  display: grid; place-items: center;
+  flex-shrink: 0;
+}
+.vocentra-text-send:hover { background: #1c3a28; }
+
+.vocentra-hint {
+  margin: 8px 0 0;
+  font-size: 10.5px;
+  color: #7a9484;
+  text-align: center;
+}
+
+@media (max-width: 420px) {
+  #vocentra-widget-container { bottom: 14px; right: 14px; }
+  .vocentra-popup { width: calc(100vw - 28px); }
+}
+
+/* ----------------------------- Chat history ----------------------------- */
+.vocentra-popup { max-height: min(80vh, 640px); }
+
+.vocentra-chat {
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 130px;
+  max-height: 220px;
+  overflow-y: auto;
+  margin: 8px 0 4px;
+  padding: 4px 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  scroll-behavior: smooth;
+}
+.vocentra-chat::-webkit-scrollbar { width: 6px; }
+.vocentra-chat::-webkit-scrollbar-thumb {
+  background: rgba(45, 90, 61, 0.28);
+  border-radius: 6px;
+}
+.vocentra-chat::-webkit-scrollbar-track { background: transparent; }
+
+.vocentra-msg {
+  max-width: 88%;
+  padding: 8px 12px;
+  border-radius: 14px;
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+  word-wrap: break-word;
+  box-shadow: 0 2px 6px rgba(28, 58, 40, 0.08);
+  animation: voc-msg-in 0.22s ease;
+}
+@keyframes voc-msg-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.vocentra-msg--user {
+  align-self: flex-end;
+  background: linear-gradient(135deg, #2d5a3d 0%, #1c3a28 100%);
+  color: #fff;
+  border-bottom-right-radius: 4px;
+}
+.vocentra-msg--assistant {
+  align-self: flex-start;
+  background: rgba(45, 90, 61, 0.08);
+  color: #1c3a28;
+  border: 1px solid rgba(45, 90, 61, 0.14);
+  border-bottom-left-radius: 4px;
+}
+
+.vocentra-msg-label {
+  display: block;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  opacity: 0.75;
+  margin-bottom: 3px;
+}
+.vocentra-msg--user .vocentra-msg-label { color: rgba(255, 255, 255, 0.85); }
+.vocentra-msg--assistant .vocentra-msg-label { color: #2d5a3d; }

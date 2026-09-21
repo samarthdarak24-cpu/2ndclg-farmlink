@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef } from 'react';
+import React, { useLayoutEffect, useMemo, useRef } from 'react';
 import gsap from 'gsap';
 import {
   MapPin, CloudSun, ChevronRight, Calendar, ArrowUpRight, Upload,
@@ -10,9 +10,23 @@ import {
   AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer,
 } from 'recharts';
 import {
-  FPO_PROFILE, AGGREGATION_DATA, MEMBER_FARMERS, FPO_ORDERS,
-  AI_INSIGHTS, FPO_NOTIFICATIONS,
-} from './fpoData';
+  useFpoFarmers, useFpoProfile, useFpoAggregation,
+  useFpoNotifications, useFpoInsights,
+} from './fpoLive';
+import { useSystem } from '../../system/SystemContext';
+import { db } from '../../system/store';
+import { getActorIds } from '../../system/session';
+import { resolveUserName, fpoOrderScope } from '../../system/relations';
+
+/** Maps a raw order status onto the wording this card's chips expect. */
+const fpoStatusLabel = (s: string) =>
+  (s === 'ACCEPTED' || s === 'CONFIRMED') ? 'Confirmed'
+    : s === 'PROCESSING' ? 'Processing'
+      : s === 'READY_FOR_PICKUP' ? 'Ready'
+        : s === 'SHIPPED' ? 'In Transit'
+          : s === 'DELIVERED' ? 'Delivered'
+            : s === 'CANCELLED' ? 'Cancelled'
+              : 'Pending';
 
 const ST = {
   pending: 'bg-amber-100 text-amber-800',
@@ -59,8 +73,32 @@ const FpoDashboard: React.FC = () => {
     return () => tween.revert();
   }, []);
 
-  const topFarmers = [...MEMBER_FARMERS].sort((a, b) => b.totalQuantity - a.totalQuantity).slice(0, 5);
-  const recentOrders = FPO_ORDERS.slice(0, 4);
+  // Profile, roster, aggregation totals, notifications and AI advice all come
+  // from the shared store so this dashboard moves with the rest of the app.
+  const profile = useFpoProfile();
+  const memberFarmers = useFpoFarmers();
+  const aggregation = useFpoAggregation();
+  const notifications = useFpoNotifications();
+  const insights = useFpoInsights();
+
+  const topFarmers = [...memberFarmers].sort((a, b) => b.totalQuantity - a.totalQuantity).slice(0, 5);
+  // Buyer orders are read from the shared store, so an order placed on the
+  // buyer marketplace appears on this dashboard immediately.
+  const { version } = useSystem();
+  const sessionFpoId = getActorIds('FPO').fpoId;
+  const recentOrders = useMemo(
+    () =>
+      fpoOrderScope(sessionFpoId)
+        .slice(-4)
+        .reverse()
+        .map((o) => ({
+          id: o.id,
+          buyer: resolveUserName(o.buyerId),
+          amount: o.totalAmount,
+          status: fpoStatusLabel(o.status),
+        })),
+    [version, sessionFpoId]
+  );
   const marketSnapshot = [
     { crop: 'Tomato', price: 2780, change: 4.2, unit: 'q' },
     { crop: 'Onion', price: 2350, change: 2.1, unit: 'q' },
@@ -94,7 +132,7 @@ const FpoDashboard: React.FC = () => {
             <div className="an-fade bg-white rounded-2xl p-5 border border-border/40 shadow-card flex flex-col justify-between">
               <div className="flex justify-between items-start mb-5">
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-brand-deep text-white rounded-full text-xs font-medium">
-                  <MapPin className="w-3 h-3" /> {FPO_PROFILE.location}
+                  <MapPin className="w-3 h-3" /> {profile.location}
                 </span>
                 <div className="flex gap-1.5 text-foreground-secondary text-xs font-semibold">
                   <span className="px-2 py-1 rounded-full bg-brand-deep text-white">C</span>
@@ -128,7 +166,7 @@ const FpoDashboard: React.FC = () => {
                 </button>
               </div>
               <div className="relative h-32 mb-3 overflow-hidden">
-                {AGGREGATION_DATA.cropBreakdown.slice(0, 3).map((s, i) => {
+                {aggregation.cropBreakdown.slice(0, 3).map((s, i) => {
                   const rot = -90 + i * 45;
                   return (
                     <div key={s.crop} className="gauge-band" style={{ borderTopColor: s.color, borderRightColor: s.color, transform: `rotate(${rot}deg)` }} />
@@ -136,13 +174,13 @@ const FpoDashboard: React.FC = () => {
                 })}
                 <div className="absolute bottom-1 left-1/2 -translate-x-1/2 w-16 h-16 rounded-full bg-white shadow-card grid place-items-center text-center z-10 border border-border">
                   <div>
-                    <div className="text-sm font-bold text-foreground leading-none">{AGGREGATION_DATA.totalCollected} T</div>
+                    <div className="text-sm font-bold text-foreground leading-none">{aggregation.totalCollected} T</div>
                     <div className="text-[9px] text-foreground-secondary font-medium text-center px-1">Total Collected</div>
                   </div>
                 </div>
               </div>
               <div className="flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs font-medium text-foreground-secondary">
-                {AGGREGATION_DATA.cropBreakdown.slice(0, 3).map((s) => (
+                {aggregation.cropBreakdown.slice(0, 3).map((s) => (
                   <span key={s.crop} className="flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full" style={{ background: s.color }} /> {s.crop} {s.percentage}%
                   </span>
@@ -166,7 +204,7 @@ const FpoDashboard: React.FC = () => {
             </div>
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={AGGREGATION_DATA.monthlyTrend} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
+                <AreaChart data={aggregation.monthlyTrend} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
                   <defs>
                     <linearGradient id="fpoAnGrad" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stopColor="#9CCB45" stopOpacity={0.3} />
@@ -191,7 +229,7 @@ const FpoDashboard: React.FC = () => {
               <h4 className="text-foreground-secondary text-sm font-medium mb-1 flex items-center gap-1">
                 Member Farmers <CircleHelp className="w-3.5 h-3.5 opacity-70" />
               </h4>
-              <p className="text-2xl font-bold text-foreground mb-1">{FPO_PROFILE.memberCount}</p>
+              <p className="text-2xl font-bold text-foreground mb-1">{profile.memberCount}</p>
               <p className="text-xs font-medium text-emerald-600 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50">
                 <TrendingUp className="w-3.5 h-3.5" /> +4.2% <span className="text-foreground-muted font-normal">from last month</span>
               </p>
@@ -214,7 +252,7 @@ const FpoDashboard: React.FC = () => {
 
           {/* Animated highlight image card */}
           <div ref={imgCardRef} className="an-fade bg-white rounded-2xl overflow-hidden relative min-h-[320px] flex-1 border border-border/70 shadow-card" style={{ transformStyle: 'preserve-3d' }}>
-            <img src={FPO_PROFILE.image} alt="FPO Center" className="absolute inset-0 w-full h-full object-cover" />
+            <img src={profile.image} alt="FPO Center" className="absolute inset-0 w-full h-full object-cover" />
             <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent" />
             <div className="absolute inset-x-3 bottom-3 bg-white/95 backdrop-blur rounded-xl p-4 shadow-lg">
               <div className="flex justify-between items-center mb-3">
@@ -329,9 +367,9 @@ const FpoDashboard: React.FC = () => {
             <Brain className="w-4 h-4 text-violet-600" />
             <h3 className="font-bold text-foreground">AI Insight</h3>
           </div>
-          <p className="text-sm text-[#18221C] mb-3">{AI_INSIGHTS[0].message}</p>
+          <p className="text-sm text-[#18221C] mb-3">{insights[0]?.message ?? 'No AI insight available right now.'}</p>
           <button onClick={() => alert('Viewing demand forecast...')} className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700">
-            {AI_INSIGHTS[0].action}
+            {insights[0]?.action ?? 'Review lot'}
           </button>
         </div>
       </div>
@@ -394,7 +432,7 @@ const FpoDashboard: React.FC = () => {
         <div className="an-fade bg-white rounded-2xl p-6 shadow-card border border-border/70">
           <h3 className="font-display font-bold text-lg text-foreground mb-5">Crop-wise Contribution</h3>
           <ul className="space-y-3">
-            {AGGREGATION_DATA.cropBreakdown.map((item) => (
+            {aggregation.cropBreakdown.map((item) => (
               <li key={item.crop} className="flex items-center justify-between p-3 rounded-xl border border-transparent hover:bg-background-secondary transition-colors">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-10 h-10 rounded-full grid place-items-center shrink-0" style={{ background: `${item.color}20` }}>
@@ -414,7 +452,7 @@ const FpoDashboard: React.FC = () => {
         <div className="an-fade lg:col-span-2 bg-white rounded-2xl p-5 border border-border/70 shadow-card">
           <h3 className="font-bold text-foreground mb-3 flex items-center gap-2"><Activity className="w-4 h-4 text-[#3F6B3F]" /> Recent Activity</h3>
           <div className="space-y-2">
-            {FPO_NOTIFICATIONS.slice(0, 5).map((n) => (
+            {notifications.slice(0, 5).map((n) => (
               <div key={n.id} className="flex items-start gap-3 p-2.5 rounded-lg hover:bg-[#F5F6EF]">
                 <div className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
                   n.type === 'order' ? 'bg-blue-100 text-blue-600' :

@@ -12,7 +12,6 @@ import { FarmerExperience } from '../components/sections/FarmerExperience';
 import { BuyerExperience } from '../components/sections/BuyerExperience';
 import { MarketIntelligence } from '../components/sections/MarketIntelligence';
 import { GovSchemes } from '../components/sections/GovSchemes';
-import { AIAssistant } from '../components/sections/AIAssistant';
 import { FeaturesGrid } from '../components/sections/FeaturesGrid';
 import { Testimonials } from '../components/sections/Testimonials';
 import { FinalCTA } from '../components/sections/FinalCTA';
@@ -33,7 +32,6 @@ export const HomePage: React.FC = () => {
       <BuyerExperience />
       <MarketIntelligence />
       <GovSchemes />
-      <AIAssistant />
       <FeaturesGrid />
       <Testimonials />
       <FinalCTA />

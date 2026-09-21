@@ -7,7 +7,6 @@ import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { QuoteRequestModal } from './components/QuoteRequestModal';
-import { VoiceAssistant } from './components/VoiceAssistant/VoiceAssistant';
 import { HomePage } from './pages/HomePage';
 import { CompleteLoginPage } from './pages/CompleteLoginPage';
 import { CompleteRegisterPage } from './pages/CompleteRegisterPage';
@@ -17,13 +16,14 @@ import {
 } from './pages/ContentPages';
 import { AdminDashboard } from './pages/Dashboards';
 import {
-  FarmerAnalyticsDashboard,
   FpoAnalyticsDashboard,
   BuyerAnalyticsDashboard,
 } from './components/dashboard/analyticsConfigs';
+import { LiveFarmerDashboard } from './components/dashboard/LiveFarmerDashboard';
 import { DashboardPlaceholder, DemandForecastPage } from './pages/DashboardPlaceholder';
 import { FarmerPages, FpoPages, BuyerPages, AdminPages } from './pages/DashboardPages';
 import { AuthProvider } from './system/AuthContext';
+import { AppModeProvider } from './system/AppModeContext';
 import { LoginPage } from './pages/LoginPage';
 
 const ScrollToTop: React.FC = () => {
@@ -55,21 +55,30 @@ const subRoutes: Record<string, { seg: string; label: string }[]> = {
   farmer: [
     { seg: 'marketplace', label: 'Marketplace' }, { seg: 'farm', label: 'My Farm' },
     { seg: 'produce', label: 'Produce' }, { seg: 'orders', label: 'Orders' },
+    { seg: 'logistics', label: 'Smart Logistics' }, { seg: 'ai-intelligence', label: 'AI Intelligence' },
     { seg: 'ai-insights', label: 'AI Insights' }, { seg: 'demand', label: 'Demand Forecast' },
     { seg: 'price', label: 'Price Prediction' }, { seg: 'quality-verify', label: 'Quality Verify' },
     { seg: 'traceability', label: 'Traceability' }, { seg: 'payments', label: 'Payments' },
     { seg: 'schemes', label: 'Schemes' }, { seg: 'assistant', label: 'AI Assistant' },
-    { seg: 'settings', label: 'Settings' },
+    { seg: 'settings', label: 'Settings' }, { seg: 'blockchain', label: 'Blockchain' },
   ],
   fpo: [
     { seg: 'farmers', label: 'Farmers' }, { seg: 'produce', label: 'Produce' },
-    { seg: 'stock-hub', label: 'Stock Hub' },
+    { seg: 'stock-hub', label: 'Stock Hub' }, { seg: 'inventory', label: 'Inventory' },
     { seg: 'orders', label: 'Orders' }, { seg: 'buyers', label: 'Buyers' },
-    { seg: 'analytics', label: 'Analytics' },
+    { seg: 'marketplace', label: 'Marketplace' }, { seg: 'quality', label: 'Quality' },
+    { seg: 'payments', label: 'Payments' }, { seg: 'logistics', label: 'Logistics' },
+    { seg: 'analytics', label: 'Analytics' }, { seg: 'ai-insights', label: 'AI Insights' },
+    { seg: 'schemes', label: 'Schemes' }, { seg: 'assistant', label: 'AI Assistant' },
+    { seg: 'blockchain', label: 'Blockchain' },
   ],
   buyer: [
     { seg: 'marketplace', label: 'Marketplace' }, { seg: 'orders', label: 'Orders' },
     { seg: 'suppliers', label: 'Suppliers' }, { seg: 'procurement', label: 'Procurement Hub' },
+    { seg: 'requirements', label: 'Requirements' }, { seg: 'quality', label: 'Quality' },
+    { seg: 'payments', label: 'Payments' }, { seg: 'traceability', label: 'Traceability' },
+    { seg: 'ai-insights', label: 'AI Insights' }, { seg: 'schemes', label: 'Schemes' },
+    { seg: 'assistant', label: 'AI Assistant' }, { seg: 'blockchain', label: 'Blockchain' },
   ],
   admin: [
     { seg: 'users', label: 'Users' }, { seg: 'farmers', label: 'Farmers' },
@@ -100,17 +109,19 @@ export const App: React.FC = () => {
 
   return (
     <AuthProvider>
-      <AppProvider>
-        <Router>
-          {!loaderComplete && <InitialLoader onComplete={() => setLoaderComplete(true)} />}
-          {loaderComplete && (
-            <SystemProvider>
-              <ScrollToTop />
-              <AppContent />
-            </SystemProvider>
-          )}
-        </Router>
-      </AppProvider>
+      <AppModeProvider>
+        <AppProvider>
+          <Router>
+            {!loaderComplete && <InitialLoader onComplete={() => setLoaderComplete(true)} />}
+            {loaderComplete && (
+              <SystemProvider>
+                <ScrollToTop />
+                <AppContent />
+              </SystemProvider>
+            )}
+          </Router>
+        </AppProvider>
+      </AppModeProvider>
     </AuthProvider>
   );
 };
@@ -126,22 +137,38 @@ export const AppContent: React.FC = () => {
     farmer: {
       marketplace: <FarmerPages.Marketplace />,
       farm: <FarmerPages.Farm />, produce: <FarmerPages.Produce />, orders: <FarmerPages.Orders />,
+      logistics: <FarmerPages.Logistics />, 'ai-intelligence': <FarmerPages.AIIntelligence />,
       'ai-insights': <FarmerPages.AIInsights />, demand: <FarmerPages.Demand />,
       price: <FarmerPages.Price />, 'quality-verify': <FarmerPages.Quality />,
       traceability: <FarmerPages.Traceability />, payments: <FarmerPages.Payments />,
       schemes: <FarmerPages.Schemes />, assistant: <FarmerPages.Assistant />,
       settings: <FarmerPages.Settings />,
+      blockchain: <FarmerPages.Blockchain />,
     },
     fpo: {
-      farmers: <FpoPages.Farmers />, produce: <FpoPages.Produce />, 
+      farmers: <FpoPages.Farmers />, produce: <FpoPages.Produce />,
       'stock-hub': <FpoPages.Aggregation />,
       orders: <FpoPages.Orders />, buyers: <FpoPages.Buyers />,
       analytics: <FpoPages.Analytics />,
       schemes: <FpoPages.Schemes />, assistant: <FpoPages.Assistant />,
+      marketplace: <FpoPages.Marketplace />,
+      inventory: <FpoPages.Inventory />,
+      quality: <FpoPages.Quality />,
+      payments: <FpoPages.Payments />,
+      logistics: <FpoPages.Logistics />,
+      'ai-insights': <FpoPages.AiInsights />,
+      blockchain: <FpoPages.Blockchain />,
     },
     buyer: {
       marketplace: <BuyerPages.Marketplace />, orders: <BuyerPages.Orders />, suppliers: <BuyerPages.Suppliers />,
       procurement: <BuyerPages.Procurement />,
+      requirements: <BuyerPages.Requirements />,
+      quality: <BuyerPages.Quality />,
+      payments: <BuyerPages.Payments />,
+      traceability: <BuyerPages.Traceability />,
+      'ai-insights': <BuyerPages.AiInsights />,
+      schemes: <BuyerPages.Schemes />, assistant: <BuyerPages.Assistant />,
+      blockchain: <BuyerPages.Blockchain />,
     },
     admin: {
       users: <AdminPages.Users />, farmers: <AdminPages.Farmers />,
@@ -177,13 +204,11 @@ export const AppContent: React.FC = () => {
           <Route path="/buyers" element={<BuyersPage />} />
           <Route path="/fpo" element={<FpoPage />} />
           <Route path="/contact" element={<ContactPage />} />
-          <Route path="/login" element={<LoginPage />} />
-
           <Route path="/login" element={<CompleteLoginPage />} />
           <Route path="/register" element={<CompleteRegisterPage />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
 
-          <Route path="/farmer/dashboard" element={<FarmerAnalyticsDashboard />} />
+          <Route path="/farmer/dashboard" element={<LiveFarmerDashboard />} />
           <Route path="/fpo/dashboard" element={<FpoAnalyticsDashboard />} />
           <Route path="/buyer/dashboard" element={<BuyerAnalyticsDashboard />} />
           <Route path="/admin/dashboard" element={<AdminDashboard />} />
@@ -200,7 +225,6 @@ export const AppContent: React.FC = () => {
           <QuoteRequestModal />
         </>
       )}
-      <VoiceAssistant />
     </div>
   );
 };

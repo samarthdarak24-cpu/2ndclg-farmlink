@@ -69,6 +69,8 @@ model FarmerProfile {
   payments Payment[] @relation("FarmerPayments")
   tasks FarmTask[]
   aiInsights AIInsight[]
+
+  @@index([userId])
 }
 
 enum VerificationStatus {
@@ -92,6 +94,8 @@ model Farm {
 
   farmer FarmerProfile @relation(fields: [farmerId], references: [id])
   plots  FarmPlot[]
+
+  @@index([farmerId])
 }
 
 model FarmPlot {
@@ -108,6 +112,8 @@ model FarmPlot {
   updatedAt   DateTime @updatedAt
 
   farm Farm @relation(fields: [farmId], references: [id])
+
+  @@index([farmId])
 }
 
 enum HealthStatus {
@@ -165,6 +171,9 @@ model ProduceListing {
   crop   Crop          @relation(fields: [cropId], references: [id])
   orderItems OrderItem[]
   qualityScans QualityScan[]
+
+  @@index([farmerId])
+  @@index([status])
 }
 
 // ============ MARKET & PRICES ============
@@ -218,12 +227,25 @@ model Buyer {
 }
 
 enum OrderStatus {
+  PENDING_PAYMENT
+  PAYMENT_PROCESSING
+  ESCROW_FUNDED
   PENDING
   CONFIRMED
+  QUALITY_VERIFIED
+  PREPARING
   PROCESSING
+  PICKUP_SCHEDULED
   READY_FOR_DISPATCH
   SHIPPED
+  IN_TRANSIT
   DELIVERED
+  BUYER_CONFIRMATION
+  PAYMENT_RELEASED
+  COMPLETED
+  DISPUTED
+  UNDER_REVIEW
+  RESOLVED
   CANCELLED
 }
 
@@ -232,12 +254,13 @@ model Order {
   orderNumber String   @unique
   buyerId     String
   farmerId    String
-  status      OrderStatus @default(PENDING)
+  status      OrderStatus @default(PENDING_PAYMENT)
   subtotal    Float
   transportCost Float  @default(0)
   totalAmount Float
   paymentStatus PaymentStatus @default(PENDING)
   deliveryDate String?
+  deliveredAt DateTime?
   shippingAddress String?
   notes       String?
   createdAt   DateTime @default(now())
@@ -249,6 +272,12 @@ model Order {
   payment    Payment?
   timeline   OrderTimeline[]
   notifications Notification[]
+  escrow     EscrowTransaction?
+  disputes   Dispute[]
+
+  @@index([farmerId])
+  @@index([buyerId])
+  @@index([status])
 }
 
 model OrderItem {
@@ -298,6 +327,9 @@ model Payment {
   order  Order          @relation(fields: [orderId], references: [id])
   farmer FarmerProfile  @relation("FarmerPayments", fields: [farmerId], references: [id])
   notifications Notification[]
+  escrow EscrowTransaction?
+
+  @@index([farmerId])
 }
 
 enum PaymentMethod {
@@ -326,6 +358,8 @@ model QualityScan {
   listing ProduceListing? @relation(fields: [listingId], references: [id])
   result  QualityResult?
   certificate QualityCertificate?
+
+  @@index([farmerId])
 }
 
 enum QualityScanStatus {
@@ -425,6 +459,8 @@ model Notification {
   order   Order?   @relation(fields: [orderId], references: [id])
   paymentId String?
   payment Payment? @relation(fields: [paymentId], references: [id])
+
+  @@index([userId])
 }
 
 enum NotificationType {
@@ -477,4 +513,137 @@ model Message {
 
   fromUser User @relation("SentMessages", fields: [fromUserId], references: [id])
   toUser   User @relation("ReceivedMessages", fields: [toUserId], references: [id])
+}
+
+// ============ ESCROW PAYMENTS ============
+
+model EscrowTransaction {
+  id              String   @id @default(cuid())
+  orderId         String   @unique
+  paymentId       String?  @unique
+  amount          Float
+  currency        String   @default("INR")
+  status          EscrowStatus @default(INITIATED)
+  paymentProvider String?  // e.g. RAZORPAY_MOCK, STRIPE_MOCK, UPI
+  paymentReference String? // gateway transaction id e.g. TXN_983472
+  autoReleaseAt   DateTime?
+  initiatedAt     DateTime @default(now())
+  heldAt          DateTime?
+  deliveryVerifiedAt DateTime?
+  releasedAt      DateTime?
+  refundedAt      DateTime?
+  refundReason    String?
+  buyerConfirmed  Boolean  @default(false)
+  farmerConfirmed Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  order     Order     @relation(fields: [orderId], references: [id])
+  payment   Payment?  @relation(fields: [paymentId], references: [id])
+  auditLogs EscrowAuditLog[]
+}
+
+enum EscrowStatus {
+  INITIATED
+  HELD
+  DELIVERY_VERIFIED
+  RELEASED
+  REFUNDED
+  DISPUTED
+}
+
+model EscrowAuditLog {
+  id        String   @id @default(cuid())
+  escrowId  String
+  action    String
+  actor     String
+  details   String?
+  createdAt DateTime @default(now())
+
+  escrow EscrowTransaction @relation(fields: [escrowId], references: [id])
+}
+
+// ============ BLOCKCHAIN TRACEABILITY ============
+
+model BlockchainRecord {
+  id              String   @id @default(cuid())
+  entityType      String   // LISTING, QUALITY_CERTIFICATE, ORDER, SHIPMENT
+  entityId        String
+  hash            String   @unique
+  previousHash    String?
+  data            String   // JSON snapshot of relevant data
+  blockNumber     Int      @default(0)
+  timestamp       DateTime @default(now())
+  status          String   @default("CONFIRMED")
+
+  @@index([entityType, entityId])
+}
+
+model TraceabilityBatch {
+  id            String   @id @default(cuid())
+  batchCode     String   @unique
+  cropId        String
+  farmerId      String
+  quantity      Float
+  unit          String   @default("qtl")
+  origin        String
+  harvestDate   String
+  qualityGrade  String?
+  verified      Boolean  @default(false)
+  events        TraceabilityEvent[]
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model TraceabilityEvent {
+  id          String   @id @default(cuid())
+  batchId     String
+  eventType   String   // HARVESTED, QUALITY_CHECK, PACKED, SHIPPED, DELIVERED, LISTED
+  description String
+  location    String?
+  timestamp   DateTime @default(now())
+  actor       String?
+  metadata    String?  // JSON
+  blockchainHash String?
+
+  batch TraceabilityBatch @relation(fields: [batchId], references: [id])
+}
+
+// ============ DISPUTES ============
+
+enum DisputeStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED
+}
+
+enum DisputeResolution {
+  FULL_REFUND
+  PARTIAL_REFUND
+  RELEASE_FULL
+  SPLIT_SETTLEMENT
+}
+
+model Dispute {
+  id           String   @id @default(cuid())
+  orderId      String
+  raisedById   String?  // User id who raised the dispute
+  raisedByRole String?  // BUYER / FARMER / FPO / ADMIN
+  reason       String
+  description  String?
+  evidence     String?  // JSON array of evidence photo URLs
+  status       DisputeStatus @default(OPEN)
+  resolution   DisputeResolution?
+  refundAmount Float?
+  releaseAmount Float?
+  resolvedById String?
+  resolutionNotes String?
+  resolvedAt   DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id])
+
+  @@index([orderId])
+  @@index([status])
 }

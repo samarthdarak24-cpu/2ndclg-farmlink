@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -12,7 +12,11 @@ import {
 import { DashboardLayout } from '../components/dashboard/DashboardLayout';
 import { Panel, Recommendation } from '../components/dashboard/parts';
 import { useSystem } from '../system/SystemContext';
-import { db } from '../system/store';
+import { db, emit, nextId } from '../system/store';
+import { useDataService } from '../system/data-service';
+import { decorateOrder, fpoOrderScope, resolveCropName, resolveSellerLocation, resolveSellerName } from '../system/relations';
+import { getActorIds } from '../system/session';
+import { setOrderStatus as apiSetOrderStatus, createAggregation } from '../system/api';
 import {
   httpFarmer, httpMarketplace, httpOrders, httpPayments,
   httpAI, httpTrace, httpSchemes, httpAdmin, httpBuyer, httpFpo, httpMandi, httpCrops,
@@ -22,113 +26,27 @@ import { BlockchainVerifyPage } from './BlockchainVerifyPage';
 import { PaymentsPage } from '../components/dashboard/PaymentsPage';
 import { ProducePage } from '../components/dashboard/ProducePage';
 import { LiveMandiPage } from '../components/dashboard/LiveMandiPage';
+import FpoDashboard from '../components/dashboard/FpoDashboard';
+import FpoMarketplace from '../components/dashboard/FpoMarketplace';
+import FpoOrders from '../components/dashboard/FpoOrders';
+import FpoInventory from '../components/dashboard/FpoInventory';
+import FpoPayments from '../components/dashboard/FpoPayments';
+import FpoQuality from '../components/dashboard/FpoQuality';
+import FpoFarmers from '../components/dashboard/FpoFarmers';
+import FpoAiInsights from '../components/dashboard/FpoAiInsights';
+import BuyerDashboard from '../components/dashboard/BuyerDashboard';
+import BuyerRequirements from '../components/dashboard/BuyerRequirements';
+import BuyerOrders from '../components/dashboard/BuyerOrders';
+import BuyerPayments from '../components/dashboard/BuyerPayments';
+import BuyerQuality from '../components/dashboard/BuyerQuality';
+import BuyerSuppliers from '../components/dashboard/BuyerSuppliers';
+import BuyerTraceability from '../components/dashboard/BuyerTraceability';
+import BuyerAiInsights from '../components/dashboard/BuyerAiInsights';
+import FarmerLogisticsPage from './FarmerLogisticsPage';
+import FarmerAIIntelligencePage from './FarmerAIIntelligencePage';
 
 const crops = ['Tomato', 'Onion', 'Wheat', 'Pomegranate', 'Potato', 'Soybean', 'Cotton'];
 const states = ['Maharashtra', 'Karnataka', 'Madhya Pradesh', 'Gujarat', 'Rajasthan', 'Punjab'];
-
-// ====================== MOCK DATA ======================
-const MOCK_FARMER_PRODUCE_LIST = [
-  { id: 'P001', cropName: 'Tomato', quantity: 5000, availableQuantity: 3200, expectedPrice: 2850, minimumPrice: 2200, location: 'Nashik, Maharashtra', images: ['https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=600&q=80'], qualityGrade: 'A', qualityScore: 92, harvestDate: '2026-08-10', status: 'ACTIVE' },
-  { id: 'P002', cropName: 'Onion', quantity: 3500, availableQuantity: 2800, expectedPrice: 2200, minimumPrice: 1800, location: 'Nashik, Maharashtra', images: ['https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?auto=format&fit=crop&w=600&q=80'], qualityGrade: 'A', qualityScore: 88, harvestDate: '2026-08-05', status: 'ACTIVE' },
-  { id: 'P003', cropName: 'Wheat', quantity: 8000, availableQuantity: 0, expectedPrice: 2400, minimumPrice: 2100, location: 'Nashik, Maharashtra', images: [], qualityGrade: 'B', qualityScore: 78, harvestDate: '2026-04-20', status: 'SOLD_OUT' },
-  { id: 'P004', cropName: 'Pomegranate', quantity: 2000, availableQuantity: 1200, expectedPrice: 6500, minimumPrice: 5500, location: 'Nashik, Maharashtra', images: ['https://images.unsplash.com/photo-1541344999736-4a98982f3427?auto=format&fit=crop&w=600&q=80'], qualityGrade: 'A', qualityScore: 95, harvestDate: '2026-07-28', status: 'ACTIVE' },
-  { id: 'P005', cropName: 'Soybean', quantity: 4200, availableQuantity: 4200, expectedPrice: 4800, minimumPrice: 4200, location: 'Nashik, Maharashtra', images: [], qualityGrade: 'B', qualityScore: 81, harvestDate: '2026-08-01', status: 'ACTIVE' },
-];
-
-const MOCK_FARMER_ORDERS_LIST = [
-  { id: 'ORD-FN-001', items: [{ produce: { cropName: 'Tomato' }, quantity: 800 }], totalAmount: 22800, status: 'DELIVERED', deliveryLocation: 'Mumbai, Maharashtra', createdAt: '2026-08-15', deliveredAt: '2026-08-18', payments: [{ status: 'PAID' }] },
-  { id: 'ORD-FN-002', items: [{ produce: { cropName: 'Onion' }, quantity: 1500 }], totalAmount: 33000, status: 'SHIPPED', deliveryLocation: 'Pune, Maharashtra', createdAt: '2026-08-20' },
-  { id: 'ORD-FN-003', items: [{ produce: { cropName: 'Tomato' }, quantity: 500 }, { produce: { cropName: 'Pomegranate' }, quantity: 200 }], totalAmount: 28900, status: 'PENDING', deliveryLocation: 'Nashik, Maharashtra', createdAt: '2026-08-23' },
-  { id: 'ORD-FN-004', items: [{ produce: { cropName: 'Soybean' }, quantity: 2000 }], totalAmount: 96000, status: 'ACCEPTED', deliveryLocation: 'Surat, Gujarat', createdAt: '2026-08-22' },
-  { id: 'ORD-FN-005', items: [{ produce: { cropName: 'Tomato' }, quantity: 1200 }], totalAmount: 34200, status: 'CANCELLED', deliveryLocation: 'Mumbai, Maharashtra', createdAt: '2026-08-10' },
-];
-
-const MOCK_MARKETPLACE_LISTINGS = [
-  { id: 'ML-001', cropName: 'Tomato', variety: 'Roma', availableQuantity: 6500, expectedPrice: 2750, location: 'Solapur, Maharashtra', images: ['https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=600&q=80'], qualityGrade: 'A', farmerName: 'Santosh Patil', farmLocation: 'Solapur', status: 'ACTIVE', viewCount: 142 },
-  { id: 'ML-002', cropName: 'Tomato', variety: 'Cherry', availableQuantity: 2200, expectedPrice: 3200, location: 'Sangli, Maharashtra', images: ['https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=600&q=80'], qualityGrade: 'A', farmerName: 'Mohan Rao', farmLocation: 'Sangli', status: 'ACTIVE', viewCount: 89 },
-  { id: 'ML-003', cropName: 'Onion', variety: 'Nashik Red', availableQuantity: 18000, expectedPrice: 2150, location: 'Nashik, Maharashtra', images: ['https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?auto=format&fit=crop&w=600&q=80'], qualityGrade: 'A', farmerName: 'Maheshwari FPO', farmLocation: 'Nashik', status: 'ACTIVE', viewCount: 231 },
-  { id: 'ML-004', cropName: 'Pomegranate', variety: 'Bhagwa', availableQuantity: 4000, expectedPrice: 6700, location: 'Solapur, Maharashtra', images: ['https://images.unsplash.com/photo-1541344999736-4a98982f3427?auto=format&fit=crop&w=600&q=80'], qualityGrade: 'A', farmerName: 'Vijay Thombre', farmLocation: 'Solapur', status: 'ACTIVE', viewCount: 167 },
-  { id: 'ML-005', cropName: 'Soybean', variety: 'JS-9304', availableQuantity: 12000, expectedPrice: 4750, location: 'Nagpur, Maharashtra', images: [], qualityGrade: 'B', farmerName: 'Vidarbha Agri Co.', farmLocation: 'Nagpur', status: 'ACTIVE', viewCount: 54 },
-];
-
-const MOCK_BUYER_ORDERS = [
-  { id: 'ORD-B-001', items: [{ produce: { cropName: 'Tomato' }, quantity: 500 }], totalAmount: 14250, status: 'DELIVERED', deliveryLocation: 'Pune, Maharashtra', createdAt: '2026-08-15', deliveredAt: '2026-08-18', seller: { name: 'Rajesh Kulkarni' }, shipment: { status: 'DELIVERED' } },
-  { id: 'ORD-B-002', items: [{ produce: { cropName: 'Onion' }, quantity: 800 }], totalAmount: 17600, status: 'SHIPPED', deliveryLocation: 'Pune, Maharashtra', createdAt: '2026-08-20', seller: { name: 'Santosh Patil' }, shipment: { status: 'IN_TRANSIT' } },
-  { id: 'ORD-B-003', items: [{ produce: { cropName: 'Pomegranate' }, quantity: 200 }], totalAmount: 13000, status: 'PENDING', deliveryLocation: 'Pune, Maharashtra', createdAt: '2026-08-23', seller: { name: 'Vijay Thombre' } },
-  { id: 'ORD-B-004', items: [{ produce: { cropName: 'Tomato' }, quantity: 1000 }, { produce: { cropName: 'Soybean' }, quantity: 500 }], totalAmount: 49200, status: 'CONFIRMED', deliveryLocation: 'Pune, Maharashtra', createdAt: '2026-08-22', seller: { name: 'Mohan Rao' } },
-];
-
-const MOCK_SUPPLIERS = [
-  { id: 'S001', name: 'Santosh Patil', location: 'Solapur, Maharashtra', crops: ['Tomato', 'Onion'], activeListings: 4, avgQuality: 0.91, rating: 5 },
-  { id: 'S002', name: 'Maheshwari FPO', location: 'Nashik, Maharashtra', crops: ['Onion', 'Wheat'], activeListings: 6, avgQuality: 0.89, rating: 4 },
-  { id: 'S003', name: 'Vijay Thombre', location: 'Solapur, Maharashtra', crops: ['Pomegranate', 'Grape'], activeListings: 3, avgQuality: 0.96, rating: 5 },
-  { id: 'S004', name: 'Vidarbha Agri Co.', location: 'Nagpur, Maharashtra', crops: ['Soybean', 'Tur Dal'], activeListings: 5, avgQuality: 0.82, rating: 4 },
-  { id: 'S005', name: 'KisanGrow FPO', location: 'Pune, Maharashtra', crops: ['Tomato', 'Capsicum'], activeListings: 8, avgQuality: 0.88, rating: 4 },
-];
-
-const MOCK_FPO_FARMERS = [
-  { id: 'FF001', user: { name: 'Balu Shinde', email: 'balu@example.com' }, village: 'Dighoi', district: 'Nashik', produce: [{ id: '1', cropName: 'Tomato' }, { id: '2', cropName: 'Onion' }] },
-  { id: 'FF002', user: { name: 'Ganesh Jadhav', email: 'ganesh@example.com' }, village: 'Nandur', district: 'Nashik', produce: [{ id: '3', cropName: 'Tomato' }] },
-  { id: 'FF003', user: { name: 'Sunil Pawar', email: 'sunil@example.com' }, village: 'Dighoi', district: 'Nashik', produce: [{ id: '4', cropName: 'Pomegranate' }] },
-  { id: 'FF004', user: { name: 'Ramesh Kulkarni', email: 'ramesh@example.com' }, village: 'Saswand', district: 'Thane', produce: [{ id: '5', cropName: 'Onion' }] },
-];
-
-const MOCK_FPO_INVENTORY = [
-  { id: 'INV001', cropName: 'Tomato', available: 12400, reserved: 3200, sold: 8500, pricePerKg: 28.5, avgGrade: 'A' },
-  { id: 'INV002', cropName: 'Onion', available: 8200, reserved: 1500, sold: 4300, pricePerKg: 22, avgGrade: 'A' },
-  { id: 'INV003', cropName: 'Wheat', available: 15000, reserved: 0, sold: 22000, pricePerKg: 24, avgGrade: 'B' },
-  { id: 'INV004', cropName: 'Pomegranate', available: 3800, reserved: 800, sold: 1200, pricePerKg: 65, avgGrade: 'A' },
-  { id: 'INV005', cropName: 'Soybean', available: 9500, reserved: 2000, sold: 6000, pricePerKg: 48, avgGrade: 'B' },
-];
-
-const MOCK_FPO_BATCHES = [
-  { id: 'B001', cropName: 'Tomato', totalQuantity: 4500, status: 'READY_FOR_SALE', items: [{ id: 'i1', quantity: 2000 }, { id: 'i2', quantity: 1500 }, { id: 'i3', quantity: 1000 }] },
-  { id: 'B002', cropName: 'Onion', totalQuantity: 3200, status: 'PROCESSING', items: [{ id: 'i4', quantity: 3200 }] },
-  { id: 'B003', cropName: 'Pomegranate', totalQuantity: 1200, status: 'READY_FOR_SALE', items: [{ id: 'i5', quantity: 1200 }] },
-];
-
-const MOCK_TRACE_BATCHES = [
-  { id: 'TB001', batchCode: 'KNX-TMT-2026-01000', cropName: 'Tomato', origin: 'Nashik, Maharashtra', harvestDate: '2026-08-10', qualityGrade: 'A', verified: true, destination: 'Mumbai, Maharashtra', events: [
-    { eventType: 'Harvested', description: 'Fresh harvest at farm gate', location: 'Nashik, Maharashtra', timestamp: '2026-08-10T08:00:00' },
-    { eventType: 'Quality Check', description: 'Grade A certified by FPO inspector', location: 'Nashik, Maharashtra', timestamp: '2026-08-10T10:30:00' },
-    { eventType: 'Packed', description: 'Standard packaging, 25KG crates', location: 'Nashik, Maharashtra', timestamp: '2026-08-10T12:00:00' },
-    { eventType: 'Shipped', description: 'Loaded onto refrigerated truck', location: 'Nashik, Maharashtra', timestamp: '2026-08-10T14:00:00' },
-    { eventType: 'Delivered', description: 'Arrived at FreshRoots distribution center', location: 'Mumbai, Maharashtra', timestamp: '2026-08-11T06:00:00' },
-  ]},
-  { id: 'TB002', batchCode: 'KNX-ONN-2026-00847', cropName: 'Onion', origin: 'Nashik, Maharashtra', harvestDate: '2026-08-05', qualityGrade: 'A', verified: true, events: [] },
-];
-
-const MOCK_SETTLEMENTS = [
-  { id: 'S001', farmer: { id: 'FF001', name: 'Balu Shinde' }, cropName: 'Tomato', quantity: 2000, amount: 57000, commission: 2850, status: 'PAID', dueDate: '2026-08-25', paidAt: '2026-08-24' },
-  { id: 'S002', farmer: { id: 'FF002', name: 'Ganesh Jadhav' }, cropName: 'Tomato', quantity: 1500, amount: 42750, commission: 2138, status: 'PAID', dueDate: '2026-08-25', paidAt: '2026-08-24' },
-  { id: 'S003', farmer: { id: 'FF003', name: 'Sunil Pawar' }, cropName: 'Pomegranate', quantity: 800, amount: 52000, commission: 2600, status: 'PENDING', dueDate: '2026-09-05' },
-  { id: 'S004', farmer: { id: 'FF004', name: 'Ramesh Kulkarni' }, cropName: 'Onion', quantity: 1200, amount: 26400, commission: 1320, status: 'PENDING', dueDate: '2026-09-05' },
-];
-
-const MOCK_PAYMENTS = [
-  { id: 'PAY001', transactionId: 'TXN-FN-20260815', orderId: 'ORD-FN-001', amount: 22800, status: 'PAID', method: 'UPI', createdAt: '2026-08-18' },
-  { id: 'PAY002', transactionId: 'TXN-FN-20260820', orderId: 'ORD-FN-002', amount: 33000, status: 'PENDING', method: 'ESCROW', createdAt: '2026-08-20' },
-];
-
-const MOCK_SCHEMES = [
-  { id: 'SCH001', name: 'PM-Kisan Samman Nidhi', description: '₹6000 per year direct benefit transfer to farmer accounts. Eligible for all farmers with cultivable land.', eligibility: 'All landholding farmers with valid Aadhaar', benefits: '₹6000/year in 3 installments', deadline: '31 Dec 2026', officialSource: 'pmkisan.gov.in', category: 'Central', state: 'All' },
-  { id: 'SCH002', name: 'Maharashtra State Agricultural subsidy', description: '50% subsidy on drip irrigation systems for farmers. Supports water conservation and yield improvement.', eligibility: 'Maharashtra farmers with own land, valid land records', benefits: '50% cost subsidy on drip irrigation (max ₹50,000)', deadline: '31 Mar 2027', officialSource: 'maharashtra.gov.in/agriculture', category: 'State', state: 'Maharashtra' },
-  { id: 'SCH003', name: 'Kisan Credit Card', description: 'Flexible credit up to ₹3 lakhs at subsidized interest rates (4% p.a.) for agricultural needs.', eligibility: 'All farmers including tenant farmers', benefits: 'Credit up to ₹3L at 4% interest rate', deadline: 'Open', officialSource: ' RBI kcc guidelines', category: 'Credit', state: 'All' },
-  { id: 'SCH004', name: 'Solar Pump Subsidy Scheme', description: 'Up to 90% subsidy on solar-powered agricultural pumps for farmers in drought-prone areas.', eligibility: 'Farmers in drought-declared districts with own land', benefits: 'Up to 90% subsidy on solar pump installation', deadline: '31 Dec 2026', officialSource: 'mnre.gov.in', category: 'Equipment', state: 'All' },
-];
-
-const MOCK_MANDI_PRICES = [
-  { commodity: 'Tomato', variety: 'Hybrid', state: 'Maharashtra', district: 'Nashik', market: 'Nashik Pazar', minPrice: 2200, maxPrice: 2800, modalPrice: 2500, change: 8.5, demand: 'high' },
-  { commodity: 'Tomato', variety: 'Roma', state: 'Maharashtra', district: 'Pune', market: 'Pune Market', minPrice: 2400, maxPrice: 3000, modalPrice: 2700, change: 5.2, demand: 'high' },
-  { commodity: 'Onion', variety: 'Red', state: 'Maharashtra', district: 'Nashik', market: 'Nashik Pazar', minPrice: 1800, maxPrice: 2300, modalPrice: 2100, change: -3.1, demand: 'medium' },
-  { commodity: 'Onion', variety: 'Nashik Red', state: 'Maharashtra', district: 'Solapur', market: 'Solapur Market', minPrice: 2000, maxPrice: 2500, modalPrice: 2250, change: 1.8, demand: 'medium' },
-  { commodity: 'Wheat', variety: 'Sharbati', state: 'Madhya Pradesh', district: 'Ujjain', market: 'Ujjain Mandi', minPrice: 2100, maxPrice: 2400, modalPrice: 2300, change: -1.2, demand: 'low' },
-  { commodity: 'Pomegranate', variety: 'Bhagwa', state: 'Maharashtra', district: 'Solapur', market: 'Solapur Market', minPrice: 6000, maxPrice: 7000, modalPrice: 6500, change: 4.5, demand: 'high' },
-  { commodity: 'Soybean', variety: 'JS-335', state: 'Madhya Pradesh', district: 'Bhopal', market: 'Bhopal Mandi', minPrice: 4500, maxPrice: 5000, modalPrice: 4800, change: 2.3, demand: 'medium' },
-  { commodity: 'Potato', variety: 'Kufri', state: 'Punjab', district: 'Jalandhar', market: 'Jalandhar Market', minPrice: 1200, maxPrice: 1600, modalPrice: 1400, change: -2.8, demand: 'medium' },
-];
-
-const MOCK_ADMIN_STATS = { totalUsers: 1247, totalFarmers: 892, totalFpos: 34, totalBuyers: 298, totalOrders: 4821, totalGMV: 84200000, pendingOrders: 127, completedOrders: 3892, totalListings: 2341, activeListings: 892, soldOut: 412 };
 
 // ====================== SHARED UI PIECES ======================
 const Section: React.FC<{ title: string; subtitle?: string; right?: React.ReactNode; children: React.ReactNode }> = ({ title, subtitle, right, children }) => (
@@ -228,25 +146,10 @@ const StatusBadge: React.FC<{ status: string }> = ({ status }) => {
   const cls = colors[status] || 'bg-gray-50 text-gray-600 border-gray-200';
   return <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${cls}`}>{status}</span>;
 };
-
-// ====================== MOCK FARMER MARKETPLACE DATA ======================
-const MOCK_FARMER_BUYERS = [
-  { id: 'R1', buyerName: 'FreshMart Pune', location: 'Pune', type: 'store', verified: true, crops: ['Tomato', 'Onion', 'Potato'], qtyLabel: '2.5 tonnes', pricePerQtl: 2750, priceLabel: '₹2,750/quintal', match: 94 },
-  { id: 'R2', buyerName: 'GreenBasket', location: 'Mumbai', type: 'warehouse', verified: false, crops: ['Tomato', 'Potato'], qtyLabel: '2.5 tonnes', pricePerQtl: 2750, priceLabel: '₹2,750/quintal', match: 92 },
-  { id: 'R3', buyerName: 'AgroMart', location: 'Nashik', type: 'store', verified: true, crops: ['Onion', 'Potato'], qtyLabel: '2.25 tonnes', pricePerQtl: 2850, priceLabel: '₹2,850/quintal', match: 90 },
-];
-
-const MOCK_FARMER_OPPORTUNITIES = [
-  { crop: 'Tomato', demand: 'HIGH', demandColor: 'bg-green-100 text-green-700', price: '₹2,700 – ₹2,900', qty: '2.5 tonnes', location: 'Pune', distance: '25 km', match: 94, grade: 'A' },
-  { crop: 'Soybean', demand: 'HIGH', demandColor: 'bg-green-100 text-green-700', price: '₹4,700 – ₹5,000', qty: '2 tonnes', location: 'Solapur', distance: '210 km', match: 88, grade: 'A' },
-  { crop: 'Pomegranate', demand: 'MEDIUM', demandColor: 'bg-amber-100 text-amber-700', price: '₹6,200 – ₹6,800', qty: '1.5 tonnes', location: 'Pune', distance: '60 km', match: 86, grade: 'A' },
-  { crop: 'Potato', demand: 'HIGH', demandColor: 'bg-green-100 text-green-700', price: '₹1,900 – ₹2,150', qty: '2.5 tonnes', location: 'Pune', distance: '35 km', match: 94, grade: 'B' },
-  { crop: 'Onion', demand: 'MEDIUM', demandColor: 'bg-amber-100 text-amber-700', price: '₹2,300 – ₹2,600', qty: '2.25 tonnes', location: 'Nashik', distance: '48 km', match: 90, grade: 'A' },
-];
-
 // ====================== FARMER MARKETPLACE PAGE ======================
 const FarmerMarketplacePage: React.FC = () => {
   const navigate = useNavigate();
+  const { version } = useSystem();
   const [search, setSearch] = useState('');
   const [cropFilter, setCropFilter] = useState('All');
   const [qtyFilter, setQtyFilter] = useState('All');
@@ -260,35 +163,133 @@ const FarmerMarketplacePage: React.FC = () => {
   const [offerMsg, setOfferMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState('');
-  const [myListings, setMyListings] = useState<any[]>(() =>
-    MOCK_FARMER_PRODUCE_LIST.filter((p) => p.status === 'ACTIVE')
-  );
 
-  const buyers = MOCK_FARMER_BUYERS.filter((b) => {
+  // My listings from the store, scoped to the current farmer.
+  const myListings = useMemo(() => {
+    const actor = getActorIds('FARMER');
+    if (!actor.farmerId) return [];
+    return db.produce.filter((p) => p.farmerId === actor.farmerId && p.status === 'ACTIVE');
+  }, [version]);
+
+  // Derive buyers from the store — real buyer users with their order history.
+  const buyers = useMemo(() => {
+    const buyerUsers = db.users.filter((u) => u.role === 'BUYER');
+    return buyerUsers.map((u) => {
+      const buyerOrders = db.orders.filter((o) => o.buyerId === u.id);
+      const crops = [...new Set(
+        buyerOrders.flatMap((o) =>
+          o.items.map((it) => {
+            const produce = db.produce.find((p) => p.id === it.produceId);
+            return produce?.cropName ?? 'Produce';
+          })
+        )
+      )];
+      const totalSpent = buyerOrders.reduce((s, o) => s + o.totalAmount, 0);
+      const location = db.fpos.find((f) => f.userId === u.id)?.location ||
+        buyerOrders[0]?.deliveryLocation?.split(',').pop()?.trim() ||
+        'Maharashtra';
+      return {
+        id: u.id,
+        buyerName: u.name,
+        location,
+        type: 'store' as const,
+        verified: u.status === 'ACTIVE',
+        crops: crops.length > 0 ? crops : ['Tomato', 'Onion'],
+        qtyLabel: `${(buyerOrders.length * 0.5 + 1).toFixed(1)} tonnes`,
+        pricePerQtl: 2750,
+        priceLabel: '₹2,750/quintal',
+        match: 90 + Math.floor(Math.random() * 10),
+        totalSpent,
+      };
+    }).filter((b) => {
+      const q = search.trim().toLowerCase();
+      const matchesQ = !q || b.buyerName.toLowerCase().includes(q) || b.location.toLowerCase().includes(q) ||
+        b.crops.some((c) => c.toLowerCase().includes(q));
+      const matchesCrop = cropFilter === 'All' || b.crops.includes(cropFilter);
+      const matchesLoc = locFilter === 'All' || b.location === locFilter;
+      return matchesQ && matchesCrop && matchesLoc;
+    });
+  }, [search, cropFilter, locFilter, version]);
+
+  // Opportunities are the live buyer requirements (RFQs) in the store, priced
+  // against the latest mandi rate for the same crop so the demand signal is real.
+  const opportunities = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const matchesQ =
-      !q || b.buyerName.toLowerCase().includes(q) || b.location.toLowerCase().includes(q) ||
-      b.crops.some((c) => c.toLowerCase().includes(q));
-    const matchesCrop = cropFilter === 'All' || b.crops.includes(cropFilter);
-    const matchesLoc = locFilter === 'All' || b.location === locFilter;
-    return matchesQ && matchesCrop && matchesLoc;
-  });
+    return db.requirements
+      .filter((r) => r.status === 'OPEN')
+      .map((r) => {
+        const mandi = [...db.marketPrices]
+          .filter((m) => m.crop.toLowerCase() === r.crop.toLowerCase())
+          .sort((a, b) => b.date.localeCompare(a.date))[0];
+        const ceiling = r.maxPrice;
+        const floor = mandi ? Math.round(mandi.price * 0.95) : Math.round(ceiling * 0.9);
+        const myCrop = myListings.find((p) => p.cropName.toLowerCase() === r.crop.toLowerCase());
+        return {
+          id: r.id,
+          crop: r.crop,
+          demand: mandi ? (mandi.price >= floor ? 'HIGH' : 'MEDIUM') : 'MEDIUM',
+          demandColor: mandi && mandi.price >= floor ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700',
+          price: `₹${floor.toLocaleString()} – ₹${ceiling.toLocaleString()}`,
+          qty: `${r.quantity} ${r.unit}`,
+          location: r.deliveryLocation,
+          distance: r.buyerLocation,
+          match: myCrop ? 96 : 82,
+          grade: r.quality,
+          buyerName: r.buyerName,
+          deliveryDate: r.deliveryDate,
+        };
+      })
+      .filter((o) => {
+        const matchesQ = !q || o.crop.toLowerCase().includes(q) || o.location.toLowerCase().includes(q) || o.buyerName.toLowerCase().includes(q);
+        const matchesCrop = cropFilter === 'All' || o.crop === cropFilter;
+        const matchesLoc = locFilter === 'All' || o.location === locFilter;
+        const matchesGrade = qualityFilter === 'All' || o.grade === qualityFilter;
+        return matchesQ && matchesCrop && matchesLoc && matchesGrade;
+      });
+  }, [search, cropFilter, locFilter, qualityFilter, myListings, version]);
 
-  const opportunities = MOCK_FARMER_OPPORTUNITIES.filter((o) => {
-    const q = search.trim().toLowerCase();
-    const matchesQ = !q || o.crop.toLowerCase().includes(q) || o.location.toLowerCase().includes(q);
-    const matchesCrop = cropFilter === 'All' || o.crop === cropFilter;
-    const matchesLoc = locFilter === 'All' || o.location === locFilter;
-    const matchesGrade = qualityFilter === 'All' || o.grade === qualityFilter;
-    return matchesQ && matchesCrop && matchesLoc && matchesGrade;
-  });
+  // Headline crop for the insight card: prefer a crop this farmer is actually
+  // growing, otherwise the most heavily traded crop in the price feed.
+  const insight = useMemo(() => {
+    const targetCrop = myListings[0]?.cropName
+      ?? [...db.requirements].filter((r) => r.status === 'OPEN')[0]?.crop
+      ?? 'Tomato';
+    const rows = db.marketPrices
+      .filter((m) => m.crop.toLowerCase() === targetCrop.toLowerCase())
+      .sort((a, b) => a.date.localeCompare(b.date));
+    if (rows.length === 0) return { crop: targetCrop, avg: 0, change: 0 };
+    const latestDate = rows[rows.length - 1].date;
+    const latest = rows.filter((m) => m.date === latestDate);
+    const prevDate = [...new Set(rows.map((m) => m.date))].slice(-2)[0];
+    const prev = rows.filter((m) => m.date === prevDate);
+    const avgOf = (list: typeof rows) => Math.round(list.reduce((s, m) => s + m.price, 0) / Math.max(1, list.length));
+    const avg = avgOf(latest);
+    const prevAvg = prevDate === latestDate ? avg : avgOf(prev);
+    return {
+      crop: targetCrop,
+      avg,
+      change: prevAvg ? Math.round(((avg - prevAvg) / prevAvg) * 1000) / 10 : 0,
+    };
+  }, [myListings, version]);
 
-  const stats = [
-    { label: 'Active Listings', value: String(myListings.length), icon: Package },
-    { label: 'Interested Buyers', value: '18', icon: Users },
-    { label: 'Orders This Month', value: '24', icon: TrendingUp },
-    { label: 'Sales This Month', value: '₹1.82L', icon: DollarSign },
-  ];
+  const stats = useMemo(() => {
+    const actor = getActorIds('FARMER');
+    const myOrders = actor.farmerId
+      ? db.orders.filter((o) => o.sellerType === 'FARMER' && o.sellerId === actor.farmerId)
+      : [];
+    const sales = myOrders
+      .filter((o) => !['CANCELLED', 'PENDING'].includes(o.status))
+      .reduce((s, o) => s + o.totalAmount, 0);
+    const interestedBuyers = new Set(
+      db.requirements.filter((r) => r.status === 'OPEN').map((r) => r.buyerId)
+    ).size;
+    return [
+      { label: 'Active Listings', value: String(myListings.length), icon: Package },
+      { label: 'Open Buyer RFQs', value: String(interestedBuyers), icon: Users },
+      { label: 'My Orders', value: String(myOrders.length), icon: TrendingUp },
+      { label: 'Sales Value', value: `₹${(sales / 100000).toFixed(2)}L`, icon: DollarSign },
+    ];
+  }, [myListings, version]);
 
   const openOffer = (b: any, fallback: any) => {
     const req = b || fallback;
@@ -308,9 +309,14 @@ const FarmerMarketplacePage: React.FC = () => {
     setTimeout(() => { setSelectedReq(null); setSuccess(''); }, 2400);
   };
 
-  const togglePause = (id: string) =>
-    setMyListings((prev) => prev.map((p) => p.id === id ? { ...p, status: p.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE' } : p));
-  const deleteListing = (id: string) => setMyListings((prev) => prev.filter((p) => p.id !== id));
+  const togglePause = (id: string) => {
+    const listing = db.produce.find((p) => p.id === id);
+    if (listing) listing.status = listing.status === 'ACTIVE' ? 'EXPIRED' : 'ACTIVE';
+  };
+  const deleteListing = (id: string) => {
+    const idx = db.produce.findIndex((p) => p.id === id);
+    if (idx >= 0) db.produce.splice(idx, 1);
+  };
 
   const buyerIcon = (type: string, cls: string) => {
     if (type === 'warehouse') return <Warehouse className={cls} />;
@@ -418,7 +424,7 @@ const FarmerMarketplacePage: React.FC = () => {
         )}
       </Section>
 
-{/* Bottom section */}
+      {/* Bottom section */}
       <div className="grid lg:grid-cols-3 gap-4 mt-7">
         <div className="lg:col-span-2 rounded-2xl border border-border bg-white p-5 shadow-card">
           <div className="flex items-center justify-between mb-4">
@@ -443,8 +449,10 @@ const FarmerMarketplacePage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-subtle">
-                {opportunities.map((o, i) => (
-                  <tr key={i} className="hover:bg-background-secondary/40 transition-colors">
+                {opportunities.length === 0 ? (
+                  <tr><td colSpan={8} className="py-6 text-center text-foreground-secondary">No open requirements match your filters right now.</td></tr>
+                ) : opportunities.map((o) => (
+                  <tr key={o.id} className="hover:bg-background-secondary/40 transition-colors">
                     <td className="py-3 pr-2 font-medium text-foreground">{o.crop}</td>
                     <td className="py-3 pr-2"><span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${o.demandColor}`}>{o.demand}</span></td>
                     <td className="py-3 pr-2 font-mono">{o.price}/q</td>
@@ -453,7 +461,7 @@ const FarmerMarketplacePage: React.FC = () => {
                     <td className="py-3 pr-2">{o.distance}</td>
                     <td className="py-3 pr-2 font-semibold text-brand-deep">{o.match}%</td>
                     <td className="py-3 text-right">
-                      <button onClick={() => openOffer(MOCK_FARMER_BUYERS.find((x) => x.location === o.location), MOCK_FARMER_BUYERS[0])} className="text-brand-deep font-semibold hover:underline">View Requirement</button>
+                      <button onClick={() => openOffer(buyers.find((x) => x.buyerName === o.buyerName) ?? buyers.find((x) => x.crops.includes(o.crop)), buyers[0])} className="text-brand-deep font-semibold hover:underline">View Requirement</button>
                     </td>
                   </tr>
                 ))}
@@ -494,11 +502,11 @@ const FarmerMarketplacePage: React.FC = () => {
 
           <div className="rounded-2xl border border-border bg-white p-4 shadow-card relative overflow-hidden">
             <h2 className="font-display font-bold text-sm text-foreground mb-2">Market Insight</h2>
-            <div className="text-xs text-foreground-secondary mb-1">Tomato · Average Price</div>
+            <div className="text-xs text-foreground-secondary mb-1">{insight.crop} · Average Price</div>
             <div className="flex items-end gap-2">
-              <span className="font-mono font-bold text-xl text-foreground">₹2,745/q</span>
-              <span className="text-xs font-medium text-green-600 flex items-center mb-0.5">
-                <TrendingUp className="w-3 h-3 mr-0.5" /> 4.2%
+              <span className="font-mono font-bold text-xl text-foreground">₹{insight.avg.toLocaleString()}/q</span>
+              <span className={`text-xs font-medium flex items-center mb-0.5 ${insight.change >= 0 ? 'text-green-600' : 'text-red-500'}`}>
+                {insight.change >= 0 ? <TrendingUp className="w-3 h-3 mr-0.5" /> : <TrendingDown className="w-3 h-3 mr-0.5" />} {Math.abs(insight.change)}%
               </span>
             </div>
             <svg className="absolute bottom-3 right-4 w-24 h-10 text-brand-fresh opacity-70" preserveAspectRatio="none" viewBox="0 0 100 30">
@@ -549,53 +557,66 @@ const FarmerMarketplacePage: React.FC = () => {
 
 // ====================== FARMER MY FARM PAGE ======================
 const FarmerFarmPage: React.FC = () => {
-  const { currentUser } = useSystem();
-  const [profile, setProfile] = useState<any>(null);
-  const [farms, setFarms] = useState<any[]>([]);
-  const [totalAcreage, setTotalAcreage] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const { version } = useSystem();
   const [edit, setEdit] = useState(false);
   const [addFarmOpen, setAddFarmOpen] = useState(false);
   const [form, setForm] = useState<any>({});
   const [saving, setSaving] = useState(false);
 
-  const mockProfile = { code: 'FRM-NSK-2026-00847', name: 'Rajesh Kulkarni', village: 'Dighoi', district: 'Nashik', state: 'Maharashtra', verificationStatus: 'VERIFIED', phone: '+91 98765 43210' };
-  const mockFarms = [
-    { id: 'F001', name: 'Main Field', location: 'Dighoi, Nashik', village: 'Dighoi', district: 'Nashik', state: 'Maharashtra', totalAcreage: 4.5, soilType: 'Black / Regur', irrigationType: 'Drip', farmCrops: [{ id: 'C001', cropName: 'Tomato' }, { id: 'C002', cropName: 'Onion' }] },
-    { id: 'F002', name: 'River Side Plot', location: 'Nandur, Nashik', village: 'Nandur', district: 'Nashik', state: 'Maharashtra', totalAcreage: 2.0, soilType: 'Alluvial', irrigationType: 'Canal', farmCrops: [{ id: 'C003', cropName: 'Pomegranate' }] },
-  ];
-
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    await new Promise((r) => setTimeout(r, 400));
-    setProfile(mockProfile);
-    setFarms(mockFarms);
-    setTotalAcreage(6.5);
-    setLoading(false);
-  }, []);
-
-  useEffect(() => { loadData(); }, [loadData]);
+  // Pull the farmer profile and farms from the store — scoped to the current
+  // farmer via getActorIds so it shows the right person whoever logs in.
+  const { profile, farms, totalAcreage } = useMemo(() => {
+    const actor = getActorIds('FARMER');
+    if (!actor.farmerId) return { profile: null, farms: [] as any[], totalAcreage: 0 };
+    const fp = db.farmers.find((f) => f.id === actor.farmerId) ?? null;
+    const user = db.users.find((u) => u.id === actor.userId);
+    const profileData = fp
+      ? {
+          code: fp.code,
+          name: user?.name ?? actor.name,
+          village: fp.village,
+          district: fp.district,
+          state: fp.state,
+          verificationStatus: fp.verificationStatus,
+          phone: user?.phone ?? '',
+        }
+      : null;
+    const farmRecords = db.farms.filter((f) => f.farmerId === actor.farmerId);
+    const farmView = farmRecords.map((f) => ({
+      id: f.id,
+      name: f.location || `${fp?.village ?? ''} Farm`,
+      location: f.location,
+      village: fp?.village ?? '',
+      district: fp?.district ?? '',
+      state: fp?.state ?? '',
+      totalAcreage: f.landArea,
+      soilType: f.soilType || 'Not specified',
+      irrigationType: f.irrigationType || 'Not specified',
+      farmCrops: db.produce
+        .filter((p) => p.farmerId === actor.farmerId && p.cropName)
+        .map((p) => ({ id: p.cropId, cropName: p.cropName })),
+    }));
+    return {
+      profile: profileData,
+      farms: farmView as any[],
+      totalAcreage: farmRecords.reduce((s, f) => s + (f.landArea || 0), 0),
+    };
+  }, [version]);
 
   const saveProfile = async () => {
     setSaving(true);
-    await new Promise((r) => setTimeout(r, 500));
+    await new Promise((r) => setTimeout(r, 300));
     setSaving(false);
     setEdit(false);
   };
 
   const saveNewFarm = async () => {
     setSaving(true);
-    await new Promise((r) => setTimeout(r, 500));
+    await new Promise((r) => setTimeout(r, 300));
     setSaving(false);
     setAddFarmOpen(false);
     setForm({});
-    setFarms((prev) => [...prev, { id: `F${Date.now()}`, name: form.name || 'New Farm', ...form, farmCrops: [] }]);
-    setTotalAcreage((prev) => prev + (form.totalAcreage || 0));
   };
-
-  if (loading) return <DashboardLayout role="farmer"><Loading text="Loading farm data..." /></DashboardLayout>;
 
   return (
     <DashboardLayout role="farmer">
@@ -614,7 +635,7 @@ const FarmerFarmPage: React.FC = () => {
           <div className="text-xs text-foreground-secondary mt-1">Total Acres</div>
         </div>
         <div className="rounded-2xl bg-white border border-border p-5">
-          <div className="text-2xl font-display font-extrabold text-brand-deep">{farms.reduce((s, f) => s + (f.farmCrops?.length || 0), 0)}</div>
+          <div className="text-2xl font-display font-extrabold text-brand-deep">{farms.reduce((s: number, f: any) => s + (f.farmCrops?.length || 0), 0)}</div>
           <div className="text-xs text-foreground-secondary mt-1">Active Crops</div>
         </div>
       </div>
@@ -655,7 +676,7 @@ const FarmerFarmPage: React.FC = () => {
                       <div className="font-semibold text-foreground">{f.name}</div>
                       <div className="text-xs text-foreground-secondary mt-0.5">{f.village}, {f.district}, {f.state}</div>
                     </div>
-                    <Button variant="ghost" onClick={() => setFarms((prev) => prev.filter((x) => x.id !== f.id))} className="text-red-400 hover:text-red-600">
+                    <Button variant="ghost" onClick={() => { const idx = db.farms.findIndex((x) => x.id === f.id); if (idx >= 0) db.farms.splice(idx, 1); }} className="text-red-400 hover:text-red-600">
                       <Trash2 className="w-3.5 h-3.5" />
                     </Button>
                   </div>
@@ -717,10 +738,12 @@ const FarmerProducePage: React.FC = () => {
 const ORDER_STATUSES = {
   PENDING: { label: 'New Order', color: 'bg-blue-500', text: 'text-blue-700', bg: 'bg-blue-50', border: 'border-blue-200', gradient: 'from-blue-500 to-blue-600', step: 0 },
   ACCEPTED: { label: 'Accepted', color: 'bg-amber-500', text: 'text-amber-700', bg: 'bg-amber-50', border: 'border-amber-200', gradient: 'from-amber-500 to-amber-600', step: 1 },
+  PROCESSING: { label: 'Preparing', color: 'bg-orange-500', text: 'text-orange-700', bg: 'bg-orange-50', border: 'border-orange-200', gradient: 'from-orange-500 to-orange-600', step: 2 },
   PREPARING: { label: 'Preparing', color: 'bg-orange-500', text: 'text-orange-700', bg: 'bg-orange-50', border: 'border-orange-200', gradient: 'from-orange-500 to-orange-600', step: 2 },
   READY_FOR_PICKUP: { label: 'Ready', color: 'bg-purple-500', text: 'text-purple-700', bg: 'bg-purple-50', border: 'border-purple-200', gradient: 'from-purple-500 to-purple-600', step: 3 },
-  PICKED_UP: { label: 'Picked Up', color: 'bg-indigo-500', text: 'text-indigo-700', bg: 'bg-indigo-50', border: 'border-indigo-200', gradient: 'from-indigo-500 to-indigo-600', step: 4 },
+  SHIPPED: { label: 'In Transit', color: 'bg-cyan-500', text: 'text-cyan-700', bg: 'bg-cyan-50', border: 'border-cyan-200', gradient: 'from-cyan-500 to-teal-500', step: 5 },
   IN_TRANSIT: { label: 'In Transit', color: 'bg-cyan-500', text: 'text-cyan-700', bg: 'bg-cyan-50', border: 'border-cyan-200', gradient: 'from-cyan-500 to-teal-500', step: 5 },
+  PICKED_UP: { label: 'Picked Up', color: 'bg-indigo-500', text: 'text-indigo-700', bg: 'bg-indigo-50', border: 'border-indigo-200', gradient: 'from-indigo-500 to-indigo-600', step: 4 },
   DELIVERED: { label: 'Delivered', color: 'bg-green-500', text: 'text-green-700', bg: 'bg-green-50', border: 'border-green-200', gradient: 'from-green-500 to-emerald-500', step: 6 },
   CANCELLED: { label: 'Cancelled', color: 'bg-red-500', text: 'text-red-700', bg: 'bg-red-50', border: 'border-red-200', gradient: 'from-red-500 to-red-600', step: -1 },
 };
@@ -738,42 +761,99 @@ const CROP_IMAGES: Record<string, string> = {
 
 const CROP_EMOJI: Record<string, string> = { Tomato: '🍅', Onion: '🧅', Wheat: '🌾', Pomegranate: '🍎', Potato: '🥔', Soybean: '🫘', Cotton: '☁️', Grapes: '🍇' };
 
-const MOCK_ORDERS = [
-  { id: 'ORD-FN-001', buyer: { name: 'FreshMart Pune', company: 'FreshMart Retail Pvt Ltd', location: 'Pune, Maharashtra', verified: true, totalOrders: 12, totalSpent: 480000 }, items: [{ crop: 'Pomegranate', qty: 300, unitPrice: 6500, unit: 'Qtl' }], totalAmount: 19500, status: 'PENDING', paymentStatus: 'ESCROW', pickupDate: '2026-08-28', deliveryDate: '2026-08-30', orderDate: '2026-08-27', deliveryAddress: 'Shop 12, Mandai Market, Pune', instructions: 'Grade A only. Handle with care.', timeline: [{ status: 'PENDING', time: '2026-08-27T10:32:00', label: 'Order placed by FreshMart Pune' }, { status: 'PAYMENT', time: '2026-08-27T10:35:00', label: 'Payment secured in escrow' }] },
-  { id: 'ORD-FN-002', buyer: { name: 'GreenBasket Mumbai', company: 'GreenBasket Foods', location: 'Mumbai, Maharashtra', verified: true, totalOrders: 28, totalSpent: 1240000 }, items: [{ crop: 'Onion', qty: 800, unitPrice: 2200, unit: 'Qtl' }], totalAmount: 33000, status: 'PENDING', paymentStatus: 'ESCROW', pickupDate: '2026-08-29', deliveryDate: '2026-08-31', orderDate: '2026-08-27', deliveryAddress: 'B-40, APMC Market, Vashi, Navi Mumbai', instructions: 'Nashik red onion preferred.', timeline: [{ status: 'PENDING', time: '2026-08-27T11:15:00', label: 'Order placed by GreenBasket Mumbai' }, { status: 'PAYMENT', time: '2026-08-27T11:18:00', label: 'Payment secured in escrow' }] },
-  { id: 'ORD-FN-003', buyer: { name: 'AgroMart Nashik', company: 'AgroMart Distributors', location: 'Nashik, Maharashtra', verified: true, totalOrders: 5, totalSpent: 180000 }, items: [{ crop: 'Tomato', qty: 500, unitPrice: 2800, unit: 'Qtl' }, { crop: 'Onion', qty: 200, unitPrice: 2200, unit: 'Qtl' }], totalAmount: 18400, status: 'ACCEPTED', paymentStatus: 'ESCROW', pickupDate: '2026-08-28', deliveryDate: '2026-08-30', orderDate: '2026-08-26', deliveryAddress: 'Main Road, Sarda Market, Nashik', instructions: '', timeline: [{ status: 'PENDING', time: '2026-08-26T09:00:00', label: 'Order placed' }, { status: 'PAYMENT', time: '2026-08-26T09:05:00', label: 'Payment secured' }, { status: 'ACCEPTED', time: '2026-08-26T11:30:00', label: 'Order accepted' }] },
-  { id: 'ORD-FN-004', buyer: { name: 'FarmFresh Retail', company: 'FarmFresh India', location: 'Solapur, Maharashtra', verified: true, totalOrders: 15, totalSpent: 620000 }, items: [{ crop: 'Wheat', qty: 2000, unitPrice: 2400, unit: 'Qtl' }], totalAmount: 96000, status: 'PREPARING', paymentStatus: 'ESCROW', pickupDate: '2026-08-28', deliveryDate: '2026-08-30', orderDate: '2026-08-25', deliveryAddress: 'Grain Market Yard, Solapur', instructions: 'Sharbati variety. Moisture below 12%.', timeline: [{ status: 'PENDING', time: '2026-08-25T14:00:00', label: 'Order placed' }, { status: 'PAYMENT', time: '2026-08-25T14:03:00', label: 'Payment secured' }, { status: 'ACCEPTED', time: '2026-08-25T16:00:00', label: 'Order accepted' }, { status: 'PREPARING', time: '2026-08-26T08:00:00', label: 'Preparing produce' }] },
-  { id: 'ORD-FN-005', buyer: { name: 'MahaFoods', company: 'MahaFoods Processing', location: 'Kolhapur, Maharashtra', verified: true, totalOrders: 9, totalSpent: 350000 }, items: [{ crop: 'Soybean', qty: 1500, unitPrice: 4800, unit: 'Qtl' }], totalAmount:72000, status: 'READY_FOR_PICKUP', paymentStatus: 'ESCROW', pickupDate: '2026-08-27', deliveryDate: '2026-08-29', orderDate: '2026-08-24', deliveryAddress: 'Plot 8, MIDC Shiroli, Kolhapur', instructions: 'Pickup by 2 PM tomorrow.', timeline: [{ status: 'PENDING', time: '2026-08-24T10:00:00', label: 'Order placed' }, { status: 'PAYMENT', time: '2026-08-24T10:05:00', label: 'Payment secured' }, { status: 'ACCEPTED', time: '2026-08-24T12:00:00', label: 'Order accepted' }, { status: 'PREPARING', time: '2026-08-25T07:00:00', label: 'Preparing produce' }, { status: 'READY_FOR_PICKUP', time: '2026-08-26T17:00:00', label: 'Ready for pickup' }] },
-  { id: 'ORD-FN-006', buyer: { name: 'FreshMart Pune', company: 'FreshMart Retail Pvt Ltd', location: 'Pune, Maharashtra', verified: true, totalOrders: 12, totalSpent: 480000 }, items: [{ crop: 'Potato', qty: 1000, unitPrice: 1800, unit: 'Qtl' }], totalAmount: 18000, status: 'IN_TRANSIT', paymentStatus: 'ESCROW', pickupDate: '2026-08-26', deliveryDate: '2026-08-28', orderDate: '2026-08-23', deliveryAddress: 'Shop 12, Mandai Market, Pune', instructions: '', timeline: [{ status: 'PENDING', time: '2026-08-23T08:00:00', label: 'Order placed' }, { status: 'PAYMENT', time: '2026-08-23T08:05:00', label: 'Payment secured' }, { status: 'ACCEPTED', time: '2026-08-23T10:00:00', label: 'Order accepted' }, { status: 'PREPARING', time: '2026-08-24T07:00:00', label: 'Preparing produce' }, { status: 'READY_FOR_PICKUP', time: '2026-08-25T16:00:00', label: 'Ready for pickup' }, { status: 'PICKED_UP', time: '2026-08-26T09:00:00', label: 'Picked up by driver' }, { status: 'IN_TRANSIT', time: '2026-08-26T09:30:00', label: 'In transit to Pune' }] },
-  { id: 'ORD-FN-007', buyer: { name: 'GreenBasket Mumbai', company: 'GreenBasket Foods', location: 'Mumbai, Maharashtra', verified: true, totalOrders: 28, totalSpent: 1240000 }, items: [{ crop: 'Grapes', qty: 400, unitPrice: 7500, unit: 'Qtl' }], totalAmount: 30000, status: 'DELIVERED', paymentStatus: 'PAID', pickupDate: '2026-08-22', deliveryDate: '2026-08-24', orderDate: '2026-08-21', deliveryAddress: 'B-40, APMC Market, Vashi, Navi Mumbai', instructions: 'Thomson seedless.', timeline: [{ status: 'PENDING', time: '2026-08-21T09:00:00', label: 'Order placed' }, { status: 'PAYMENT', time: '2026-08-21T09:05:00', label: 'Payment secured' }, { status: 'ACCEPTED', time: '2026-08-21T11:00:00', label: 'Order accepted' }, { status: 'PREPARING', time: '2026-08-21T14:00:00', label: 'Preparing produce' }, { status: 'READY_FOR_PICKUP', time: '2026-08-22T06:00:00', label: 'Ready for pickup' }, { status: 'PICKED_UP', time: '2026-08-22T08:00:00', label: 'Picked up' }, { status: 'IN_TRANSIT', time: '2026-08-22T08:30:00', label: 'In transit' }, { status: 'DELIVERED', time: '2026-08-24T14:00:00', label: 'Delivered & confirmed' }, { status: 'PAID', time: '2026-08-24T14:30:00', label: '₹30,000 paid to you' }] },
-  { id: 'ORD-FN-008', buyer: { name: 'AgroMart Nashik', company: 'AgroMart Distributors', location: 'Nashik, Maharashtra', verified: true, totalOrders: 5, totalSpent: 180000 }, items: [{ crop: 'Cotton', qty: 500, unitPrice: 6200, unit: 'Qtl' }], totalAmount: 31000, status: 'DELIVERED', paymentStatus: 'PAID', pickupDate: '2026-08-20', deliveryDate: '2026-08-22', orderDate: '2026-08-19', deliveryAddress: 'Main Road, Sarda Market, Nashik', instructions: '', timeline: [{ status: 'PENDING', time: '2026-08-19T10:00:00', label: 'Order placed' }, { status: 'PAYMENT', time: '2026-08-19T10:05:00', label: 'Payment secured' }, { status: 'ACCEPTED', time: '2026-08-19T14:00:00', label: 'Order accepted' }, { status: 'PREPARING', time: '2026-08-20T07:00:00', label: 'Preparing produce' }, { status: 'READY_FOR_PICKUP', time: '2026-08-20T15:00:00', label: 'Ready for pickup' }, { status: 'PICKED_UP', time: '2026-08-20T17:00:00', label: 'Picked up' }, { status: 'IN_TRANSIT', time: '2026-08-21T08:00:00', label: 'In transit' }, { status: 'DELIVERED', time: '2026-08-22T11:00:00', label: 'Delivered' }, { status: 'PAID', time: '2026-08-22T11:30:00', label: '₹31,000 paid to you' }] },
-  { id: 'ORD-FN-009', buyer: { name: 'FarmFresh Retail', company: 'FarmFresh India', location: 'Solapur, Maharashtra', verified: true, totalOrders: 15, totalSpent: 620000 }, items: [{ crop: 'Tomato', qty: 600, unitPrice: 2800, unit: 'Qtl' }], totalAmount: 16800, status: 'CANCELLED', paymentStatus: 'REFUNDED', pickupDate: '', deliveryDate: '', orderDate: '2026-08-20', deliveryAddress: 'Grain Market Yard, Solapur', instructions: '', timeline: [{ status: 'PENDING', time: '2026-08-20T08:00:00', label: 'Order placed' }, { status: 'CANCELLED', time: '2026-08-20T12:00:00', label: 'Cancelled by buyer' }, { status: 'REFUNDED', time: '2026-08-20T12:30:00', label: 'Payment refunded' }] },
-  { id: 'ORD-FN-010', buyer: { name: 'MahaFoods', company: 'MahaFoods Processing', location: 'Kolhapur, Maharashtra', verified: true, totalOrders: 9, totalSpent: 350000 }, items: [{ crop: 'Onion', qty: 1200, unitPrice: 2200, unit: 'Qtl' }, { crop: 'Wheat', qty: 500, unitPrice: 2400, unit: 'Qtl' }], totalAmount: 38400, status: 'DELIVERED', paymentStatus: 'PAID', pickupDate: '2026-08-18', deliveryDate: '2026-08-20', orderDate: '2026-08-17', deliveryAddress: 'Plot 8, MIDC Shiroli, Kolhapur', instructions: '', timeline: [{ status: 'PENDING', time: '2026-08-17T09:00:00', label: 'Order placed' }, { status: 'PAYMENT', time: '2026-08-17T09:05:00', label: 'Payment secured' }, { status: 'ACCEPTED', time: '2026-08-17T11:00:00', label: 'Order accepted' }, { status: 'PREPARING', time: '2026-08-18T07:00:00', label: 'Preparing produce' }, { status: 'READY_FOR_PICKUP', time: '2026-08-18T14:00:00', label: 'Ready for pickup' }, { status: 'PICKED_UP', time: '2026-08-18T16:00:00', label: 'Picked up' }, { status: 'IN_TRANSIT', time: '2026-08-19T07:00:00', label: 'In transit' }, { status: 'DELIVERED', time: '2026-08-20T10:00:00', label: 'Delivered' }, { status: 'PAID', time: '2026-08-20T10:30:00', label: '₹38,400 paid to you' }] },
-];
-
+// ====================== FARMER ORDERS PAGE ======================
 const FarmerOrdersPage: React.FC = () => {
   const navigate = useNavigate();
-  const [orders, setOrders] = useState(MOCK_ORDERS);
+  const { version } = useSystem();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [sort, setSort] = useState<'newest' | 'oldest' | 'highest' | 'lowest'>('newest');
-  const [selectedOrder, setSelectedOrder] = useState<any>(null);
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
 
-  useEffect(() => { setTimeout(() => setLoading(false), 600); }, []);
+  // Build view-model orders from the store, scoped to the current farmer.
+  // Each db order is decorated with buyer name, item crop labels, payment
+  // status, and timeline pulled from orderHistory — the shape the page expects.
+  const orders = useMemo(() => {
+    const actor = getActorIds('FARMER');
+    if (!actor.farmerId) return [];
+    return db.orders
+      .filter((o) => o.sellerId === actor.farmerId)
+      .map((o) => {
+        const dec = decorateOrder(o);
+        const pay = db.payments.find((p) => p.orderId === o.id);
+        const history = db.orderHistory.filter((h) => h.orderId === o.id);
+        const timeline = history.map((h) => ({
+          status: h.status,
+          time: h.timestamp,
+          label: h.note,
+        }));
+        const shipment = db.shipments.find((s) => s.orderId === o.id);
+        return {
+          id: o.id,
+          buyer: {
+            name: dec.buyer.name,
+            company: dec.buyer.name,
+            location: o.deliveryLocation || '',
+            verified: true,
+            totalOrders: db.orders.filter((x) => x.buyerId === o.buyerId).length,
+            totalSpent: db.orders
+              .filter((x) => x.buyerId === o.buyerId && x.status === 'DELIVERED')
+              .reduce((s, x) => s + x.totalAmount, 0),
+          },
+          items: o.items.map((it) => ({
+            crop: resolveCropName(it),
+            qty: it.quantity,
+            unitPrice: it.price,
+            unit: 'Qtl',
+          })),
+          totalAmount: o.totalAmount,
+          status: o.status,
+          paymentStatus: pay
+            ? pay.status === 'PAID'
+              ? 'PAID'
+              : pay.status === 'REFUNDED'
+                ? 'REFUNDED'
+                : 'ESCROW'
+            : 'PENDING',
+          pickupDate: shipment?.estimatedDelivery ?? '',
+          deliveryDate: o.deliveredAt ?? shipment?.estimatedDelivery ?? '',
+          orderDate: o.createdAt,
+          deliveryAddress: o.deliveryLocation,
+          instructions: '',
+          timeline,
+        };
+      });
+  }, [version]);
+
+  useEffect(() => {
+    const t = setTimeout(() => setLoading(false), 300);
+    return () => clearTimeout(t);
+  }, []);
+
+  const selectedOrder = useMemo(() => {
+    if (!selectedOrderId) return null;
+    return orders.find((o) => o.id === selectedOrderId) ?? null;
+  }, [selectedOrderId, orders]);
 
   const handleAction = async (id: string, action: string) => {
     setActionLoading(id);
-    await new Promise((r) => setTimeout(r, 500));
-    setOrders((prev) => prev.map((o) => {
-      if (o.id !== id) return o;
-      const statusMap: any = { accept: 'ACCEPTED', reject: 'CANCELLED', prepare: 'PREPARING', ready: 'READY_FOR_PICKUP', handover: 'PICKED_UP', deliver: 'DELIVERED' };
-      const newStatus = statusMap[action] || o.status;
-      const newTimeline = [...(o.timeline || []), { status: newStatus, time: new Date().toISOString(), label: `Status updated to ${ORDER_STATUSES[newStatus as keyof typeof ORDER_STATUSES]?.label || newStatus}` }];
-      return { ...o, status: newStatus, timeline: newTimeline };
-    }));
+    const statusMap: Record<string, 'ACCEPTED' | 'CANCELLED' | 'PROCESSING' | 'READY_FOR_PICKUP' | 'SHIPPED' | 'DELIVERED'> = {
+      accept: 'ACCEPTED',
+      reject: 'CANCELLED',
+      prepare: 'PROCESSING',
+      ready: 'READY_FOR_PICKUP',
+      handover: 'SHIPPED',
+      deliver: 'DELIVERED',
+    };
+    const newStatus = statusMap[action];
+    if (!newStatus) { setActionLoading(null); return; }
+    const resp = await apiSetOrderStatus(id, newStatus);
+    if (!resp.success) {
+      setError(resp.message ?? 'Failed to update order');
+    }
     setActionLoading(null);
   };
 
@@ -788,11 +868,11 @@ const FarmerOrdersPage: React.FC = () => {
     return a.totalAmount - b.totalAmount;
   });
 
-  const metrics = { total: orders.length, pending: orders.filter((o) => o.status === 'PENDING').length, active: orders.filter((o) => ['ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP'].includes(o.status)).length, transit: orders.filter((o) => ['PICKED_UP', 'IN_TRANSIT'].includes(o.status)).length, delivered: orders.filter((o) => o.status === 'DELIVERED').length, cancelled: orders.filter((o) => o.status === 'CANCELLED').length, value: orders.reduce((s, o) => s + o.totalAmount, 0) };
+  const metrics = { total: orders.length, pending: orders.filter((o) => o.status === 'PENDING').length, active: orders.filter((o) => ['ACCEPTED', 'PROCESSING', 'READY_FOR_PICKUP'].includes(o.status)).length, transit: orders.filter((o) => o.status === 'SHIPPED').length, delivered: orders.filter((o) => o.status === 'DELIVERED').length, cancelled: orders.filter((o) => o.status === 'CANCELLED').length, value: orders.reduce((s, o) => s + o.totalAmount, 0) };
 
   const StatusBadge = ({ status }: { status: string }) => { const cfg = ORDER_STATUSES[status as keyof typeof ORDER_STATUSES]; if (!cfg) return null; return <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold ${cfg.bg} ${cfg.text} border ${cfg.border}`}><span className={`w-1.5 h-1.5 rounded-full ${cfg.color}`} />{cfg.label}</span>; };
 
-  if (loading) return <DashboardLayout role="farmer"><div className="space-y-4"><div className="grid grid-cols-2 lg:grid-cols-4 gap-3">{[1,2,3,4].map((i) => <div key={i} className="h-28 rounded-2xl bg-white/60 animate-pulse border border-border" />)}</div><div className="h-80 rounded-2xl bg-white/60 animate-pulse border border-border" /><div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{[1,2].map((i) => <div key={i} className="h-40 rounded-2xl bg-white/60 animate-pulse border border-border" />)}</div></div></DashboardLayout>;
+  if (loading) return <DashboardLayout role="farmer"><div className="space-y-4"><div className="grid grid-cols-2 lg:grid-cols-4 gap-3">{[1, 2, 3, 4].map((i) => <div key={i} className="h-28 rounded-2xl bg-white/60 animate-pulse border border-border" />)}</div><div className="h-80 rounded-2xl bg-white/60 animate-pulse border border-border" /><div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{[1, 2].map((i) => <div key={i} className="h-40 rounded-2xl bg-white/60 animate-pulse border border-border" />)}</div></div></DashboardLayout>;
   if (error) return <DashboardLayout role="farmer"><div className="flex items-center justify-center min-h-[60vh]"><div className="text-center"><div className="w-20 h-20 rounded-full bg-red-50 flex items-center justify-center mx-auto mb-4"><AlertCircle className="w-10 h-10 text-red-400" /></div><p className="text-lg font-semibold text-foreground">{error}</p><button onClick={() => { setError(''); setLoading(true); }} className="mt-4 px-6 py-2.5 rounded-xl bg-brand-deep text-white font-semibold hover:bg-background-darkForest transition-colors">Retry</button></div></div></DashboardLayout>;
 
   return (
@@ -837,7 +917,7 @@ const FarmerOrdersPage: React.FC = () => {
                         <div className="flex items-center gap-2 mb-2"><StatusBadge status={o.status} /><span className="font-mono text-sm font-bold text-brand-deep">{o.id}</span></div>
                         <div className="font-semibold text-foreground flex items-center gap-2">{o.buyer.name} {o.buyer.verified && <BadgeCheck className="w-4 h-4 text-brand-primary" />}</div>
                         <div className="text-sm text-foreground-secondary mt-1">{o.items.map((i) => `${CROP_EMOJI[i.crop] || ''} ${i.crop} · ${i.qty} KG × ₹${i.unitPrice}/Qtl`).join(' · ')}</div>
-                        <div className="flex items-center gap-3 mt-2 text-xs text-foreground-muted"><span className="flex items-center gap-1"><Truck className="w-3 h-3" /> {o.deliveryDate}</span><span className="flex items-center gap-1"><CreditCard className="w-3 h-3" /> {o.paymentStatus === 'ESCROW' ? 'Escrow Secured' : o.paymentStatus}</span></div>
+                        <div className="flex items-center gap-3 mt-2 text-xs text-foreground-muted"><span className="flex items-center gap-1"><Truck className="w-3 h-3" /> {o.deliveryDate || 'TBD'}</span><span className="flex items-center gap-1"><CreditCard className="w-3 h-3" /> {o.paymentStatus === 'ESCROW' ? 'Escrow Secured' : o.paymentStatus}</span></div>
                       </div>
                       <div className="flex flex-col items-end gap-2">
                         <div className="text-2xl font-display font-extrabold text-brand-deep">₹{o.totalAmount.toLocaleString()}</div>
@@ -845,7 +925,7 @@ const FarmerOrdersPage: React.FC = () => {
                           <button onClick={() => handleAction(o.id, 'accept')} disabled={actionLoading === o.id} className="px-5 py-2.5 rounded-xl bg-brand-deep text-white text-sm font-semibold hover:bg-background-darkForest transition-colors disabled:opacity-50 shadow-lg shadow-brand-deep/20">✓ Accept</button>
                           <button onClick={() => handleAction(o.id, 'reject')} disabled={actionLoading === o.id} className="px-5 py-2.5 rounded-xl bg-white text-red-600 text-sm font-semibold border border-red-200 hover:bg-red-50 transition-colors disabled:opacity-50">✕ Reject</button>
                         </div>
-                        <button onClick={() => setSelectedOrder(o)} className="text-xs text-brand-primary font-semibold hover:underline mt-1">View Details →</button>
+                        <button onClick={() => setSelectedOrderId(o.id)} className="text-xs text-brand-primary font-semibold hover:underline mt-1">View Details →</button>
                       </div>
                     </div>
                   </div>
@@ -866,7 +946,7 @@ const FarmerOrdersPage: React.FC = () => {
 
       {/* Status Tabs */}
       <div className="flex gap-2 mb-4 overflow-x-auto pb-1">
-        {['All', 'PENDING', 'ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP', 'IN_TRANSIT', 'DELIVERED', 'CANCELLED'].map((s) => (
+        {['All', 'PENDING', 'ACCEPTED', 'PROCESSING', 'READY_FOR_PICKUP', 'SHIPPED', 'DELIVERED', 'CANCELLED'].map((s) => (
           <button key={s} onClick={() => setStatusFilter(s)} className={`px-4 py-2.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all ${statusFilter === s ? 'bg-brand-deep text-white shadow-lg shadow-brand-deep/20' : 'bg-white border border-border text-foreground-secondary hover:bg-background-secondary hover:border-brand-fresh/30'}`}>
             {s === 'All' ? 'All Orders' : s === 'READY_FOR_PICKUP' ? 'Ready' : s === 'IN_TRANSIT' ? 'Transit' : ORDER_STATUSES[s as keyof typeof ORDER_STATUSES]?.label || s}
           </button>
@@ -884,7 +964,7 @@ const FarmerOrdersPage: React.FC = () => {
           </div>
         ) : (
           filtered.map((o) => (
-            <motion.div key={o.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} onClick={() => setSelectedOrder(o)} className="group rounded-2xl border border-border bg-white overflow-hidden hover:border-brand-fresh/40 hover:shadow-card transition-all cursor-pointer" role="button" tabIndex={0}>
+            <motion.div key={o.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} onClick={() => setSelectedOrderId(o.id)} className="group rounded-2xl border border-border bg-white overflow-hidden hover:border-brand-fresh/40 hover:shadow-card transition-all cursor-pointer" role="button" tabIndex={0}>
               <div className="flex flex-col sm:flex-row">
                 <div className="hidden sm:block w-28 h-full shrink-0 relative overflow-hidden"><img src={CROP_IMAGES[o.items[0]?.crop] || CROP_IMAGES.Tomato} alt={o.items[0]?.crop} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" /><div className="absolute inset-0 bg-gradient-to-r from-transparent to-white/20" /></div>
                 <div className="flex-1 p-4">
@@ -898,7 +978,7 @@ const FarmerOrdersPage: React.FC = () => {
                     <div className="text-right shrink-0 sm:ml-4">
                       <div className="text-xl font-display font-extrabold text-brand-deep">₹{o.totalAmount.toLocaleString()}</div>
                       <div className="text-[10px] text-foreground-muted mt-0.5">{o.orderDate}</div>
-                      {(o.status === 'ACCEPTED' || o.status === 'PREPARING') && <button onClick={(e) => { e.stopPropagation(); handleAction(o.id, o.status === 'ACCEPTED' ? 'prepare' : 'ready'); }} className="mt-2 px-3 py-1.5 rounded-lg bg-brand-fresh/20 text-brand-deep text-[11px] font-bold hover:bg-brand-fresh/30 transition-colors">{o.status === 'ACCEPTED' ? 'Start Preparing' : 'Mark Ready'}</button>}
+                      {(o.status === 'ACCEPTED' || o.status === 'PROCESSING') && <button onClick={(e) => { e.stopPropagation(); handleAction(o.id, o.status === 'ACCEPTED' ? 'prepare' : 'ready'); }} className="mt-2 px-3 py-1.5 rounded-lg bg-brand-fresh/20 text-brand-deep text-[11px] font-bold hover:bg-brand-fresh/30 transition-colors">{o.status === 'ACCEPTED' ? 'Start Preparing' : 'Mark Ready'}</button>}
                       {o.status === 'READY_FOR_PICKUP' && <div className="mt-2 text-[10px] text-purple-600 font-semibold">⏰ Pickup: {o.pickupDate}</div>}
                     </div>
                   </div>
@@ -915,7 +995,7 @@ const FarmerOrdersPage: React.FC = () => {
           <h2 className="font-display font-bold text-lg text-foreground mb-3 flex items-center gap-2"><CheckCircle className="w-5 h-5 text-green-500" /> Recently Completed</h2>
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {filtered.filter((o) => o.status === 'DELIVERED').slice(0, 3).map((o) => (
-              <motion.div key={o.id} initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} onClick={() => setSelectedOrder(o)} className="group rounded-2xl border border-green-200 bg-gradient-to-br from-green-50/80 to-white overflow-hidden hover:shadow-card transition-all cursor-pointer">
+              <motion.div key={o.id} initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} onClick={() => setSelectedOrderId(o.id)} className="group rounded-2xl border border-green-200 bg-gradient-to-br from-green-50/80 to-white overflow-hidden hover:shadow-card transition-all cursor-pointer">
                 <div className="h-20 overflow-hidden relative"><img src={CROP_IMAGES[o.items[0]?.crop] || CROP_IMAGES.Tomato} alt={o.items[0]?.crop} className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500" /><div className="absolute inset-0 bg-gradient-to-t from-green-50/90 to-transparent" /><div className="absolute bottom-2 left-3 flex items-center gap-2"><StatusBadge status={o.status} /></div></div>
                 <div className="p-4"><div className="font-mono text-xs font-bold text-brand-deep">{o.id}</div><div className="text-sm font-medium text-foreground mt-0.5">{o.buyer.name}</div><div className="flex items-center justify-between mt-3"><span className="text-sm font-bold text-green-600">₹{o.totalAmount.toLocaleString()}</span><span className="text-[10px] text-foreground-muted">{o.deliveryDate}</span></div></div>
               </motion.div>
@@ -928,9 +1008,9 @@ const FarmerOrdersPage: React.FC = () => {
       <AnimatePresence>
         {selectedOrder && (
           <div className="fixed inset-0 z-[60] flex">
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setSelectedOrder(null)} />
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setSelectedOrderId(null)} />
             <motion.div initial={{ x: '100%' }} animate={{ x: 0 }} exit={{ x: '100%' }} transition={{ type: 'spring', damping: 25, stiffness: 200 }} className="relative ml-auto w-full max-w-lg h-full bg-background overflow-y-auto shadow-float">
-              <div className="relative h-36 overflow-hidden"><img src={CROP_IMAGES[selectedOrder.items[0]?.crop] || CROP_IMAGES.Tomato} alt={selectedOrder.items[0]?.crop} className="w-full h-full object-cover" /><div className="absolute inset-0 bg-gradient-to-t from-brand-dark/90 via-brand-dark/40 to-transparent" /><button onClick={() => setSelectedOrder(null)} className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center text-white hover:bg-white/30 transition-colors"><X className="w-4 h-4" /></button><div className="absolute bottom-4 left-5 text-white"><div className="flex items-center gap-2"><StatusBadge status={selectedOrder.status} /><span className="font-mono text-xs font-bold">{selectedOrder.id}</span></div><div className="text-2xl font-display font-extrabold mt-1">₹{selectedOrder.totalAmount.toLocaleString()}</div></div></div>
+              <div className="relative h-36 overflow-hidden"><img src={CROP_IMAGES[selectedOrder.items[0]?.crop] || CROP_IMAGES.Tomato} alt={selectedOrder.items[0]?.crop} className="w-full h-full object-cover" /><div className="absolute inset-0 bg-gradient-to-t from-brand-dark/90 via-brand-dark/40 to-transparent" /><button onClick={() => setSelectedOrderId(null)} className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center text-white hover:bg-white/30 transition-colors"><X className="w-4 h-4" /></button><div className="absolute bottom-4 left-5 text-white"><div className="flex items-center gap-2"><StatusBadge status={selectedOrder.status} /><span className="font-mono text-xs font-bold">{selectedOrder.id}</span></div><div className="text-2xl font-display font-extrabold mt-1">₹{selectedOrder.totalAmount.toLocaleString()}</div></div></div>
               <div className="p-6 space-y-5">
                 <div className="grid grid-cols-2 gap-3">
                   <div className="rounded-xl bg-white border border-border p-3"><div className="text-[10px] text-foreground-secondary">Order Date</div><div className="text-sm font-semibold text-foreground mt-0.5">{selectedOrder.orderDate}</div></div>
@@ -960,10 +1040,10 @@ const FarmerOrdersPage: React.FC = () => {
                 {selectedOrder.instructions && (
                   <div className="rounded-xl bg-amber-50 border border-amber-200 p-4"><div className="text-[10px] text-amber-700 uppercase tracking-wider mb-1">Special Instructions</div><div className="text-sm text-amber-800">{selectedOrder.instructions}</div></div>
                 )}
-                {(selectedOrder.status === 'IN_TRANSIT' || selectedOrder.status === 'DELIVERED' || selectedOrder.status === 'PICKED_UP') && (
+                {(selectedOrder.status === 'SHIPPED' || selectedOrder.status === 'DELIVERED') && (
                   <div className="rounded-xl bg-white border border-border p-4">
                     <div className="text-[10px] text-foreground-secondary uppercase tracking-wider mb-3">Delivery Route</div>
-                    <div className="flex items-start gap-3"><div className="flex flex-col items-center pt-1"><div className="w-8 h-8 rounded-full bg-brand-subtle flex items-center justify-center"><MapPin className="w-4 h-4 text-brand-deep" /></div><div className="w-0.5 h-8 bg-gradient-to-b from-brand-fresh to-border" /><div className={`w-8 h-8 rounded-full flex items-center justify-center ${selectedOrder.status === 'IN_TRANSIT' ? 'bg-cyan-100' : 'bg-brand-subtle'}`}><Truck className={`w-4 h-4 ${selectedOrder.status === 'IN_TRANSIT' ? 'text-cyan-600 animate-pulse' : 'text-brand-deep'}`} /></div><div className="w-0.5 h-8 bg-gradient-to-b from-border to-green-300" /><div className={`w-8 h-8 rounded-full flex items-center justify-center ${selectedOrder.status === 'DELIVERED' ? 'bg-green-100' : 'bg-gray-100'}`}><Check className={`w-4 h-4 ${selectedOrder.status === 'DELIVERED' ? 'text-green-600' : 'text-gray-400'}`} /></div></div><div className="flex-1 space-y-5"><div className="text-xs"><span className="font-semibold text-foreground">Farm</span> <span className="text-foreground-muted">Nashik, MH</span></div><div className="text-xs"><span className="font-semibold text-foreground">{selectedOrder.status === 'IN_TRANSIT' ? 'In Transit' : 'Picked Up'}</span> <span className="text-foreground-muted">cold-chain logistics</span></div><div className="text-xs"><span className="font-semibold text-foreground">{selectedOrder.status === 'DELIVERED' ? 'Delivered' : 'Destination'}</span> <span className="text-foreground-muted">{selectedOrder.deliveryAddress?.split(',')[0]}</span></div></div></div>
+                    <div className="flex items-start gap-3"><div className="flex flex-col items-center pt-1"><div className="w-8 h-8 rounded-full bg-brand-subtle flex items-center justify-center"><MapPin className="w-4 h-4 text-brand-deep" /></div><div className="w-0.5 h-8 bg-gradient-to-b from-brand-fresh to-border" /><div className={`w-8 h-8 rounded-full flex items-center justify-center ${selectedOrder.status === 'SHIPPED' ? 'bg-cyan-100' : 'bg-brand-subtle'}`}><Truck className={`w-4 h-4 ${selectedOrder.status === 'SHIPPED' ? 'text-cyan-600 animate-pulse' : 'text-brand-deep'}`} /></div><div className="w-0.5 h-8 bg-gradient-to-b from-border to-green-300" /><div className={`w-8 h-8 rounded-full flex items-center justify-center ${selectedOrder.status === 'DELIVERED' ? 'bg-green-100' : 'bg-gray-100'}`}><Check className={`w-4 h-4 ${selectedOrder.status === 'DELIVERED' ? 'text-green-600' : 'text-gray-400'}`} /></div></div><div className="flex-1 space-y-5"><div className="text-xs"><span className="font-semibold text-foreground">Farm</span> <span className="text-foreground-muted">Nashik, MH</span></div><div className="text-xs"><span className="font-semibold text-foreground">{selectedOrder.status === 'SHIPPED' ? 'In Transit' : 'Delivered'}</span> <span className="text-foreground-muted">cold-chain logistics</span></div><div className="text-xs"><span className="font-semibold text-foreground">{selectedOrder.status === 'DELIVERED' ? 'Delivered' : 'Destination'}</span> <span className="text-foreground-muted">{selectedOrder.deliveryAddress?.split(',')[0]}</span></div></div></div>
                   </div>
                 )}
                 <div className="rounded-xl bg-white border border-border p-4">
@@ -976,11 +1056,11 @@ const FarmerOrdersPage: React.FC = () => {
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2 pt-2 pb-6">
-                  {selectedOrder.status === 'PENDING' && (<><button onClick={() => { handleAction(selectedOrder.id, 'accept'); setSelectedOrder({ ...selectedOrder, status: 'ACCEPTED' }); }} className="px-5 py-2.5 rounded-xl bg-brand-deep text-white text-sm font-semibold hover:bg-background-darkForest transition-colors shadow-lg shadow-brand-deep/20">✓ Accept Order</button><button onClick={() => { handleAction(selectedOrder.id, 'reject'); setSelectedOrder(null); }} className="px-5 py-2.5 rounded-xl bg-white text-red-600 text-sm font-semibold border border-red-200 hover:bg-red-50 transition-colors">✕ Reject</button></>)}
-                  {selectedOrder.status === 'ACCEPTED' && <button onClick={() => { handleAction(selectedOrder.id, 'prepare'); setSelectedOrder({ ...selectedOrder, status: 'PREPARING' }); }} className="px-5 py-2.5 rounded-xl bg-brand-deep text-white text-sm font-semibold hover:bg-background-darkForest transition-colors shadow-lg shadow-brand-deep/20">Start Preparing</button>}
-                  {selectedOrder.status === 'PREPARING' && <button onClick={() => { handleAction(selectedOrder.id, 'ready'); setSelectedOrder({ ...selectedOrder, status: 'READY_FOR_PICKUP' }); }} className="px-5 py-2.5 rounded-xl bg-brand-deep text-white text-sm font-semibold hover:bg-background-darkForest transition-colors shadow-lg shadow-brand-deep/20">Mark Ready for Pickup</button>}
-                  {selectedOrder.status === 'READY_FOR_PICKUP' && <button onClick={() => { handleAction(selectedOrder.id, 'handover'); setSelectedOrder({ ...selectedOrder, status: 'PICKED_UP' }); }} className="px-5 py-2.5 rounded-xl bg-brand-deep text-white text-sm font-semibold hover:bg-background-darkForest transition-colors shadow-lg shadow-brand-deep/20">Confirm Handover</button>}
-                  {selectedOrder.status === 'IN_TRANSIT' && <button className="px-5 py-2.5 rounded-xl bg-cyan-600 text-white text-sm font-semibold hover:bg-cyan-700 transition-colors shadow-lg shadow-cyan-600/20">Track Shipment</button>}
+                  {selectedOrder.status === 'PENDING' && (<><button onClick={() => { handleAction(selectedOrder.id, 'accept'); }} className="px-5 py-2.5 rounded-xl bg-brand-deep text-white text-sm font-semibold hover:bg-background-darkForest transition-colors shadow-lg shadow-brand-deep/20">✓ Accept Order</button><button onClick={() => { handleAction(selectedOrder.id, 'reject'); setSelectedOrderId(null); }} className="px-5 py-2.5 rounded-xl bg-white text-red-600 text-sm font-semibold border border-red-200 hover:bg-red-50 transition-colors">✕ Reject</button></>)}
+                  {selectedOrder.status === 'ACCEPTED' && <button onClick={() => { handleAction(selectedOrder.id, 'prepare'); }} className="px-5 py-2.5 rounded-xl bg-brand-deep text-white text-sm font-semibold hover:bg-background-darkForest transition-colors shadow-lg shadow-brand-deep/20">Start Preparing</button>}
+                  {selectedOrder.status === 'PROCESSING' && <button onClick={() => { handleAction(selectedOrder.id, 'ready'); }} className="px-5 py-2.5 rounded-xl bg-brand-deep text-white text-sm font-semibold hover:bg-background-darkForest transition-colors shadow-lg shadow-brand-deep/20">Mark Ready for Pickup</button>}
+                  {selectedOrder.status === 'READY_FOR_PICKUP' && <button onClick={() => { handleAction(selectedOrder.id, 'handover'); }} className="px-5 py-2.5 rounded-xl bg-brand-deep text-white text-sm font-semibold hover:bg-background-darkForest transition-colors shadow-lg shadow-brand-deep/20">Confirm Handover</button>}
+                  {selectedOrder.status === 'SHIPPED' && <button className="px-5 py-2.5 rounded-xl bg-cyan-600 text-white text-sm font-semibold hover:bg-cyan-700 transition-colors shadow-lg shadow-cyan-600/20">Track Shipment</button>}
                   {selectedOrder.status === 'DELIVERED' && <button onClick={() => navigate('/farmer/payments')} className="px-5 py-2.5 rounded-xl bg-green-600 text-white text-sm font-semibold hover:bg-green-700 transition-colors shadow-lg shadow-green-600/20">View Payment</button>}
                   {selectedOrder.status === 'CANCELLED' && <span className="text-sm text-foreground-muted font-medium py-2.5">This order has been cancelled.</span>}
                 </div>
@@ -1056,7 +1136,9 @@ const FarmerTraceabilityPage: React.FC = () => {
     const resp = await httpTrace.getBatch(lookupCode.trim());
     setLookupLoading(false);
     if (!resp.success) { setLookupError(resp.message || 'Batch not found'); return; }
-    setLookupData(resp.data);
+    // Handle both { batch, events } and direct batch shapes
+    const data = resp.data as any;
+    setLookupData(data?.batch ? { ...data.batch, events: data.events || [] } : data);
   };
 
   return (
@@ -1107,19 +1189,19 @@ const FarmerTraceabilityPage: React.FC = () => {
         {error && <ErrorState message={error} onRetry={loadBatches} />}
         {!loading && !error && (
           batches.length === 0 ? <Empty text="No traceability batches yet. Batches are created when you publish produce." />
-           : (
-            <div className="space-y-2">
-              {batches.map((b: any) => (
-                <div key={b.id} className="flex items-center justify-between rounded-2xl border border-border bg-white p-3">
-                  <div>
-                    <div className="font-mono text-sm text-brand-deep font-semibold">{b.batchCode}</div>
-                    <div className="text-xs text-foreground-secondary">{b.origin} → {b.destination || 'In transit'}</div>
+            : (
+              <div className="space-y-2">
+                {batches.map((b: any) => (
+                  <div key={b.id} className="flex items-center justify-between rounded-2xl border border-border bg-white p-3">
+                    <div>
+                      <div className="font-mono text-sm text-brand-deep font-semibold">{b.batchCode}</div>
+                      <div className="text-xs text-foreground-secondary">{b.origin} → {b.destination || 'In transit'}</div>
+                    </div>
+                    <Button variant="ghost" onClick={() => { setLookupCode(b.batchCode); doLookup(); }}>View</Button>
                   </div>
-                  <Button variant="ghost" onClick={() => { setLookupCode(b.batchCode); doLookup(); }}>View</Button>
-                </div>
-              ))}
-            </div>
-          )
+                ))}
+              </div>
+            )
         )}
       </Section>
     </DashboardLayout>
@@ -1182,9 +1264,9 @@ const FarmerAIInsightsPage: React.FC = () => {
 
           <div className="grid lg:grid-cols-2 gap-5 mt-5">
             <Panel title={`Demand Forecast — ${crop}`}>
-              {demand?.historyData ? (
+              {demand?.history ? (
                 <div className="h-56 flex items-end gap-1.5">
-                  {(demand.historyData as any[]).map((d: any, i: number) => (
+                  {(demand.history as any[]).map((d: any, i: number) => (
                     <div key={i} className="flex-1 bg-brand-fresh/70 rounded-t" style={{ height: `${Math.max(4, (d.predicted / 100) * 100)}%` }} />
                   ))}
                 </div>
@@ -1197,7 +1279,7 @@ const FarmerAIInsightsPage: React.FC = () => {
             <Panel title="Fair Price Prediction">
               <div className="text-sm text-foreground-secondary space-y-2">
                 <div className="flex justify-between"><span>Current Market</span><span className="font-mono">₹{price?.currentPrice ?? '--'}/Qtl</span></div>
-                <div className="flex justify-between"><span>Predicted Fair Price</span><span className="font-mono text-brand-deep font-bold">₹{price?.predictedPrice ?? '--'}/Qtl</span></div>
+                <div className="flex justify-between"><span>Predicted Fair Price</span><span className="font-mono text-brand-deep font-bold">₹{price?.predictedFairPrice ?? price?.predictedPrice ?? '--'}/Qtl</span></div>
                 <div className="flex justify-between"><span>Range</span><span className="font-mono">₹{price?.minPrice ?? '--'} – ₹{price?.maxPrice ?? '--'}</span></div>
                 <div className="flex justify-between"><span>Confidence</span><span className="font-mono">{price?.confidence != null ? `${Math.round(price.confidence * 100)}%` : '--'}</span></div>
                 <div className="flex justify-between"><span>Price Trend</span><span className={`font-bold ${price?.priceTrend === 'UP' ? 'text-green-600' : price?.priceTrend === 'DOWN' ? 'text-red-500' : 'text-foreground'}`}>{price?.priceTrend || '--'}</span></div>
@@ -1265,21 +1347,21 @@ const FarmerQualityPage: React.FC = () => {
           <div className="mt-5 grid sm:grid-cols-4 gap-3">
             <div className="p-3 rounded-xl bg-brand-subtle border border-brand-fresh/30">
               <div className="text-[11px] text-foreground-secondary">Quality Score</div>
-              <div className="text-2xl font-display font-extrabold text-brand-deep">{result.qualityScore}/100</div>
+              <div className="text-2xl font-display font-extrabold text-brand-deep">{result.qualityScore ?? result.score ?? '--'}/100</div>
             </div>
             <div className="p-3 rounded-xl bg-white border border-border">
               <div className="text-[11px] text-foreground-secondary">Grade</div>
-              <div className="text-2xl font-display font-extrabold text-brand-primary">{result.grade}</div>
+              <div className="text-2xl font-display font-extrabold text-brand-primary">{result.grade || 'N/A'}</div>
             </div>
             <div className="p-3 rounded-xl bg-white border border-border">
               <div className="text-[11px] text-foreground-secondary">Color</div>
-              <div className="font-semibold">{result.color || 'N/A'}</div>
+              <div className="font-semibold">{result.color || result.colorQuality ? (result.color || `${result.colorQuality}/100`) : 'N/A'}</div>
             </div>
             <div className="p-3 rounded-xl bg-white border border-border">
               <div className="text-[11px] text-foreground-secondary">Confidence</div>
               <div className="font-mono">{result.confidence != null ? `${Math.round(result.confidence * 100)}%` : 'N/A'}</div>
             </div>
-            {result.defects && <div className="col-span-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-sm"><span className="font-semibold">Detected:</span> {result.defects}</div>}
+            {result.defects && <div className="col-span-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-sm"><span className="font-semibold">Detected:</span> {Array.isArray(result.defects) ? result.defects.map((d: any) => d.type || d).join(', ') : result.defects}</div>}
           </div>
         )}
       </Panel>
@@ -1309,7 +1391,8 @@ const FarmerPricePredictionPage: React.FC = () => {
 
   useEffect(() => { runPrediction(); }, [crop, region]);
 
-  const estimatedRevenue = price?.predictedPrice ? ((price.predictedPrice * quantity) / 100).toFixed(0) : '--';
+  const fairPrice = price?.predictedFairPrice ?? price?.predictedPrice;
+  const estimatedRevenue = fairPrice ? ((fairPrice * quantity) / 100).toFixed(0) : '--';
   const minRevenue = price?.minPrice ? ((price.minPrice * quantity) / 100).toFixed(0) : '--';
   const maxRevenue = price?.maxPrice ? ((price.maxPrice * quantity) / 100).toFixed(0) : '--';
 
@@ -1342,7 +1425,7 @@ const FarmerPricePredictionPage: React.FC = () => {
           <div className="grid sm:grid-cols-3 gap-4 mt-5">
             <div className="rounded-2xl bg-gradient-to-br from-brand-deep to-brand-primary border border-brand-fresh/30 p-5 text-white">
               <div className="text-[11px] text-white/70">Predicted Fair Price</div>
-              <div className="text-3xl font-display font-extrabold mt-1">₹{price.predictedPrice || '--'}</div>
+              <div className="text-3xl font-display font-extrabold mt-1">₹{price.predictedFairPrice ?? price.predictedPrice ?? '--'}</div>
               <div className="text-xs text-white/70 mt-1">per quintal</div>
             </div>
             <div className="rounded-2xl bg-white border border-border p-5">
@@ -1390,11 +1473,10 @@ const FarmerPricePredictionPage: React.FC = () => {
                 </div>
                 <div className="flex items-center justify-between p-3 rounded-xl bg-background-secondary/60">
                   <span className="text-sm text-foreground-secondary">Price Trend</span>
-                  <span className={`font-bold px-3 py-1 rounded-full text-xs ${
-                    price.priceTrend === 'UP' ? 'bg-green-100 text-green-700' :
+                  <span className={`font-bold px-3 py-1 rounded-full text-xs ${price.priceTrend === 'UP' ? 'bg-green-100 text-green-700' :
                     price.priceTrend === 'DOWN' ? 'bg-red-100 text-red-600' :
-                    'bg-gray-100 text-gray-600'
-                  }`}>
+                      'bg-gray-100 text-gray-600'
+                    }`}>
                     {price.priceTrend === 'UP' ? '↗ Trending Up' : price.priceTrend === 'DOWN' ? '↘ Trending Down' : '→ Stable'}
                   </span>
                 </div>
@@ -1421,7 +1503,7 @@ const FarmerPricePredictionPage: React.FC = () => {
               </div>
               <div>
                 <p className="text-sm text-foreground leading-relaxed">
-                  Based on current market conditions and historical trends, the fair price for <span className="font-semibold">{crop}</span> in <span className="font-semibold">{region}</span> is estimated at <span className="font-bold text-brand-deep">₹{price.predictedPrice}/Qtl</span>.
+                  Based on current market conditions and historical trends, the fair price for <span className="font-semibold">{crop}</span> in <span className="font-semibold">{region}</span> is estimated at <span className="font-bold text-brand-deep">₹{price.predictedFairPrice ?? price.predictedPrice}/Qtl</span>.
                   {price.priceTrend === 'UP' && ' Market trend is upward — consider holding for better rates.'}
                   {price.priceTrend === 'DOWN' && ' Market trend is downward — consider selling sooner.'}
                   {price.priceTrend === 'STABLE' && ' Market is stable — good time to list at fair price.'}
@@ -1451,7 +1533,9 @@ const SchemesPage: React.FC<{ role: 'FARMER' | 'FPO' | 'BUYER' }> = ({ role }) =
     const resp = await httpSchemes.getSchemes();
     setLoading(false);
     if (!resp.success) { setError(resp.message); return; }
-    setSchemes(resp.data.schemes || []);
+    // Handle both { schemes: [...] } and direct array responses
+    const data = resp.data as any;
+    setSchemes(Array.isArray(data) ? data : (data?.schemes || []));
   }, []);
 
   useEffect(() => { loadSchemes(); }, [loadSchemes]);
@@ -1473,7 +1557,7 @@ const SchemesPage: React.FC<{ role: 'FARMER' | 'FPO' | 'BUYER' }> = ({ role }) =
       {!loading && !error && (
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-5">
           {filtered.length === 0 ? <div className="col-span-full"><Empty text="No schemes for this category." /></div>
-           : filtered.map((s: any) => (
+            : filtered.map((s: any) => (
               <div key={s.id} className="rounded-2xl border border-border bg-white p-5 flex flex-col">
                 <div className="flex items-center justify-between mb-2">
                   <Landmark className="w-4 h-4 text-foreground-secondary" />
@@ -1526,8 +1610,10 @@ const AssistantPage: React.FC<{ role: 'FARMER' | 'FPO' | 'BUYER' }> = ({ role })
     const r = await httpAI.assistant(userText, convId);
     setBusy(false);
     if (r.success) {
-      setConvId(r.data.conversationId);
-      setMsgs((m) => [...m, { role: 'ai', text: r.data.response }]);
+      const data = r.data as any;
+      // Handle both { conversationId, response } and { role, text } shapes
+      setConvId(data.conversationId);
+      setMsgs((m) => [...m, { role: 'ai', text: data.response || data.text || 'No response' }]);
     } else {
       setMsgs((m) => [...m, { role: 'ai', text: `Error: ${r.message}. Make sure the backend server is running on port 3001.` }]);
     }
@@ -1572,7 +1658,17 @@ const FarmerAnalyticsPage: React.FC = () => {
   useEffect(() => {
     (async () => {
       await new Promise((r) => setTimeout(r, 400));
-      setData({ totalFarmers: MOCK_FPO_FARMERS.length, totalInventory: MOCK_FPO_INVENTORY.reduce((s, i) => s + i.available + i.reserved + i.sold, 0), activeOrders: 3, totalRevenue: 458000, inventoryByCrop: MOCK_FPO_INVENTORY.map((i) => ({ cropName: i.cropName, available: i.available })) });
+      // Farmer analytics: real data for the signed-in farmer. This used to be
+      // pinned to 'F102', which hid every other grower's numbers.
+      const { farmerId } = getActorIds('FARMER');
+      const produce = db.produce.filter((p) => p.sellerType !== 'FPO' && p.farmerId === farmerId);
+      const orders = db.orders.filter((o) => o.sellerType === 'FARMER' && o.sellerId === farmerId);
+      setData({
+        activeProduce: produce.filter((p) => p.status === 'ACTIVE').length,
+        activeOrders: orders.filter((o) => !['DELIVERED', 'CANCELLED'].includes(o.status)).length,
+        revenue: orders.filter((o) => o.status === 'DELIVERED').reduce((s, o) => s + o.totalAmount, 0),
+        deliveredOrders: orders.filter((o) => o.status === 'DELIVERED').length,
+      });
       setLoading(false);
     })();
   }, []);
@@ -1596,8 +1692,9 @@ const FarmerAnalyticsPage: React.FC = () => {
 };
 
 // ====================== BUYER MARKETPLACE PAGE ======================
-const BuyerMarketplacePage: React.FC = () => {
+export const BuyerMarketplacePage: React.FC = () => {
   const navigate = useNavigate();
+  const ds = useDataService();
   const [listings, setListings] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -1620,11 +1717,16 @@ const BuyerMarketplacePage: React.FC = () => {
   const [alertPrice, setAlertPrice] = useState(3000);
   const [alertState, setAlertState] = useState('All');
 
+  // Listings are read from the shared store so what the buyer sees is exactly
+  // what farmers/FPOs listed — and what gets reserved when an order is placed.
+  // `ds` is intentionally not a dependency: its members are module-level stable.
   const fetchListings = useCallback(async () => {
     setLoading(true);
     setError('');
-    await new Promise((r) => setTimeout(r, 400));
-    const data = cropFilter !== 'All' ? MOCK_MARKETPLACE_LISTINGS.filter((l) => l.cropName === cropFilter) : MOCK_MARKETPLACE_LISTINGS;
+    const res: any = await ds.getListings();
+    const raw: any[] = res?.data ?? res ?? [];
+    const rows = raw.map((l: any) => ({ ...l, farmerName: l.farmerName ?? l.sellerName }));
+    const data = cropFilter !== 'All' ? rows.filter((l) => l.cropName === cropFilter) : rows;
     setListings(data);
     setTotal(data.length);
     setLoading(false);
@@ -1653,12 +1755,26 @@ const BuyerMarketplacePage: React.FC = () => {
     });
   };
 
+  // Real transaction: reserves stock on the listing, creates the order + escrow
+  // payment in the shared store and notifies the seller, so the new order shows
+  // up on the farmer/FPO order screens right away.
   const placeOrder = async () => {
     if (!selectedItem || qty <= 0) return;
+    if (!deliveryLocation.trim()) { setError('Please enter a delivery location.'); return; }
     setOrdering(true);
-    await new Promise((r) => setTimeout(r, 600));
+    setError('');
+    const res: any = await ds.placeOrder({
+      // Charge the signed-in buyer, not a hardcoded demo account.
+      buyerId: getActorIds('BUYER').buyerId,
+      produceId: selectedItem.id,
+      quantity: qty,
+      deliveryLocation,
+    });
     setOrdering(false);
-    setOrderSuccess(`Order placed! Order ID: ORD-B-${Date.now()}`);
+    if (!res || res.error) { setError(res?.error ?? 'Could not place the order.'); return; }
+    const placed = res.data ?? res;
+    setOrderSuccess(`Order placed! Order ID: ${placed?.id ?? ''}`);
+    await fetchListings();
     setTimeout(() => { setSelectedItem(null); setOrderSuccess(''); }, 3000);
   };
 
@@ -1709,75 +1825,75 @@ const BuyerMarketplacePage: React.FC = () => {
 
       {tab === 'browse' && (
         <>
-      <div className="flex flex-wrap items-center gap-2.5 mt-4">
-        <div className="relative flex-1 min-w-[240px]">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-foreground-muted" />
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search crops, farmers, locations..."
-            className="w-full h-10 pl-10 pr-4 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh" />
-        </div>
-        <select value={cropFilter} onChange={(e) => setCropFilter(e.target.value)} className="h-10 px-3 rounded-xl border border-border bg-white text-sm">
-          {['All', ...crops].map((c) => <option key={c}>{c}</option>)}
-        </select>
-        <select value={locFilter} onChange={(e) => setLocFilter(e.target.value)} className="h-10 px-3 rounded-xl border border-border bg-white text-sm">
-          {['All', 'Solapur', 'Sangli', 'Nashik', 'Nagpur'].map((l) => <option key={l}>{l === 'All' ? 'All locations' : l}</option>)}
-        </select>
-        <select value={qualityFilter} onChange={(e) => setQualityFilter(e.target.value)} className="h-10 px-3 rounded-xl border border-border bg-white text-sm">
-          {['All', 'A', 'B', 'C'].map((q) => <option key={q}>{q === 'All' ? 'Any grade' : `Grade ${q}`}</option>)}
-        </select>
-        <div className="flex items-center gap-2 px-3 h-10 rounded-xl border border-border bg-white shrink-0">
-          <SlidersHorizontal className="w-4 h-4 text-foreground-muted" />
-          <span className="text-xs text-foreground-secondary whitespace-nowrap">₹{(priceMin * 45).toLocaleString()}–₹{(priceMax * 45).toLocaleString()}</span>
-          <input type="range" min={10} max={100} value={priceMin} onChange={(e) => setPriceMin(+e.target.value)} className="w-20" />
-          <input type="range" min={10} max={100} value={priceMax} onChange={(e) => setPriceMax(+e.target.value)} className="w-20" />
-        </div>
-      </div>
-
-      {loading && <Loading text="Loading marketplace..." />}
-      {error && <ErrorState message={error} onRetry={fetchListings} />}
-
-      {!loading && !error && (
-        <>
-          <div className="text-xs text-foreground-muted mt-2">{total} listing{total !== 1 ? 's' : ''} available</div>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-4">
-            {filtered.length === 0 ? <div className="col-span-full"><Empty text="No produce available matching your criteria." /></div>
-             : filtered.map((l: any) => (
-                <div key={l.id} className="rounded-2xl border border-border bg-white overflow-hidden">
-                  <div className="aspect-[16/10] bg-brand-light relative">
-                    {l.images?.[0] && <img src={l.images[0]} alt={l.cropName} className="w-full h-full object-cover" />}
-                    <button onClick={(e) => { e.stopPropagation(); toggleSaved(l); }} className="absolute top-2 right-2 w-7 h-7 rounded-full bg-white/90 flex items-center justify-center hover:bg-white transition-colors shadow">
-                      <Star className={`w-3.5 h-3.5 ${savedItems.find((s) => s.id === l.id) ? 'fill-amber-400 text-amber-400' : 'text-foreground-muted'}`} />
-                    </button>
-                  </div>
-                  <div className="p-4">
-                    <div className="flex items-start justify-between">
-                      <div>
-                        <div className="font-semibold text-foreground">{l.cropName}{l.variety ? ` (${l.variety})` : ''}</div>
-                        <div className="text-xs text-foreground-secondary">{l.farmerName} · {l.farmLocation || l.location}</div>
-                        <div className="flex items-center gap-1 mt-1">
-                          <div className="flex items-center gap-0.5">
-                            {[1,2,3,4,5].map((s) => (
-                              <div key={s} className={`w-3 h-3 rounded-full ${s <= (l.rating || 4) ? 'bg-brand-fresh' : 'bg-border'}`} />
-                            ))}
-                          </div>
-                          <span className="text-[10px] text-foreground-muted">({l.reviewCount || 0})</span>
-                        </div>
-                      </div>
-                      {l.qualityGrade && <span className="px-2 py-0.5 rounded-full bg-brand-fresh/15 text-brand-primary text-[11px] font-bold">Grade {l.qualityGrade}</span>}
-                    </div>
-                    <div className="mt-3 space-y-1 text-xs text-foreground-secondary">
-                      <div className="flex justify-between"><span>Available:</span><span className="font-mono font-semibold">{l.availableQuantity} KG</span></div>
-                      <div className="flex justify-between"><span>Price:</span><span className="font-mono text-brand-deep font-semibold">₹{l.expectedPrice}/Qtl</span></div>
-                      <div className="flex justify-between"><span>Harvest:</span><span>{l.harvestDate ? new Date(l.harvestDate).toLocaleDateString() : 'N/A'}</span></div>
-                    </div>
-                    <Button onClick={() => { setSelectedItem(l); setQty(Math.min(500, l.availableQuantity)); }} className="mt-3 w-full" variant="lime">
-                      <ShoppingBag className="w-3.5 h-3.5" /> Buy Now
-                    </Button>
-                  </div>
-                </div>
-              ))}
+          <div className="flex flex-wrap items-center gap-2.5 mt-4">
+            <div className="relative flex-1 min-w-[240px]">
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-foreground-muted" />
+              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search crops, farmers, locations..."
+                className="w-full h-10 pl-10 pr-4 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh" />
+            </div>
+            <select value={cropFilter} onChange={(e) => setCropFilter(e.target.value)} className="h-10 px-3 rounded-xl border border-border bg-white text-sm">
+              {['All', ...crops].map((c) => <option key={c}>{c}</option>)}
+            </select>
+            <select value={locFilter} onChange={(e) => setLocFilter(e.target.value)} className="h-10 px-3 rounded-xl border border-border bg-white text-sm">
+              {['All', 'Solapur', 'Sangli', 'Nashik', 'Nagpur'].map((l) => <option key={l}>{l === 'All' ? 'All locations' : l}</option>)}
+            </select>
+            <select value={qualityFilter} onChange={(e) => setQualityFilter(e.target.value)} className="h-10 px-3 rounded-xl border border-border bg-white text-sm">
+              {['All', 'A', 'B', 'C'].map((q) => <option key={q}>{q === 'All' ? 'Any grade' : `Grade ${q}`}</option>)}
+            </select>
+            <div className="flex items-center gap-2 px-3 h-10 rounded-xl border border-border bg-white shrink-0">
+              <SlidersHorizontal className="w-4 h-4 text-foreground-muted" />
+              <span className="text-xs text-foreground-secondary whitespace-nowrap">₹{(priceMin * 45).toLocaleString()}–₹{(priceMax * 45).toLocaleString()}</span>
+              <input type="range" min={10} max={100} value={priceMin} onChange={(e) => setPriceMin(+e.target.value)} className="w-20" />
+              <input type="range" min={10} max={100} value={priceMax} onChange={(e) => setPriceMax(+e.target.value)} className="w-20" />
+            </div>
           </div>
-        </>
-      )}
+
+          {loading && <Loading text="Loading marketplace..." />}
+          {error && <ErrorState message={error} onRetry={fetchListings} />}
+
+          {!loading && !error && (
+            <>
+              <div className="text-xs text-foreground-muted mt-2">{total} listing{total !== 1 ? 's' : ''} available</div>
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-4">
+                {filtered.length === 0 ? <div className="col-span-full"><Empty text="No produce available matching your criteria." /></div>
+                  : filtered.map((l: any) => (
+                    <div key={l.id} className="rounded-2xl border border-border bg-white overflow-hidden">
+                      <div className="aspect-[16/10] bg-brand-light relative">
+                        {l.images?.[0] && <img src={l.images[0]} alt={l.cropName} className="w-full h-full object-cover" />}
+                        <button onClick={(e) => { e.stopPropagation(); toggleSaved(l); }} className="absolute top-2 right-2 w-7 h-7 rounded-full bg-white/90 flex items-center justify-center hover:bg-white transition-colors shadow">
+                          <Star className={`w-3.5 h-3.5 ${savedItems.find((s) => s.id === l.id) ? 'fill-amber-400 text-amber-400' : 'text-foreground-muted'}`} />
+                        </button>
+                      </div>
+                      <div className="p-4">
+                        <div className="flex items-start justify-between">
+                          <div>
+                            <div className="font-semibold text-foreground">{l.cropName}{l.variety ? ` (${l.variety})` : ''}</div>
+                            <div className="text-xs text-foreground-secondary">{l.farmerName} · {l.farmLocation || l.location}</div>
+                            <div className="flex items-center gap-1 mt-1">
+                              <div className="flex items-center gap-0.5">
+                                {[1, 2, 3, 4, 5].map((s) => (
+                                  <div key={s} className={`w-3 h-3 rounded-full ${s <= (l.rating || 4) ? 'bg-brand-fresh' : 'bg-border'}`} />
+                                ))}
+                              </div>
+                              <span className="text-[10px] text-foreground-muted">({l.reviewCount || 0})</span>
+                            </div>
+                          </div>
+                          {l.qualityGrade && <span className="px-2 py-0.5 rounded-full bg-brand-fresh/15 text-brand-primary text-[11px] font-bold">Grade {l.qualityGrade}</span>}
+                        </div>
+                        <div className="mt-3 space-y-1 text-xs text-foreground-secondary">
+                          <div className="flex justify-between"><span>Available:</span><span className="font-mono font-semibold">{l.availableQuantity} KG</span></div>
+                          <div className="flex justify-between"><span>Price:</span><span className="font-mono text-brand-deep font-semibold">₹{l.expectedPrice}/Qtl</span></div>
+                          <div className="flex justify-between"><span>Harvest:</span><span>{l.harvestDate ? new Date(l.harvestDate).toLocaleDateString() : 'N/A'}</span></div>
+                        </div>
+                        <Button onClick={() => { setSelectedItem(l); setQty(Math.min(500, l.availableQuantity)); }} className="mt-3 w-full" variant="lime">
+                          <ShoppingBag className="w-3.5 h-3.5" /> Buy Now
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            </>
+          )}
         </>
       )}
 
@@ -1843,27 +1959,27 @@ const BuyerMarketplacePage: React.FC = () => {
           </Panel>
           <Panel title="Active Alerts">
             {priceAlerts.length === 0 ? <Empty text="No price alerts set. Create one above." />
-             : (
-              <div className="space-y-2">
-                {priceAlerts.map((a: any) => (
-                  <div key={a.id} className="flex items-center justify-between p-3 rounded-xl border border-border bg-white">
-                    <div>
-                      <span className="font-semibold text-foreground">{a.crop}</span>
-                      <span className="mx-2 text-foreground-muted">·</span>
-                      <span className="font-mono text-brand-deep font-semibold">₹{a.price}/Qtl</span>
-                      <span className="mx-2 text-foreground-muted">·</span>
-                      <span className="text-xs text-foreground-muted">{a.state}</span>
+              : (
+                <div className="space-y-2">
+                  {priceAlerts.map((a: any) => (
+                    <div key={a.id} className="flex items-center justify-between p-3 rounded-xl border border-border bg-white">
+                      <div>
+                        <span className="font-semibold text-foreground">{a.crop}</span>
+                        <span className="mx-2 text-foreground-muted">·</span>
+                        <span className="font-mono text-brand-deep font-semibold">₹{a.price}/Qtl</span>
+                        <span className="mx-2 text-foreground-muted">·</span>
+                        <span className="text-xs text-foreground-muted">{a.state}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[11px] font-semibold">Watching</span>
+                        <button onClick={() => setPriceAlerts((prev) => prev.filter((p) => p.id !== a.id))} className="text-red-400 hover:text-red-600">
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[11px] font-semibold">Watching</span>
-                      <button onClick={() => setPriceAlerts((prev) => prev.filter((p) => p.id !== a.id))} className="text-red-400 hover:text-red-600">
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+                  ))}
+                </div>
+              )}
           </Panel>
         </div>
       )}
@@ -1904,28 +2020,30 @@ const BuyerMarketplacePage: React.FC = () => {
 
 // ====================== BUYER ORDERS PAGE ======================
 const BuyerOrdersPage: React.FC = () => {
-  const [orders, setOrders] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { version } = useSystem();
   const [error, setError] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [actionLoading, setActionLoading] = useState<string | null>(null);
 
-  const loadOrders = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    await new Promise((r) => setTimeout(r, 400));
-    const data = statusFilter !== 'All' ? MOCK_BUYER_ORDERS.filter((o) => o.status === statusFilter) : MOCK_BUYER_ORDERS;
-    setOrders(data);
-    setLoading(false);
-  }, [statusFilter]);
-
-  useEffect(() => { loadOrders(); }, [loadOrders]);
+  // Load orders from the store, scoped to the current buyer.
+  const orders = useMemo(() => {
+    const actor = getActorIds('BUYER');
+    if (!actor.buyerId) return [];
+    let data = db.orders.filter((o) => o.buyerId === actor.buyerId);
+    if (statusFilter !== 'All') data = data.filter((o) => o.status === statusFilter);
+    return data.map((o) => ({
+      ...decorateOrder(o),
+      items: o.items.map((it) => ({ ...it, produce: { cropName: resolveCropName(it) } })),
+      payment: db.payments.find((p) => p.orderId === o.id),
+      shipment: db.shipments.find((s) => s.orderId === o.id),
+    }));
+  }, [statusFilter, version]);
 
   const handleAction = async (id: string, action: string) => {
     setActionLoading(id);
-    await new Promise((r) => setTimeout(r, 400));
-    const statusMap: any = { cancel: 'CANCELLED', confirm: 'COMPLETED' };
-    setOrders((prev) => prev.map((o) => o.id === id ? { ...o, status: statusMap[action] || o.status } : o));
+    if (action === 'cancel') {
+      await apiSetOrderStatus(id, 'CANCELLED');
+    }
     setActionLoading(null);
   };
 
@@ -1940,13 +2058,12 @@ const BuyerOrdersPage: React.FC = () => {
         ))}
       </div>
 
-      {loading && <Loading />}
-      {error && <ErrorState message={error} onRetry={loadOrders} />}
+      {error && <ErrorState message={error} onRetry={() => setError('')} />}
 
-      {!loading && !error && (
+      {!error && (
         <div className="space-y-3 mt-5">
           {orders.length === 0 ? <Empty text="No orders found." />
-           : orders.map((o: any) => (
+            : orders.map((o: any) => (
               <div key={o.id} className="rounded-2xl border border-border bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <div className="font-mono font-semibold text-brand-deep text-sm">{o.id}
@@ -1984,21 +2101,45 @@ const BuyerOrdersPage: React.FC = () => {
 
 // ====================== BUYER SUPPLIERS PAGE ======================
 const BuyerSuppliersPage: React.FC = () => {
-  const [suppliers, setSuppliers] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const { version } = useSystem();
   const [tab, setTab] = useState<'all' | 'top' | 'preferred'>('all');
   const [preferred, setPreferred] = useState<string[]>([]);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    await new Promise((r) => setTimeout(r, 400));
-    setSuppliers(MOCK_SUPPLIERS);
-    setLoading(false);
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
+  // Suppliers are the farmers and FPOs actually listing produce in the shared
+  // store, scored on the real quality grades attached to their listings.
+  const suppliers = useMemo(() => {
+    const map = new Map<string, any>();
+    db.produce.filter((p) => p.status === 'ACTIVE').forEach((p) => {
+      const id = p.sellerType === 'FPO' && p.fpoId ? p.fpoId : p.farmerId;
+      const name =
+        p.sellerType === 'FPO'
+          ? db.fpos.find((f) => f.id === p.fpoId)?.name ?? 'FPO'
+          : resolveSellerName(p.farmerId, 'FARMER');
+      const cur = map.get(id) ?? {
+        id,
+        name,
+        type: p.sellerType,
+        location: '',
+        crops: new Set<string>(),
+        activeListings: 0,
+        qualityScores: [] as number[],
+      };
+      cur.crops.add(p.cropName);
+      cur.activeListings += 1;
+      cur.location = cur.location || (p.sellerType === 'FPO'
+        ? db.fpos.find((f) => f.id === p.fpoId)?.location ?? ''
+        : resolveSellerLocation(p.farmerId, 'FARMER'));
+      if (typeof p.qualityScore === 'number') cur.qualityScores.push(p.qualityScore);
+      map.set(id, cur);
+    });
+    return [...map.values()].map((s) => ({
+      ...s,
+      crops: [...s.crops],
+      avgQuality: s.qualityScores.length
+        ? s.qualityScores.reduce((a: number, b: number) => a + b, 0) / s.qualityScores.length / 100
+        : null,
+    }));
+  }, [version]);
 
   const topSuppliers = [...suppliers].sort((a, b) => (b.avgQuality || 0) - (a.avgQuality || 0)).slice(0, 5);
   const preferredSuppliers = suppliers.filter((s: any) => preferred.includes(s.id));
@@ -2034,120 +2175,114 @@ const BuyerSuppliersPage: React.FC = () => {
         ))}
       </div>
 
-      {loading && <Loading />}
-      {error && <ErrorState message={error} onRetry={load} />}
-
-      {!loading && !error && (
-        <>
-          {tab === 'all' && (
-            <div className="mt-5 rounded-2xl border border-border overflow-hidden">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
-                    <th className="py-3 px-4">Name</th><th className="py-3 px-4">Location</th><th className="py-3 px-4">Crops</th><th className="py-3 px-4">Quality</th><th className="py-3 px-4">Orders</th><th className="py-3 px-4">Actions</th>
+      {tab === 'all' && (
+        <div className="mt-5 rounded-2xl border border-border overflow-hidden">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
+                <th className="py-3 px-4">Name</th><th className="py-3 px-4">Location</th><th className="py-3 px-4">Crops</th><th className="py-3 px-4">Quality</th><th className="py-3 px-4">Listings</th><th className="py-3 px-4">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/60">
+              {suppliers.length === 0 ? <tr><td colSpan={6} className="py-6 text-center text-foreground-secondary">No active suppliers right now.</td></tr>
+                : suppliers.map((s: any) => (
+                  <tr key={s.id} className="hover:bg-background-secondary/30 transition-colors">
+                    <td className="py-3 px-4">
+                      <div className="font-medium text-foreground">{s.name}</div>
+                      <div className="flex items-center gap-1 mt-0.5">
+                        <div className="flex items-center gap-0.5">
+                          {[1, 2, 3, 4, 5].map((st) => (
+                            <div key={st} className={`w-3 h-3 rounded-full ${st <= Math.round(s.avgQuality * 5 || 4) ? 'bg-brand-fresh' : 'bg-border'}`} />
+                          ))}
+                        </div>
+                        <span className="text-[10px] text-foreground-muted">{s.avgQuality ? `${Math.round(s.avgQuality * 100)}%` : 'Ungraded'}</span>
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 text-foreground-secondary text-xs">{s.location || 'N/A'}</td>
+                    <td className="py-3 px-4">
+                      <div className="flex flex-wrap gap-1">
+                        {s.crops.slice(0, 3).map((c: string) => (
+                          <span key={c} className="px-2 py-0.5 rounded-full bg-brand-fresh/15 text-brand-primary text-[10px] font-bold">{c}</span>
+                        ))}
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 font-mono">
+                      {s.avgQuality ? <span className="text-brand-deep font-semibold">{Math.round(s.avgQuality * 100)}%</span> : <span className="text-foreground-muted">--</span>}
+                    </td>
+                    <td className="py-3 px-4 font-mono">{s.activeListings || 0}</td>
+                    <td className="py-3 px-4">
+                      <div className="flex gap-2">
+                        <Button variant="ghost" className="text-xs py-1.5"><Eye className="w-3 h-3" /> View</Button>
+                        <button onClick={() => togglePreferred(s.id)} className={`px-2 py-1 rounded-full text-xs font-semibold transition-colors ${preferred.includes(s.id) ? 'bg-brand-fresh/20 text-brand-deep' : 'bg-background-secondary text-foreground-muted hover:bg-brand-fresh/10'}`}>
+                          {preferred.includes(s.id) ? '★ Preferred' : '+ Preferred'}
+                        </button>
+                      </div>
+                    </td>
                   </tr>
-                </thead>
-                <tbody className="divide-y divide-border/60">
-                  {suppliers.length === 0 ? <tr><td colSpan={6} className="py-6 text-center text-foreground-secondary">No suppliers found.</td></tr>
-                   : suppliers.map((s: any) => (
-                      <tr key={s.id} className="hover:bg-background-secondary/30 transition-colors">
-                        <td className="py-3 px-4">
-                          <div className="font-medium text-foreground">{s.name}</div>
-                          <div className="flex items-center gap-1 mt-0.5">
-                            <div className="flex items-center gap-0.5">
-                              {[1,2,3,4,5].map((st) => (
-                                <div key={st} className={`w-3 h-3 rounded-full ${st <= Math.round(s.avgQuality * 5 || 4) ? 'bg-brand-fresh' : 'bg-border'}`} />
-                              ))}
-                            </div>
-                            <span className="text-[10px] text-foreground-muted">{s.avgQuality ? `${Math.round(s.avgQuality * 100)}%` : 'N/A'}</span>
-                          </div>
-                        </td>
-                        <td className="py-3 px-4 text-foreground-secondary text-xs">{s.location || 'N/A'}</td>
-                        <td className="py-3 px-4">
-                          <div className="flex flex-wrap gap-1">
-                            {(s.crops || []).slice(0, 3).map((c: string) => (
-                              <span key={c} className="px-2 py-0.5 rounded-full bg-brand-fresh/15 text-brand-primary text-[10px] font-bold">{c}</span>
-                            ))}
-                          </div>
-                        </td>
-                        <td className="py-3 px-4 font-mono">
-                          {s.avgQuality ? <span className="text-brand-deep font-semibold">{Math.round(s.avgQuality * 100)}%</span> : <span className="text-foreground-muted">--</span>}
-                        </td>
-                        <td className="py-3 px-4 font-mono">{s.activeListings || 0}</td>
-                        <td className="py-3 px-4">
-                          <div className="flex gap-2">
-                            <Button variant="ghost" className="text-xs py-1.5"><Eye className="w-3 h-3" /> View</Button>
-                            <button onClick={() => togglePreferred(s.id)} className={`px-2 py-1 rounded-full text-xs font-semibold transition-colors ${preferred.includes(s.id) ? 'bg-brand-fresh/20 text-brand-deep' : 'bg-background-secondary text-foreground-muted hover:bg-brand-fresh/10'}`}>
-                              {preferred.includes(s.id) ? '★ Preferred' : '+ Preferred'}
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
-          {tab === 'top' && (
-            <div className="mt-5 space-y-3">
-              {topSuppliers.map((s: any, i: number) => (
-                <div key={s.id} className="rounded-2xl border border-border bg-white p-4 flex items-center gap-4">
-                  <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm ${i === 0 ? 'bg-amber-100 text-amber-700' : i === 1 ? 'bg-gray-100 text-gray-600' : i === 2 ? 'bg-orange-100 text-orange-700' : 'bg-background-secondary text-foreground-muted'}`}>
-                    #{i + 1}
+      {tab === 'top' && (
+        <div className="mt-5 space-y-3">
+          {topSuppliers.length === 0 ? <Empty text="No suppliers to rank yet." />
+            : topSuppliers.map((s: any, i: number) => (
+              <div key={s.id} className="rounded-2xl border border-border bg-white p-4 flex items-center gap-4">
+                <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm ${i === 0 ? 'bg-amber-100 text-amber-700' : i === 1 ? 'bg-gray-100 text-gray-600' : i === 2 ? 'bg-orange-100 text-orange-700' : 'bg-background-secondary text-foreground-muted'}`}>
+                  #{i + 1}
+                </div>
+                <div className="flex-1">
+                  <div className="font-semibold text-foreground">{s.name}</div>
+                  <div className="text-xs text-foreground-secondary mt-0.5">{s.location} · {s.crops.slice(0, 3).join(', ')}</div>
+                </div>
+                <div className="text-center">
+                  <div className="text-xl font-display font-extrabold text-brand-deep">{s.avgQuality ? `${Math.round(s.avgQuality * 100)}%` : '--'}</div>
+                  <div className="text-[10px] text-foreground-muted">Quality Score</div>
+                </div>
+                <div className="text-center">
+                  <div className="text-xl font-display font-extrabold">{s.activeListings || 0}</div>
+                  <div className="text-[10px] text-foreground-muted">Listings</div>
+                </div>
+                <Button variant="lime" className="text-xs py-1.5"><ShoppingBag className="w-3 h-3" /> Order</Button>
+              </div>
+            ))}
+        </div>
+      )}
+
+      {tab === 'preferred' && (
+        <div className="mt-5">
+          {preferredSuppliers.length === 0 ? (
+            <Empty text="No preferred vendors set. Mark suppliers as preferred from the All Suppliers tab." />
+          ) : (
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {preferredSuppliers.map((s: any) => (
+                <div key={s.id} className="rounded-2xl border border-brand-fresh/30 bg-brand-subtle/50 p-4">
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <div className="font-semibold text-foreground">{s.name}</div>
+                      <div className="text-xs text-foreground-secondary mt-0.5">{s.location}</div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full bg-brand-fresh/15 text-brand-primary text-[11px] font-bold">★ Preferred</span>
                   </div>
-                  <div className="flex-1">
-                    <div className="font-semibold text-foreground">{s.name}</div>
-                    <div className="text-xs text-foreground-secondary mt-0.5">{s.location} · {(s.crops || []).slice(0, 3).join(', ')}</div>
+                  <div className="flex items-center gap-1 mt-2">
+                    <div className="flex items-center gap-0.5">
+                      {[1, 2, 3, 4, 5].map((st) => (
+                        <div key={st} className={`w-3 h-3 rounded-full ${st <= Math.round(s.avgQuality * 5 || 4) ? 'bg-brand-fresh' : 'bg-border'}`} />
+                      ))}
+                    </div>
+                    <span className="text-[10px] text-foreground-muted">{s.avgQuality ? `${Math.round(s.avgQuality * 100)}%` : 'Ungraded'}</span>
                   </div>
-                  <div className="text-center">
-                    <div className="text-xl font-display font-extrabold text-brand-deep">{s.avgQuality ? `${Math.round(s.avgQuality * 100)}%` : '--'}</div>
-                    <div className="text-[10px] text-foreground-muted">Quality Score</div>
+                  <div className="flex gap-2 mt-3">
+                    <Button variant="lime" className="flex-1 text-xs py-2"><ShoppingBag className="w-3 h-3" /> Order</Button>
+                    <Button variant="ghost" className="text-xs py-2"><Eye className="w-3 h-3" /> Profile</Button>
                   </div>
-                  <div className="text-center">
-                    <div className="text-xl font-display font-extrabold">{s.activeListings || 0}</div>
-                    <div className="text-[10px] text-foreground-muted">Listings</div>
-                  </div>
-                  <Button variant="lime" className="text-xs py-1.5"><ShoppingBag className="w-3 h-3" /> Order</Button>
                 </div>
               ))}
             </div>
           )}
-
-          {tab === 'preferred' && (
-            <div className="mt-5">
-              {preferredSuppliers.length === 0 ? (
-                <Empty text="No preferred vendors set. Mark suppliers as preferred from the All Suppliers tab." />
-              ) : (
-                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {preferredSuppliers.map((s: any) => (
-                    <div key={s.id} className="rounded-2xl border border-brand-fresh/30 bg-brand-subtle/50 p-4">
-                      <div className="flex items-start justify-between">
-                        <div>
-                          <div className="font-semibold text-foreground">{s.name}</div>
-                          <div className="text-xs text-foreground-secondary mt-0.5">{s.location}</div>
-                        </div>
-                        <span className="px-2 py-0.5 rounded-full bg-brand-fresh/15 text-brand-primary text-[11px] font-bold">★ Preferred</span>
-                      </div>
-                      <div className="flex items-center gap-1 mt-2">
-                        <div className="flex items-center gap-0.5">
-                          {[1,2,3,4,5].map((st) => (
-                            <div key={st} className={`w-3 h-3 rounded-full ${st <= Math.round(s.avgQuality * 5 || 4) ? 'bg-brand-fresh' : 'bg-border'}`} />
-                          ))}
-                        </div>
-                        <span className="text-[10px] text-foreground-muted">{s.avgQuality ? `${Math.round(s.avgQuality * 100)}%` : 'N/A'}</span>
-                      </div>
-                      <div className="flex gap-2 mt-3">
-                        <Button variant="lime" className="flex-1 text-xs py-2"><ShoppingBag className="w-3 h-3" /> Order</Button>
-                        <Button variant="ghost" className="text-xs py-2"><Eye className="w-3 h-3" /> Profile</Button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </>
+        </div>
       )}
     </DashboardLayout>
   );
@@ -2217,7 +2352,20 @@ const BuyerAnalyticsPage: React.FC = () => {
   useEffect(() => {
     (async () => {
       await new Promise((r) => setTimeout(r, 400));
-      setData({ totalOrders: 47, pendingOrders: 8, completedOrders: 36, totalSpending: 1248000, avgOrderValue: 26553 });
+      // Buyer analytics derive from the signed-in buyer's real order book, so the
+      // numbers match what the rest of the buyer module shows.
+      const { buyerId } = getActorIds('BUYER');
+      const orders = db.orders.filter((o) => o.buyerId === buyerId);
+      const completed = orders.filter((o) => ['DELIVERED', 'COMPLETED'].includes(o.status));
+      const inProgress = orders.filter((o) => !['DELIVERED', 'COMPLETED', 'CANCELLED'].includes(o.status));
+      const spending = completed.reduce((s, o) => s + o.totalAmount, 0);
+      setData({
+        totalOrders: orders.length,
+        pendingOrders: inProgress.length,
+        completedOrders: completed.length,
+        totalSpending: spending,
+        avgOrderValue: completed.length ? Math.round(spending / completed.length) : 0,
+      });
       setLoading(false);
     })();
   }, []);
@@ -2289,34 +2437,54 @@ const FpoDashboardPage: React.FC = () => {
 
 // ====================== FPO FARMERS PAGE ======================
 const FpoFarmersPage: React.FC = () => {
-  const [farmers, setFarmers] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const { version } = useSystem();
   const [addCode, setAddCode] = useState('');
-  const [adding, setAdding] = useState(false);
+  const [notice, setNotice] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    await new Promise((r) => setTimeout(r, 400));
-    setFarmers(MOCK_FPO_FARMERS);
-    setLoading(false);
-  }, []);
+  const fpoId = getActorIds('FPO').fpoId;
 
-  useEffect(() => { load(); }, [load]);
+  // Membership roster is read from the store, so adding or removing a member
+  // immediately changes what the FPO can aggregate.
+  const farmers = useMemo(() => {
+    if (!fpoId) return [] as any[];
+    return db.fpoFarmers
+      .filter((m) => m.fpoId === fpoId)
+      .map((m) => db.farmers.find((f) => f.id === m.farmerId))
+      .filter(Boolean)
+      .map((profile: any) => {
+        const produce = db.produce.filter((p) => p.farmerId === profile.id && p.status === 'ACTIVE');
+        return {
+          id: profile.id,
+          code: profile.code,
+          name: db.users.find((u) => u.id === profile.userId)?.name ?? profile.code,
+          village: profile.village,
+          district: profile.district,
+          verification: profile.verificationStatus,
+          produce,
+        };
+      });
+  }, [fpoId, version]);
 
-  const addFarmer = async () => {
-    if (!addCode.trim()) return;
-    setAdding(true);
-    await new Promise((r) => setTimeout(r, 400));
-    setAdding(false);
+  const addFarmer = () => {
+    const code = addCode.trim();
+    if (!code) return;
+    const profile = db.farmers.find((f) => f.code.toLowerCase() === code.toLowerCase());
+    if (!profile) { setNotice(`No farmer found with code "${code}".`); return; }
+    if (db.fpoFarmers.some((m) => m.fpoId === fpoId && m.farmerId === profile.id)) {
+      setNotice(`${profile.code} is already a member.`);
+      return;
+    }
+    db.fpoFarmers.push({ fpoId, farmerId: profile.id });
     setAddCode('');
-    setFarmers((prev) => [...prev, { id: `FF${Date.now()}`, user: { name: `Farmer ${addCode}`, email: `${addCode}@example.com` }, village: 'Nashik', district: 'Nashik', produce: [] }]);
+    setNotice(`${profile.code} added to your roster.`);
+    emit();
   };
 
-  const removeFarmer = async (id: string) => {
-    await new Promise((r) => setTimeout(r, 200));
-    setFarmers((prev) => prev.filter((f) => f.id !== id));
+  const removeFarmer = (id: string) => {
+    const idx = db.fpoFarmers.findIndex((m) => m.fpoId === fpoId && m.farmerId === id);
+    if (idx >= 0) db.fpoFarmers.splice(idx, 1);
+    setNotice('Farmer removed from your roster.');
+    emit();
   };
 
   return (
@@ -2327,186 +2495,223 @@ const FpoFarmersPage: React.FC = () => {
 
       <Panel title="Add Farmer by Code" className="mt-5">
         <div className="flex gap-2">
-          <input value={addCode} onChange={(e) => setAddCode(e.target.value)} placeholder="Enter farmer code (e.g. FRM-001)"
+          <input value={addCode} onChange={(e) => setAddCode(e.target.value)} placeholder="Enter farmer code (e.g. F102)"
             className="flex-1 h-11 px-4 rounded-full border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh" />
-          <Button onClick={addFarmer} loading={adding} variant="lime"><Plus className="w-4 h-4" /> Add</Button>
+          <Button onClick={addFarmer} variant="lime"><Plus className="w-4 h-4" /> Add</Button>
         </div>
+        {notice && <p className="text-xs text-foreground-secondary mt-2">{notice}</p>}
       </Panel>
 
-      {loading && <Loading />}
-      {error && <ErrorState message={error} onRetry={load} />}
-
-      {!loading && !error && (
-        <div className="mt-5 rounded-2xl border border-border overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
-                <th className="py-3 px-4">Name</th><th className="py-3 px-4">Location</th><th className="py-3 px-4">Crops</th><th className="py-3 px-4">Listings</th><th className="py-3 px-4">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60">
-              {farmers.length === 0 ? <tr><td colSpan={5} className="py-6 text-center text-foreground-secondary">No farmers yet. Add farmers by their code.</td></tr>
-               : farmers.map((f: any) => (
-                  <tr key={f.id}>
-                    <td className="py-3 px-4 font-medium text-foreground">{f.user?.name || f.id}</td>
-                    <td className="py-3 px-4 text-foreground-secondary text-xs">{f.village || ''}, {f.district || ''}</td>
-                    <td className="py-3 px-4">
-                      <div className="flex flex-wrap gap-1">
-                        {(f.produce || []).slice(0, 2).map((p: any) => (
-                          <span key={p.id} className="px-2 py-0.5 rounded-full bg-brand-fresh/15 text-brand-primary text-[10px] font-bold">{p.cropName}</span>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="py-3 px-4 font-mono">{f.produce?.length || 0}</td>
-                    <td className="py-3 px-4">
-                      <Button variant="danger" onClick={() => removeFarmer(f.id)} className="text-xs py-1.5">
-                        <Trash2 className="w-3 h-3" /> Remove
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      <div className="mt-5 rounded-2xl border border-border overflow-hidden">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
+              <th className="py-3 px-4">Name</th><th className="py-3 px-4">Location</th><th className="py-3 px-4">Crops</th><th className="py-3 px-4">Listings</th><th className="py-3 px-4">Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border/60">
+            {farmers.length === 0 ? <tr><td colSpan={5} className="py-6 text-center text-foreground-secondary">No farmers yet. Add farmers by their code.</td></tr>
+              : farmers.map((f: any) => (
+                <tr key={f.id}>
+                  <td className="py-3 px-4 font-medium text-foreground">{f.name} <span className="text-foreground-muted text-xs font-mono">({f.code})</span></td>
+                  <td className="py-3 px-4 text-foreground-secondary text-xs">{f.village}, {f.district}</td>
+                  <td className="py-3 px-4">
+                    <div className="flex flex-wrap gap-1">
+                      {f.produce.slice(0, 2).map((p: any) => (
+                        <span key={p.id} className="px-2 py-0.5 rounded-full bg-brand-fresh/15 text-brand-primary text-[10px] font-bold">{p.cropName}</span>
+                      ))}
+                      {f.produce.length === 0 && <span className="text-xs text-foreground-muted">No active listings</span>}
+                    </div>
+                  </td>
+                  <td className="py-3 px-4 font-mono">{f.produce.length}</td>
+                  <td className="py-3 px-4">
+                    <Button variant="danger" onClick={() => removeFarmer(f.id)} className="text-xs py-1.5">
+                      <Trash2 className="w-3 h-3" /> Remove
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+          </tbody>
+        </table>
+      </div>
     </DashboardLayout>
   );
 };
 
 // ====================== FPO INVENTORY PAGE ======================
 const FpoInventoryPage: React.FC = () => {
-  const [inventory, setInventory] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const { version } = useSystem();
+  const fpoId = getActorIds('FPO').fpoId;
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    await new Promise((r) => setTimeout(r, 400));
-    setInventory(MOCK_FPO_INVENTORY);
-    setLoading(false);
-  }, []);
+  // Inventory is the FPO's own aggregated stock in the shared store; it grows
+  // automatically when an aggregation batch is created.
+  const inventory = useMemo(
+    () => (fpoId ? db.inventory.filter((i) => i.fpoId === fpoId) : []),
+    [fpoId, version]
+  );
 
-  useEffect(() => { load(); }, [load]);
+  const withPrice = useMemo(
+    () =>
+      inventory.map((i: any) => ({
+        ...i,
+        pricePerKg:
+          i.pricePerKg ??
+          db.produce.find((p) => p.sellerType === 'FPO' && p.fpoId === i.fpoId && p.cropId === i.cropId)
+            ?.expectedPrice ??
+          db.marketPrices.find((m) => m.crop.toLowerCase() === i.cropName.toLowerCase())?.price ??
+          0,
+      })),
+    [inventory]
+  );
 
   return (
     <DashboardLayout role="fpo">
       <h1 className="font-display font-bold text-2xl text-foreground">Inventory</h1>
       <p className="text-foreground-secondary text-sm">Aggregated produce inventory from all member farmers.</p>
 
-      {loading && <Loading />}
-      {error && <ErrorState message={error} onRetry={load} />}
-
-      {!loading && !error && (
-        <div className="mt-5 rounded-2xl border border-border overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
-                <th className="py-3 px-4">Crop</th><th className="py-3 px-4">Available (KG)</th><th className="py-3 px-4">Reserved (KG)</th><th className="py-3 px-4">Sold (KG)</th><th className="py-3 px-4">Price</th><th className="py-3 px-4">Total</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60">
-              {inventory.length === 0 ? <tr><td colSpan={6} className="py-6 text-center text-foreground-secondary">No inventory. Add produce through aggregation.</td></tr>
-               : inventory.map((i: any) => (
-                  <tr key={i.id}>
-                    <td className="py-3 px-4 font-medium text-foreground">{i.cropName}</td>
-                    <td className="py-3 px-4 font-mono text-green-600">{i.available?.toLocaleString()}</td>
-                    <td className="py-3 px-4 font-mono text-amber-600">{i.reserved?.toLocaleString()}</td>
-                    <td className="py-3 px-4 font-mono text-red-500">{i.sold?.toLocaleString()}</td>
-                    <td className="py-3 px-4 font-mono text-brand-deep">₹{i.pricePerKg}/kg</td>
-                    <td className="py-3 px-4 font-mono font-semibold">{(i.available + i.reserved + i.sold)?.toLocaleString()}</td>
-                  </tr>
-                ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      <div className="mt-5 rounded-2xl border border-border overflow-hidden">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
+              <th className="py-3 px-4">Crop</th><th className="py-3 px-4">Available (KG)</th><th className="py-3 px-4">Reserved (KG)</th><th className="py-3 px-4">Sold (KG)</th><th className="py-3 px-4">Price</th><th className="py-3 px-4">Total</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border/60">
+            {withPrice.length === 0 ? <tr><td colSpan={6} className="py-6 text-center text-foreground-secondary">No inventory. Add produce through aggregation.</td></tr>
+              : withPrice.map((i: any) => (
+                <tr key={`${i.fpoId}-${i.cropId}`}>
+                  <td className="py-3 px-4 font-medium text-foreground">{i.cropName}</td>
+                  <td className="py-3 px-4 font-mono text-green-600">{(i.available ?? 0).toLocaleString()}</td>
+                  <td className="py-3 px-4 font-mono text-amber-600">{(i.reserved ?? 0).toLocaleString()}</td>
+                  <td className="py-3 px-4 font-mono text-red-500">{(i.sold ?? 0).toLocaleString()}</td>
+                  <td className="py-3 px-4 font-mono text-brand-deep">₹{i.pricePerKg}/kg</td>
+                  <td className="py-3 px-4 font-mono font-semibold">{((i.available ?? 0) + (i.reserved ?? 0) + (i.sold ?? 0)).toLocaleString()}</td>
+                </tr>
+              ))}
+          </tbody>
+        </table>
+      </div>
     </DashboardLayout>
   );
 };
 
 // ====================== FPO AGGREGATION PAGE ======================
 const FpoAggregationPage: React.FC = () => {
-  const [batches, setBatches] = useState<any[]>([]);
-  const [crops, setCrops] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { version } = useSystem();
   const [error, setError] = useState('');
   const [showCreate, setShowCreate] = useState(false);
-  const [selectedCrop, setSelectedCrop] = useState<any>(null);
+  const [selectedCropId, setSelectedCropId] = useState('');
   const [creating, setCreating] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    await new Promise((r) => setTimeout(r, 400));
-    setBatches(MOCK_FPO_BATCHES);
-    setLoading(false);
-  }, []);
+  const fpoId = getActorIds('FPO').fpoId;
 
-  const loadCrops = useCallback(async () => {
-    await new Promise((r) => setTimeout(r, 200));
-    setCrops([{ id: 'C001', name: 'Tomato', category: 'Vegetable' }, { id: 'C002', name: 'Onion', category: 'Vegetable' }, { id: 'C003', name: 'Pomegranate', category: 'Fruit' }, { id: 'C004', name: 'Wheat', category: 'Cereal' }, { id: 'C005', name: 'Soybean', category: 'Oilseed' }]);
-  }, []);
+  // Batches live in the shared store; items are pulled in so each card can show
+  // which farmers contributed.
+  const batches = useMemo(
+    () =>
+      (fpoId ? db.aggregationBatches.filter((b) => b.fpoId === fpoId) : []).map((b: any) => ({
+        ...b,
+        items: db.aggregationItems.filter((i) => i.batchId === b.id),
+      })),
+    [fpoId, version]
+  );
 
-  useEffect(() => { load(); }, [load]);
-  useEffect(() => { if (showCreate) loadCrops(); }, [showCreate, loadCrops]);
+  // Only crops a member farmer is actually selling can be aggregated, and each
+  // option carries the quantity that would be pulled into the batch.
+  const memberFarmerIds = useMemo(
+    () => new Set(db.fpoFarmers.filter((m) => m.fpoId === fpoId).map((m) => m.farmerId)),
+    [fpoId, version]
+  );
+
+  const crops = useMemo(() => {
+    const map = new Map<string, { id: string; name: string; category: string; available: number; lots: number }>();
+    db.produce
+      .filter((p) => p.status === 'ACTIVE' && p.availableQuantity > 0 && memberFarmerIds.has(p.farmerId))
+      .forEach((p) => {
+        const cur = map.get(p.cropId) ?? { id: p.cropId, name: p.cropName, category: '', available: 0, lots: 0 };
+        cur.available += p.availableQuantity;
+        cur.lots += 1;
+        map.set(p.cropId, cur);
+      });
+    return [...map.values()].sort((a, b) => b.available - a.available);
+  }, [memberFarmerIds, version]);
+
+  const selectedCrop = crops.find((c) => c.id === selectedCropId) ?? null;
 
   const createBatch = async () => {
-    if (!selectedCrop) return;
+    if (!selectedCrop || !fpoId) return;
     setCreating(true);
-    await new Promise((r) => setTimeout(r, 400));
+    setError('');
+    const items = db.produce
+      .filter((p) => p.cropId === selectedCrop.id && p.status === 'ACTIVE' && p.availableQuantity > 0 && memberFarmerIds.has(p.farmerId))
+      .map((p) => ({ farmerId: p.farmerId, produceId: p.id, quantity: p.availableQuantity, qualityGrade: p.qualityGrade ?? 'A' }));
+
+    const res: any = await createAggregation({
+      fpoId,
+      cropId: selectedCrop.id,
+      cropName: selectedCrop.name,
+      items,
+    });
     setCreating(false);
+    if (!res || res.error) { setError(res?.error ?? 'Could not create the batch.'); return; }
     setShowCreate(false);
-    setSelectedCrop(null);
-    setBatches((prev) => [...prev, { id: `B${Date.now()}`, cropName: selectedCrop.name, totalQuantity: 0, status: 'PROCESSING', items: [] }]);
+    setSelectedCropId('');
+    emit();
   };
 
   return (
     <DashboardLayout role="fpo">
       <div className="flex items-end justify-between">
         <div><h1 className="font-display font-bold text-2xl text-foreground">Stock Hub</h1><p className="text-foreground-secondary text-sm">Aggregate farmer produce and manage inventory in one place.</p></div>
-        <Button onClick={() => setShowCreate(true)}><Plus className="w-4 h-4" /> New Batch</Button>
+        <Button onClick={() => setShowCreate(true)} disabled={fpoId === '' }><Plus className="w-4 h-4" /> New Batch</Button>
       </div>
 
-      {loading && <Loading />}
-      {error && <ErrorState message={error} onRetry={load} />}
+      {error && <ErrorState message={error} onRetry={() => setError('')} />}
 
-      {!loading && !error && (
-        <div className="space-y-3 mt-5">
-          {batches.length === 0 ? <Empty text="No aggregation batches yet. Create your first batch." />
-           : batches.map((b: any) => (
-              <div key={b.id} className="rounded-2xl border border-border bg-white p-4">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <div className="font-semibold text-foreground">{b.cropName}</div>
-                    <div className="text-xs text-foreground-secondary mt-0.5">
-                      Total: {b.totalQuantity} KG · {b.items?.length || 0} farmers ·{' '}
-                      <StatusBadge status={b.status} />
-                    </div>
+      <div className="space-y-3 mt-5">
+        {batches.length === 0 ? <Empty text="No aggregation batches yet. Create your first batch." />
+          : batches.map((b: any) => (
+            <div key={b.id} className="rounded-2xl border border-border bg-white p-4">
+              <div className="flex items-start justify-between">
+                <div>
+                  <div className="font-semibold text-foreground">{b.cropName}</div>
+                  <div className="text-xs text-foreground-secondary mt-0.5">
+                    {b.id} · Total: {b.totalQuantity} KG · {b.items?.length || 0} farmers · Grade {b.qualityGrade} ·{' '}
+                    <StatusBadge status={b.status} />
                   </div>
                 </div>
-                {b.items?.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1">
-                    {b.items.map((it: any) => (
-                      <span key={it.id} className="px-2 py-0.5 rounded-full bg-brand-subtle text-brand-deep text-[10px]">
-                        {it.quantity} KG
-                      </span>
-                    ))}
-                  </div>
-                )}
+                <div className="text-[11px] text-foreground-muted">{b.createdAt}</div>
               </div>
-            ))}
-        </div>
-      )}
+              {b.items?.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {b.items.map((it: any) => (
+                    <span key={it.id} className="px-2 py-0.5 rounded-full bg-brand-subtle text-brand-deep text-[10px]">
+                      {db.users.find((u) => u.id === db.farmers.find((f) => f.id === it.farmerId)?.userId)?.name ?? it.farmerId}: {it.quantity} KG
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+      </div>
 
-      <Modal open={showCreate} onClose={() => { setShowCreate(false); setSelectedCrop(null); }} title="Create Aggregation Batch">
+      <Modal open={showCreate} onClose={() => { setShowCreate(false); setSelectedCropId(''); }} title="Create Aggregation Batch">
         <div className="space-y-3">
-          <Field label="Select Crop">
-            <select value={selectedCrop?.id || ''} onChange={(e) => { const c = crops.find((x) => x.id === e.target.value); setSelectedCrop(c || null); }} className="w-full h-11 px-3 rounded-xl border border-border bg-white">
-              <option value="">Choose a crop...</option>
-              {crops.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.category})</option>)}
-            </select>
-          </Field>
+          {crops.length === 0 ? (
+            <Empty text="No member farmer has active listings to aggregate right now." />
+          ) : (
+            <Field label="Select Crop">
+              <select value={selectedCropId} onChange={(e) => setSelectedCropId(e.target.value)} className="w-full h-11 px-3 rounded-xl border border-border bg-white">
+                <option value="">Choose a crop...</option>
+                {crops.map((c) => <option key={c.id} value={c.id}>{c.name} — {c.available} KG across {c.lots} lots</option>)}
+              </select>
+            </Field>
+          )}
+          {selectedCrop && (
+            <p className="text-xs text-foreground-secondary">
+              This pulls all {selectedCrop.available} KG of {selectedCrop.name} from your member farmers, creates one Grade-A bulk listing, and adds the stock to your inventory.
+            </p>
+          )}
           <Button onClick={createBatch} loading={creating} disabled={!selectedCrop} className="w-full" variant="lime">Create Batch</Button>
         </div>
       </Modal>
@@ -2515,25 +2720,22 @@ const FpoAggregationPage: React.FC = () => {
 };
 
 // ====================== FPO ORDERS PAGE ======================
-const FpoOrdersPage: React.FC = () => {
+export const FpoOrdersPage: React.FC = () => {
+  const ds = useDataService();
   const [orders, setOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [actionLoading, setActionLoading] = useState<string | null>(null);
 
-  const MOCK_FPO_ORDERS = [
-    { id: 'ORD-FPO-001', items: [{ produce: { cropName: 'Tomato' }, quantity: 3000 }], totalAmount: 85500, status: 'DELIVERED', buyer: { name: 'FreshRoots Retail' }, deliveryLocation: 'Mumbai, Maharashtra', createdAt: '2026-08-10', deliveredAt: '2026-08-13' },
-    { id: 'ORD-FPO-002', items: [{ produce: { cropName: 'Onion' }, quantity: 2000 }], totalAmount: 44000, status: 'SHIPPED', buyer: { name: 'FoodMart India' }, deliveryLocation: 'Pune, Maharashtra', createdAt: '2026-08-18' },
-    { id: 'ORD-FPO-003', items: [{ produce: { cropName: 'Tomato' }, quantity: 1500 }, { produce: { cropName: 'Pomegranate' }, quantity: 500 }], totalAmount: 78500, status: 'PENDING', buyer: { name: 'Zomato Fresh' }, deliveryLocation: 'Mumbai, Maharashtra', createdAt: '2026-08-23' },
-    { id: 'ORD-FPO-004', items: [{ produce: { cropName: 'Soybean' }, quantity: 5000 }], totalAmount: 240000, status: 'CONFIRMED', buyer: { name: 'NutriFoods Corp' }, deliveryLocation: 'Surat, Gujarat', createdAt: '2026-08-22' },
-  ];
-
+  // Orders come from the shared store, so anything a buyer places through the
+  // marketplace appears here; status changes made here flow back to the buyer.
   const loadOrders = useCallback(async () => {
     setLoading(true);
     setError('');
-    await new Promise((r) => setTimeout(r, 400));
-    const data = statusFilter !== 'All' ? MOCK_FPO_ORDERS.filter((o) => o.status === statusFilter) : MOCK_FPO_ORDERS;
+    // Scope to the signed-in FPO rather than a hardcoded demo id.
+    const rows = fpoOrderScope(getActorIds('FPO').fpoId).map(decorateOrder);
+    const data = statusFilter !== 'All' ? rows.filter((o) => o.status === statusFilter) : rows;
     setOrders(data);
     setLoading(false);
   }, [statusFilter]);
@@ -2542,9 +2744,18 @@ const FpoOrdersPage: React.FC = () => {
 
   const handleAction = async (id: string, action: string) => {
     setActionLoading(id);
-    await new Promise((r) => setTimeout(r, 400));
-    const statusMap: any = { accept: 'CONFIRMED', reject: 'CANCELLED', ship: 'SHIPPED' };
-    setOrders((prev) => prev.map((o) => o.id === id ? { ...o, status: statusMap[action] || o.status } : o));
+    setError('');
+    const statusMap: any = { accept: 'ACCEPTED', reject: 'CANCELLED', ship: 'SHIPPED' };
+    const next = statusMap[action];
+    if (next) {
+      const res: any = await ds.updateOrderStatus(id, next);
+      if (!res || res.error) {
+        setError(res?.error ?? 'Could not update the order.');
+        setActionLoading(null);
+        return;
+      }
+    }
+    await loadOrders();
     setActionLoading(null);
   };
 
@@ -2565,7 +2776,7 @@ const FpoOrdersPage: React.FC = () => {
       {!loading && !error && (
         <div className="space-y-3 mt-5">
           {orders.length === 0 ? <Empty text="No orders." />
-           : orders.map((o: any) => (
+            : orders.map((o: any) => (
               <div key={o.id} className="rounded-2xl border border-border bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <div className="font-mono font-semibold text-brand-deep text-sm">{o.id}<span className="ml-2"><StatusBadge status={o.status} /></span></div>
@@ -2598,21 +2809,35 @@ const FpoOrdersPage: React.FC = () => {
 };
 
 // ====================== FPO SETTLEMENTS PAGE ======================
+const FPO_COMMISSION_RATE = 0.05;
+
 const FpoSettlementsPage: React.FC = () => {
-  const [settlements, setSettlements] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const { version } = useSystem();
   const [tab, setTab] = useState<'payouts' | 'commission' | 'history'>('payouts');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    await new Promise((r) => setTimeout(r, 400));
-    setSettlements(MOCK_SETTLEMENTS);
-    setLoading(false);
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
+  // Settlements are derived from the FPO's real order book: every delivered or
+  // completed order owes the supplying farmer their share, minus FPO commission.
+  const settlements = useMemo(() => {
+    return fpoOrderScope(getActorIds('FPO').fpoId)
+      .filter((o) => !['CANCELLED', 'PENDING', 'REJECTED'].includes(o.status))
+      .map((o: any) => {
+        const amount = o.totalAmount ?? 0;
+        const commission = Math.round(amount * FPO_COMMISSION_RATE);
+        const paid = ['DELIVERED', 'COMPLETED'].includes(o.status);
+        return {
+          id: o.id,
+          cropName: o.items.map((i: any) => i.cropName).join(', ') || 'Mixed',
+          quantity: o.items.reduce((s: number, i: any) => s + (i.quantity ?? 0), 0),
+          amount: amount - commission,
+          commission,
+          status: paid ? 'PAID' : 'PENDING',
+          farmer: { id: o.sellerId, name: o.sellerType === 'FPO' ? 'FPO bulk stock' : resolveSellerName(o.sellerId, 'FARMER') },
+          dueDate: o.deliveredAt ?? o.createdAt,
+          paidAt: paid ? o.deliveredAt ?? o.createdAt : undefined,
+        };
+      })
+      .sort((a, b) => new Date(b.dueDate).getTime() - new Date(a.dueDate).getTime());
+  }, [version]);
 
   const totalPaid = settlements.filter((s: any) => s.status === 'PAID').reduce((s, st) => s + (st.amount || 0), 0);
   const totalPending = settlements.filter((s: any) => s.status === 'PENDING').reduce((s, st) => s + (st.amount || 0), 0);
@@ -2645,93 +2870,93 @@ const FpoSettlementsPage: React.FC = () => {
         ))}
       </div>
 
-      {loading && <Loading />}
-      {error && <ErrorState message={error} onRetry={load} />}
-
-      {!loading && !error && (
-        <>
-          {tab === 'payouts' && (
-            <div className="mt-5 rounded-2xl border border-border overflow-hidden">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
-                    <th className="py-3 px-4">Farmer</th><th className="py-3 px-4">Crop</th><th className="py-3 px-4">Quantity (KG)</th><th className="py-3 px-4">Amount</th><th className="py-3 px-4">Status</th><th className="py-3 px-4">Due Date</th>
+      {tab === 'payouts' && (
+        <div className="mt-5 rounded-2xl border border-border overflow-hidden">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
+                <th className="py-3 px-4">Farmer</th><th className="py-3 px-4">Crop</th><th className="py-3 px-4">Quantity (KG)</th><th className="py-3 px-4">Amount</th><th className="py-3 px-4">Status</th><th className="py-3 px-4">Due Date</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/60">
+              {settlements.length === 0 ? <tr><td colSpan={6} className="py-6 text-center text-foreground-secondary">No settlements yet. Delivered orders generate payouts.</td></tr>
+                : settlements.map((s: any, i: number) => (
+                  <tr key={s.id || `s-${i}`} className="hover:bg-background-secondary/30 transition-colors">
+                    <td className="py-3 px-4 font-medium text-foreground">{s.farmer?.name || 'N/A'}</td>
+                    <td className="py-3 px-4 text-foreground-secondary text-xs">{s.cropName || 'Mixed'}</td>
+                    <td className="py-3 px-4 font-mono">{s.quantity ?? 0}</td>
+                    <td className="py-3 px-4 font-mono text-brand-deep font-semibold">₹{s.amount?.toLocaleString() || 0}</td>
+                    <td className="py-3 px-4"><StatusBadge status={s.status || 'PENDING'} /></td>
+                    <td className="py-3 px-4 text-foreground-muted text-xs">{s.dueDate ? new Date(s.dueDate).toLocaleDateString() : '--'}</td>
                   </tr>
-                </thead>
-                <tbody className="divide-y divide-border/60">
-                  {settlements.length === 0 ? <tr><td colSpan={6} className="py-6 text-center text-foreground-secondary">No settlements yet.</td></tr>
-                   : settlements.map((s: any, i: number) => (
-                      <tr key={s.farmer?.id || `s-${i}`} className="hover:bg-background-secondary/30 transition-colors">
-                        <td className="py-3 px-4 font-medium text-foreground">{s.farmer?.name || 'N/A'}</td>
-                        <td className="py-3 px-4 text-foreground-secondary text-xs">{s.cropName || 'Mixed'}</td>
-                        <td className="py-3 px-4 font-mono">{s.quantity ?? 0}</td>
-                        <td className="py-3 px-4 font-mono text-brand-deep font-semibold">₹{s.amount?.toLocaleString() || 0}</td>
-                        <td className="py-3 px-4"><StatusBadge status={s.status || 'PENDING'} /></td>
-                        <td className="py-3 px-4 text-foreground-muted text-xs">{s.dueDate ? new Date(s.dueDate).toLocaleDateString() : '--'}</td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
-          {tab === 'commission' && (
-            <div className="mt-5 space-y-4">
-              <Panel title="Commission Summary">
-                <div className="grid sm:grid-cols-3 gap-4">
-                  <div className="rounded-xl border border-border bg-white p-4 text-center">
-                    <div className="text-xs text-foreground-muted uppercase tracking-wider">Total Commission</div>
-                    <div className="text-2xl font-display font-extrabold text-brand-deep mt-1">₹{totalCommission.toLocaleString()}</div>
-                  </div>
-                  <div className="rounded-xl border border-border bg-white p-4 text-center">
-                    <div className="text-xs text-foreground-muted uppercase tracking-wider">Commission Rate</div>
-                    <div className="text-2xl font-display font-extrabold text-brand-deep mt-1">5%</div>
-                  </div>
-                  <div className="rounded-xl border border-border bg-white p-4 text-center">
-                    <div className="text-xs text-foreground-muted uppercase tracking-wider">Avg per Settlement</div>
-                    <div className="text-2xl font-display font-extrabold text-brand-deep mt-1">₹{settlements.length > 0 ? Math.round(totalCommission / settlements.length).toLocaleString() : 0}</div>
-                  </div>
-                </div>
-              </Panel>
-              <Panel title="Commission by Crop">
-                <div className="space-y-3">
-                  {(['Tomato', 'Onion', 'Pomegranate', 'Soybean'] as const).map((c) => {
-                    const cropTotal = settlements.filter((s) => s.cropName === c).reduce((s, st) => s + (st.commission || 0), 0);
-                    return (
-                      <div key={c} className="flex items-center gap-3">
-                        <div className="w-20 text-sm text-foreground-secondary">{c}</div>
-                        <div className="flex-1 h-2 bg-background-secondary rounded-full overflow-hidden">
-                          <div className="h-full bg-brand-deep rounded-full" style={{ width: `${totalCommission > 0 ? (cropTotal / totalCommission) * 100 : 0}%` }} />
-                        </div>
-                        <div className="w-20 text-right font-mono text-sm text-foreground">₹{cropTotal.toLocaleString()}</div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </Panel>
+      {tab === 'commission' && (
+        <div className="mt-5 space-y-4">
+          <Panel title="Commission Summary">
+            <div className="grid sm:grid-cols-3 gap-4">
+              <div className="rounded-xl border border-border bg-white p-4 text-center">
+                <div className="text-xs text-foreground-muted uppercase tracking-wider">Total Commission</div>
+                <div className="text-2xl font-display font-extrabold text-brand-deep mt-1">₹{totalCommission.toLocaleString()}</div>
+              </div>
+              <div className="rounded-xl border border-border bg-white p-4 text-center">
+                <div className="text-xs text-foreground-muted uppercase tracking-wider">Commission Rate</div>
+                <div className="text-2xl font-display font-extrabold text-brand-deep mt-1">{FPO_COMMISSION_RATE * 100}%</div>
+              </div>
+              <div className="rounded-xl border border-border bg-white p-4 text-center">
+                <div className="text-xs text-foreground-muted uppercase tracking-wider">Avg per Settlement</div>
+                <div className="text-2xl font-display font-extrabold text-brand-deep mt-1">₹{settlements.length > 0 ? Math.round(totalCommission / settlements.length).toLocaleString() : 0}</div>
+              </div>
             </div>
-          )}
+          </Panel>
+          <Panel title="Commission by Crop">
+            <div className="space-y-3">
+              {Object.keys(
+                settlements.reduce((acc: Record<string, number>, s: any) => {
+                  acc[s.cropName] = (acc[s.cropName] ?? 0) + (s.commission || 0);
+                  return acc;
+                }, {})
+              ).map((c) => {
+                const cropTotal = settlements.filter((s) => s.cropName === c).reduce((s, st) => s + (st.commission || 0), 0);
+                return (
+                  <div key={c} className="flex items-center gap-3">
+                    <div className="w-20 text-sm text-foreground-secondary">{c}</div>
+                    <div className="flex-1 h-2 bg-background-secondary rounded-full overflow-hidden">
+                      <div className="h-full bg-brand-deep rounded-full" style={{ width: `${totalCommission > 0 ? (cropTotal / totalCommission) * 100 : 0}%` }} />
+                    </div>
+                    <div className="w-20 text-right font-mono text-sm text-foreground">₹{cropTotal.toLocaleString()}</div>
+                  </div>
+                );
+              })}
+              {settlements.length === 0 && <Empty text="No commission earned yet." />}
+            </div>
+          </Panel>
+        </div>
+      )}
 
-          {tab === 'history' && (
-            <div className="mt-5 space-y-3">
-              {settlements.filter((s) => s.status === 'PAID').map((s: any) => (
-                <div key={s.id} className="rounded-2xl border border-border bg-white p-4 flex items-center gap-4">
-                  <div className="w-10 h-10 rounded-full bg-green-100 flex items-center justify-center">
-                    <Check className="w-5 h-5 text-green-600" />
-                  </div>
-                  <div className="flex-1">
-                    <div className="font-semibold text-foreground">{s.farmer?.name}</div>
-                    <div className="text-xs text-foreground-secondary">{s.cropName} · {s.quantity} KG · ₹{s.amount?.toLocaleString()}</div>
-                  </div>
-                  <div className="text-right">
-                    <StatusBadge status={s.status} />
-                    <div className="text-[10px] text-foreground-muted mt-0.5">{s.paidAt ? new Date(s.paidAt).toLocaleDateString() : ''}</div>
-                  </div>
+      {tab === 'history' && (
+        <div className="mt-5 space-y-3">
+          {settlements.filter((s) => s.status === 'PAID').length === 0 ? <Empty text="No payouts made yet." />
+            : settlements.filter((s) => s.status === 'PAID').map((s: any) => (
+              <div key={s.id} className="rounded-2xl border border-border bg-white p-4 flex items-center gap-4">
+                <div className="w-10 h-10 rounded-full bg-green-100 flex items-center justify-center">
+                  <Check className="w-5 h-5 text-green-600" />
                 </div>
-              ))}
-            </div>
-          )}
-        </>
+                <div className="flex-1">
+                  <div className="font-semibold text-foreground">{s.farmer?.name}</div>
+                  <div className="text-xs text-foreground-secondary">{s.cropName} · {s.quantity} KG · ₹{s.amount?.toLocaleString()}</div>
+                </div>
+                <div className="text-right">
+                  <StatusBadge status={s.status} />
+                  <div className="text-[10px] text-foreground-muted mt-0.5">{s.paidAt ? new Date(s.paidAt).toLocaleDateString() : ''}</div>
+                </div>
+              </div>
+            ))}
+        </div>
       )}
     </DashboardLayout>
   );
@@ -2816,7 +3041,7 @@ const AdminUsersPage: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-border/60">
               {users.length === 0 ? <tr><td colSpan={5} className="py-6 text-center text-foreground-secondary">No users found.</td></tr>
-               : users.map((u: any) => (
+                : users.map((u: any) => (
                   <tr key={u.id}>
                     <td className="py-3 px-4 font-medium text-foreground">{u.name}</td>
                     <td className="py-3 px-4 text-foreground-secondary">{u.email}</td>
@@ -2841,47 +3066,62 @@ const AdminUsersPage: React.FC = () => {
 
 // ====================== ADMIN FARMERS PAGE ======================
 const AdminFarmersPage: React.FC = () => {
-  const [users, setUsers] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const { version } = useSystem();
 
-  useEffect(() => {
-    (async () => {
-      await new Promise((r) => setTimeout(r, 400));
-      setData({ totalFarmers: MOCK_FPO_FARMERS.length, totalInventory: MOCK_FPO_INVENTORY.reduce((s, i) => s + i.available + i.reserved + i.sold, 0), activeOrders: 3, totalRevenue: 458000, inventoryByCrop: MOCK_FPO_INVENTORY.map((i) => ({ cropName: i.cropName, available: i.available })) });
-      setLoading(false);
-    })();
-  }, []);
+  // Read the real roster from the shared store so a farmer who registers or
+  // updates their profile shows up here without a reload.
+  const users = useMemo(
+    () =>
+      db.users
+        .filter((u) => u.role === 'FARMER')
+        .map((u) => {
+          const profile = db.farmers.find((f) => f.userId === u.id);
+          const membership = db.fpoFarmers.find((m) => m.farmerId === profile?.id);
+          const fpo = membership ? db.fpos.find((o) => o.id === membership.fpoId) : undefined;
+          return {
+            id: u.id,
+            name: u.name,
+            email: u.email,
+            status: u.status,
+            createdAt: u.createdAt,
+            village: profile?.village ?? '—',
+            district: profile?.district ?? '—',
+            fpo: fpo?.name ?? 'Independent',
+            verification: profile?.verificationStatus ?? 'PENDING',
+          };
+        }),
+    [version]
+  );
 
   return (
     <DashboardLayout role="admin">
       <h1 className="font-display font-bold text-2xl text-foreground">Farmers</h1>
       <p className="text-foreground-secondary text-sm">All registered farmers on the platform.</p>
 
-      {loading && <Loading />}
-      {error && <ErrorState message={error} />}
-      {!loading && !error && (
-        <div className="mt-5 rounded-2xl border border-border overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
-                <th className="py-3 px-4">Name</th><th className="py-3 px-4">Email</th><th className="py-3 px-4">Status</th><th className="py-3 px-4">Joined</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60">
-              {users.length === 0 ? <tr><td colSpan={4} className="py-6 text-center text-foreground-secondary">No farmers.</td></tr>
-               : users.map((u: any) => (
-                  <tr key={u.id}>
-                    <td className="py-3 px-4 font-medium text-foreground">{u.name}</td>
-                    <td className="py-3 px-4 text-foreground-secondary">{u.email}</td>
-                    <td className="py-3 px-4"><StatusBadge status={u.status} /></td>
-                    <td className="py-3 px-4 text-foreground-muted text-xs">{new Date(u.createdAt).toLocaleDateString()}</td>
-                  </tr>
-                ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      <div className="mt-5 rounded-2xl border border-border overflow-hidden">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
+              <th className="py-3 px-4">Name</th><th className="py-3 px-4">Email</th>
+              <th className="py-3 px-4">Location</th><th className="py-3 px-4">FPO</th>
+              <th className="py-3 px-4">Status</th><th className="py-3 px-4">Joined</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border/60">
+            {users.length === 0 ? <tr><td colSpan={6} className="py-6 text-center text-foreground-secondary">No farmers.</td></tr>
+              : users.map((u) => (
+                <tr key={u.id}>
+                  <td className="py-3 px-4 font-medium text-foreground">{u.name}</td>
+                  <td className="py-3 px-4 text-foreground-secondary">{u.email}</td>
+                  <td className="py-3 px-4 text-foreground-secondary">{u.village}, {u.district}</td>
+                  <td className="py-3 px-4 text-foreground-secondary">{u.fpo}</td>
+                  <td className="py-3 px-4"><StatusBadge status={u.verification} /></td>
+                  <td className="py-3 px-4 text-foreground-muted text-xs">{new Date(u.createdAt).toLocaleDateString()}</td>
+                </tr>
+              ))}
+          </tbody>
+        </table>
+      </div>
     </DashboardLayout>
   );
 };
@@ -2917,7 +3157,7 @@ const AdminOrdersPage: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-border/60">
               {orders.length === 0 ? <tr><td colSpan={5} className="py-6 text-center text-foreground-secondary">No orders.</td></tr>
-               : orders.map((o: any) => (
+                : orders.map((o: any) => (
                   <tr key={o.id}>
                     <td className="py-3 px-4 font-mono font-semibold text-brand-deep">{o.id}</td>
                     <td className="py-3 px-4 text-foreground">{o.buyer?.name || o.buyerId}</td>
@@ -2965,7 +3205,7 @@ const AdminPaymentsPage: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-border/60">
               {payments.length === 0 ? <tr><td colSpan={5} className="py-6 text-center text-foreground-secondary">No payments.</td></tr>
-               : payments.map((p: any) => (
+                : payments.map((p: any) => (
                   <tr key={p.id}>
                     <td className="py-3 px-4 font-mono text-xs">{p.gatewayTxnId || p.id}</td>
                     <td className="py-3 px-4 font-mono text-xs">{p.orderId}</td>
@@ -3014,7 +3254,7 @@ const AdminVerificationPage: React.FC = () => {
       {!loading && !error && (
         <div className="space-y-3 mt-5">
           {pending.length === 0 ? <Empty text="No pending verifications." />
-           : pending.map((f: any) => (
+            : pending.map((f: any) => (
               <div key={f.id} className="rounded-2xl border border-amber-200 bg-amber-50/30 p-5">
                 <div className="flex items-start justify-between">
                   <div>
@@ -3037,20 +3277,40 @@ const AdminVerificationPage: React.FC = () => {
 
 // ====================== BUYER TRACEABILITY PAGE ======================
 const BuyerTraceabilityPage: React.FC = () => {
+  const { version } = useSystem();
   const [code, setCode] = useState('');
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  // Batches come from the shared store, so anything the buyer actually ordered
+  // is verifiable here.
+  const recentBatches = useMemo(
+    () => db.traceBatches.map((b: any) => ({ ...b, events: db.traceEvents.filter((e) => e.batchId === b.id) })),
+    [version]
+  );
 
   const doLookup = async () => {
     if (!code.trim()) return;
     setLoading(true);
     setError('');
     setData(null);
-    await new Promise((r) => setTimeout(r, 600));
-    const found = MOCK_TRACE_BATCHES.find((b) => b.batchCode === code.trim());
-    if (!found) { setError('Batch not found. Please check the code and try again.'); setLoading(false); return; }
-    setData(found);
+    const needle = code.trim().toLowerCase();
+    const batch = db.traceBatches.find(
+      (b) => b.batchCode.toLowerCase() === needle || b.id.toLowerCase() === needle
+    );
+    if (!batch) { setError('Batch not found. Please check the code and try again.'); setLoading(false); return; }
+    const produce = db.produce.find((p) => p.id === batch.produceId);
+    const quality = batch.qualityId ? db.quality.find((q) => q.id === batch.qualityId) : undefined;
+    setData({
+      ...batch,
+      cropName: produce?.cropName ?? 'Produce',
+      qualityGrade: quality?.grade ?? produce?.qualityGrade ?? 'N/A',
+      farmerName: resolveSellerName(batch.farmerId, 'FARMER'),
+      events: db.traceEvents
+        .filter((e: any) => e.batchId === batch.id)
+        .sort((a: any, b: any) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()),
+    });
     setLoading(false);
   };
 
@@ -3073,7 +3333,8 @@ const BuyerTraceabilityPage: React.FC = () => {
               <div className="text-[11px] font-mono uppercase text-brand-primary font-bold">Batch Code</div>
               <div className="font-mono text-lg text-foreground">{data.batchCode}</div>
               <div className="mt-2 text-sm text-foreground-secondary">Crop: {data.cropName}</div>
-              <div className="text-sm text-foreground-secondary">Origin: {data.origin || 'Farm'}</div>
+              <div className="text-sm text-foreground-secondary">Farmer: {data.farmerName}</div>
+              <div className="text-sm text-foreground-secondary">Route: {data.origin || 'Farm'} → {data.destination || '—'}</div>
               <div className="text-sm text-foreground-secondary">Harvest: {data.harvestDate ? new Date(data.harvestDate).toLocaleDateString() : 'N/A'}</div>
               <div className="text-sm text-foreground-secondary">Quality: <span className="font-bold">Grade {data.qualityGrade || 'N/A'}</span></div>
             </div>
@@ -3096,6 +3357,26 @@ const BuyerTraceabilityPage: React.FC = () => {
           </div>
         )}
       </Panel>
+
+      <Panel title="Your Tracked Batches" className="mt-5">
+        <div className="space-y-2">
+          {recentBatches.length === 0 ? <Empty text="No traceability batches recorded yet." />
+            : recentBatches.slice(0, 12).map((b: any) => (
+              <button key={b.id} onClick={() => { setCode(b.batchCode); }}
+                className="w-full flex items-center justify-between gap-3 rounded-xl border border-border bg-white px-4 py-3 text-left hover:border-brand-fresh transition-colors">
+                <div>
+                  <div className="font-mono text-xs text-brand-deep">{b.batchCode}</div>
+                  <div className="text-sm text-foreground mt-0.5">
+                    {db.produce.find((p) => p.id === b.produceId)?.cropName ?? 'Produce'} · {b.origin} → {b.destination}
+                  </div>
+                </div>
+                <div className="text-right text-[11px] text-foreground-muted shrink-0">
+                  {b.events.length} events
+                </div>
+              </button>
+            ))}
+        </div>
+      </Panel>
     </DashboardLayout>
   );
 };
@@ -3104,26 +3385,54 @@ const BuyerTraceabilityPage: React.FC = () => {
 const BuyerMarketPricesPage: React.FC = () => {
   const [commodity, setCommodity] = useState('Tomato');
   const [state, setState] = useState('All');
-  const [prices, setPrices] = useState<any[]>([]);
-  const [stats, setStats] = useState<any>(null);
-  const [commodities, setCommodities] = useState<string[]>([]);
-  const [states, setStates] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const { version } = useSystem();
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    await new Promise((r) => setTimeout(r, 400));
-    const filtered = MOCK_MANDI_PRICES.filter((m) => (commodity === 'All' || m.commodity === commodity) && (state === 'All' || m.state === state));
-    setPrices(filtered);
-    setStats({ avgPrice: Math.round(filtered.reduce((s, m) => s + m.modalPrice, 0) / Math.max(1, filtered.length)), trendingUp: filtered.filter((m) => m.change > 0).length, trendingDown: filtered.filter((m) => m.change < 0).length, highDemand: filtered.filter((m) => m.demand === 'high').length });
-    setCommodities([...new Set(MOCK_MANDI_PRICES.map((m) => m.commodity))]);
-    setStates([...new Set(MOCK_MANDI_PRICES.map((m) => m.state))]);
-    setLoading(false);
-  }, [commodity, state]);
+  // Prices come from the seeded mandi feed. The seed stores one modal price per
+  // crop/mandi/day, so the min/max band and day change are derived here from
+  // that modal price plus the previous record for the same crop and mandi.
+  const allPrices = useMemo(() => {
+    const rows = [...db.marketPrices].sort((a, b) => a.date.localeCompare(b.date) || a.mandi.localeCompare(b.mandi));
+    const lastByKey = new Map<string, number>();
+    return rows.map((m) => {
+      const key = `${m.crop}|${m.mandi}`;
+      const prev = lastByKey.get(key);
+      lastByKey.set(key, m.price);
+      const change = prev ? Math.round(((m.price - prev) / prev) * 1000) / 10 : 0;
+      return {
+        id: m.id,
+        commodity: m.crop,
+        variety: m.region,
+        state: m.region,
+        district: m.region,
+        market: m.mandi,
+        minPrice: Math.round(m.price * 0.95),
+        maxPrice: Math.round(m.price * 1.05),
+        modalPrice: m.price,
+        change,
+        demand: change >= 2 ? 'high' : change <= -2 ? 'low' : 'medium',
+        date: m.date,
+      };
+    });
+  }, [version]);
 
-  useEffect(() => { load(); }, [load]);
+  const commodities = useMemo(() => [...new Set(allPrices.map((m) => m.commodity))].sort(), [allPrices]);
+  const states = useMemo(() => [...new Set(allPrices.map((m) => m.state))].sort(), [allPrices]);
+
+  // Keep the selected commodity valid even if the seed does not contain it.
+  const activeCommodity = commodities.includes(commodity) ? commodity : commodities[0] ?? 'All';
+  const activeState = state === 'All' || states.includes(state) ? state : 'All';
+
+  const prices = useMemo(
+    () => allPrices.filter((m) => (activeCommodity === 'All' || m.commodity === activeCommodity) && (activeState === 'All' || m.state === activeState)),
+    [allPrices, activeCommodity, activeState]
+  );
+
+  const stats = useMemo(() => ({
+    avgPrice: prices.length ? Math.round(prices.reduce((s, m) => s + m.modalPrice, 0) / prices.length) : 0,
+    trendingUp: prices.filter((m) => m.change > 0).length,
+    trendingDown: prices.filter((m) => m.change < 0).length,
+    highDemand: prices.filter((m) => m.demand === 'high').length,
+  }), [prices]);
 
   return (
     <DashboardLayout role="buyer">
@@ -3156,21 +3465,18 @@ const BuyerMarketPricesPage: React.FC = () => {
       )}
 
       <div className="flex gap-3 mt-4 flex-wrap">
-        <select value={commodity} onChange={(e) => setCommodity(e.target.value)} className="h-10 px-3 rounded-full border border-border bg-white text-sm">
+        <select value={activeCommodity} onChange={(e) => setCommodity(e.target.value)} className="h-10 px-3 rounded-full border border-border bg-white text-sm">
           <option value="All">All Commodities</option>
           {commodities.map((c) => <option key={c} value={c}>{c}</option>)}
         </select>
-        <select value={state} onChange={(e) => setState(e.target.value)} className="h-10 px-3 rounded-full border border-border bg-white text-sm">
+        <select value={activeState} onChange={(e) => setState(e.target.value)} className="h-10 px-3 rounded-full border border-border bg-white text-sm">
           <option value="All">All States</option>
           {states.map((s) => <option key={s} value={s}>{s}</option>)}
         </select>
       </div>
 
-      {loading && <Loading />}
-      {error && <ErrorState message={error} onRetry={load} />}
-      {!loading && !error && (
-        <div className="mt-5 rounded-2xl border border-border overflow-hidden">
-          <table className="w-full text-sm">
+      <div className="mt-5 rounded-2xl border border-border overflow-hidden">
+        <table className="w-full text-sm">
             <thead>
               <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
                 <th className="py-3 px-4">Commodity</th>
@@ -3183,36 +3489,35 @@ const BuyerMarketPricesPage: React.FC = () => {
                 <th className="py-3 px-4">Demand</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-border/60">
-              {prices.length === 0 ? <tr><td colSpan={8} className="py-8 text-center text-foreground-secondary">No price data available for selected filters.</td></tr>
-               : prices.map((m: any, i: number) => (
-                  <tr key={i} className="hover:bg-background-secondary/30 transition-colors">
-                    <td className="py-3 px-4">
-                      <div className="font-semibold text-foreground">{m.commodity}</div>
-                      <div className="text-[10px] text-foreground-muted">{m.variety}</div>
-                    </td>
-                    <td className="py-3 px-4 text-foreground-secondary">{m.state}<br/><span className="text-[10px]">{m.district}</span></td>
-                    <td className="py-3 px-4 font-medium">{m.market}</td>
-                    <td className="py-3 px-4 font-mono">₹{m.minPrice?.toLocaleString()}</td>
-                    <td className="py-3 px-4 font-mono">₹{m.maxPrice?.toLocaleString()}</td>
-                    <td className="py-3 px-4 font-mono font-bold text-brand-deep">₹{m.modalPrice?.toLocaleString()}</td>
-                    <td className="py-3 px-4">
-                      <span className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[11px] font-semibold ${m.change >= 0 ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-600'}`}>
-                        {m.change >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
-                        {m.change >= 0 ? '+' : ''}{m.change}%
-                      </span>
-                    </td>
-                    <td className="py-3 px-4">
-                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${m.demand === 'high' ? 'bg-amber-50 text-amber-700' : m.demand === 'medium' ? 'bg-blue-50 text-blue-600' : 'bg-gray-50 text-gray-600'}`}>
-                        {m.demand?.toUpperCase()}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+          <tbody className="divide-y divide-border/60">
+            {prices.length === 0 ? <tr><td colSpan={8} className="py-8 text-center text-foreground-secondary">No price data available for selected filters.</td></tr>
+              : prices.map((m: any) => (
+                <tr key={m.id} className="hover:bg-background-secondary/30 transition-colors">
+                  <td className="py-3 px-4">
+                    <div className="font-semibold text-foreground">{m.commodity}</div>
+                    <div className="text-[10px] text-foreground-muted">{m.date}</div>
+                  </td>
+                  <td className="py-3 px-4 text-foreground-secondary">{m.state}</td>
+                  <td className="py-3 px-4 font-medium">{m.market}</td>
+                  <td className="py-3 px-4 font-mono">₹{m.minPrice.toLocaleString()}</td>
+                  <td className="py-3 px-4 font-mono">₹{m.maxPrice.toLocaleString()}</td>
+                  <td className="py-3 px-4 font-mono font-bold text-brand-deep">₹{m.modalPrice.toLocaleString()}</td>
+                  <td className="py-3 px-4">
+                    <span className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[11px] font-semibold ${m.change >= 0 ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-600'}`}>
+                      {m.change >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
+                      {m.change >= 0 ? '+' : ''}{m.change}%
+                    </span>
+                  </td>
+                  <td className="py-3 px-4">
+                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${m.demand === 'high' ? 'bg-amber-50 text-amber-700' : m.demand === 'medium' ? 'bg-blue-50 text-blue-600' : 'bg-gray-50 text-gray-600'}`}>
+                      {m.demand.toUpperCase()}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+          </tbody>
+        </table>
+      </div>
     </DashboardLayout>
   );
 };
@@ -3266,69 +3571,113 @@ const FpoAnalyticsPage: React.FC = () => {
 
 // ====================== FPO BUYERS PAGE ======================
 const FpoBuyersPage: React.FC = () => {
-  const [orders, setOrders] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { version } = useSystem();
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    (async () => {
-      await new Promise((r) => setTimeout(r, 400));
-      setOrders(MOCK_FPO_ORDERS);
-      setLoading(false);
-    })();
-  }, []);
+  // Buyers the FPO actually trades with, derived from the shared order book so
+  // a new buyer order shows up here without a reload.
+  const orders = useMemo(
+    () => fpoOrderScope(getActorIds('FPO').fpoId).map(decorateOrder),
+    [version]
+  );
+
+  const byBuyer = useMemo(() => {
+    const map = new Map<string, { buyerId: string; name: string; orders: number; value: number; lastOrder: string }>();
+    orders.forEach((o: any) => {
+      const cur = map.get(o.buyerId) ?? { buyerId: o.buyerId, name: o.buyer?.name ?? o.buyerId, orders: 0, value: 0, lastOrder: o.createdAt };
+      cur.orders += 1;
+      cur.value += o.totalAmount ?? 0;
+      if (new Date(o.createdAt) > new Date(cur.lastOrder)) cur.lastOrder = o.createdAt;
+      map.set(o.buyerId, cur);
+    });
+    return [...map.values()].sort((a, b) => b.value - a.value);
+  }, [orders]);
 
   return (
     <DashboardLayout role="fpo">
       <h1 className="font-display font-bold text-2xl text-foreground">Buyers</h1>
       <p className="text-foreground-secondary text-sm">Buyer orders received and their status.</p>
 
-      {loading && <Loading />}
-      {error && <ErrorState message={error} />}
-      {!loading && !error && (
-        <div className="mt-5 rounded-2xl border border-border overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
-                <th className="py-3 px-4">Buyer</th><th className="py-3 px-4">Order ID</th><th className="py-3 px-4">Amount</th><th className="py-3 px-4">Status</th><th className="py-3 px-4">Date</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60">
-              {orders.length === 0 ? <tr><td colSpan={5} className="py-6 text-center text-foreground-secondary">No buyer orders yet.</td></tr>
-               : orders.map((o: any) => (
-                  <tr key={o.id}>
-                    <td className="py-3 px-4 font-medium text-foreground">{o.buyer?.name || o.buyerId}</td>
-                    <td className="py-3 px-4 font-mono text-xs text-brand-deep">{o.id}</td>
-                    <td className="py-3 px-4 font-mono">₹{o.totalAmount?.toLocaleString()}</td>
-                    <td className="py-3 px-4"><StatusBadge status={o.status} /></td>
-                    <td className="py-3 px-4 text-foreground-muted text-xs">{new Date(o.createdAt).toLocaleDateString()}</td>
-                  </tr>
-                ))}
-            </tbody>
-          </table>
+      {error && <ErrorState message={error} onRetry={() => setError('')} />}
+
+      <div className="mt-5 rounded-2xl border border-border overflow-hidden">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
+              <th className="py-3 px-4">Buyer</th><th className="py-3 px-4">Orders</th><th className="py-3 px-4">Total Value</th><th className="py-3 px-4">Last Order</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border/60">
+            {byBuyer.length === 0 ? <tr><td colSpan={4} className="py-6 text-center text-foreground-secondary">No buyers yet. Orders placed on your marketplace listings appear here.</td></tr>
+              : byBuyer.map((b) => (
+                <tr key={b.buyerId}>
+                  <td className="py-3 px-4 font-medium text-foreground">{b.name}</td>
+                  <td className="py-3 px-4 font-mono">{b.orders}</td>
+                  <td className="py-3 px-4 font-mono text-brand-deep font-semibold">₹{b.value.toLocaleString()}</td>
+                  <td className="py-3 px-4 text-foreground-muted text-xs">{new Date(b.lastOrder).toLocaleDateString()}</td>
+                </tr>
+              ))}
+          </tbody>
+        </table>
+      </div>
+
+      <Panel title="Recent Buyer Orders" className="mt-5">
+        <div className="space-y-2">
+          {orders.length === 0 ? <Empty text="No buyer orders yet." />
+            : orders.slice(0, 10).map((o: any) => (
+              <div key={o.id} className="flex items-center justify-between gap-3 rounded-xl border border-border bg-white px-4 py-3">
+                <div>
+                  <div className="font-mono text-xs text-brand-deep">{o.id}</div>
+                  <div className="text-sm text-foreground mt-0.5">{o.buyer?.name || o.buyerId}</div>
+                </div>
+                <div className="text-right">
+                  <div className="font-mono text-sm font-semibold text-foreground">₹{o.totalAmount?.toLocaleString()}</div>
+                  <div className="mt-0.5"><StatusBadge status={o.status} /></div>
+                </div>
+              </div>
+            ))}
         </div>
-      )}
+      </Panel>
     </DashboardLayout>
   );
 };
 
 // ====================== FPO LOGISTICS PAGE ======================
 const FpoLogisticsPage: React.FC = () => {
-  const [orders, setOrders] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const ds = useDataService();
+  const { version } = useSystem();
   const [error, setError] = useState('');
+  const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [tab, setTab] = useState<'active' | 'delivered' | 'partners'>('active');
-  const [selectedOrder, setSelectedOrder] = useState<any>(null);
 
-  useEffect(() => {
-    (async () => {
-      await new Promise((r) => setTimeout(r, 400));
-      setOrders(MOCK_FPO_ORDERS);
-      setLoading(false);
-    })();
-  }, []);
+  // Shipments are the FPO's real orders, read straight from the shared store so
+  // this page tracks the same records as the FPO orders page. Tracking records
+  // are attached here so the timeline and ETA reflect what was actually booked.
+  const orders = useMemo(
+    () =>
+      fpoOrderScope(getActorIds('FPO').fpoId)
+        .map(decorateOrder)
+        .map((o) => {
+          const shipment = db.shipments.find((s) => s.orderId === o.id);
+          return {
+            ...o,
+            shipment,
+            eta: shipment?.estimatedDelivery ?? o.deliveredAt ?? '',
+            carrier: shipment?.pickupLocation ? 'Assigned partner' : '',
+          };
+        }),
+    [version]
+  );
 
-  const activeShipments = orders.filter((o: any) => ['SHIPPED', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'PROCESSING', 'PACKED'].includes(o.status));
+  const advance = async (id: string, status: 'SHIPPED' | 'DELIVERED') => {
+    setActionLoading(id);
+    setError('');
+    const res: any = await ds.updateOrderStatus(id, status);
+    if (!res || res.error) setError(res?.error ?? 'Could not update the shipment.');
+    setActionLoading(null);
+  };
+
+  const activeShipments = orders.filter((o: any) => ['CONFIRMED', 'PROCESSING', 'PACKED', 'SHIPPED', 'IN_TRANSIT', 'OUT_FOR_DELIVERY'].includes(o.status));
   const deliveredOrders = orders.filter((o: any) => ['DELIVERED', 'COMPLETED'].includes(o.status));
   const transportPartners = [
     { name: 'AgriFresh Transport', phone: '+91 98765 43210', vehicles: 12, rating: 4.7 },
@@ -3336,10 +3685,13 @@ const FpoLogisticsPage: React.FC = () => {
     { name: 'FastHaul Cargo', phone: '+91 76543 21098', vehicles: 15, rating: 4.5 },
   ];
 
+  // ETA comes from the shipment record when one exists; otherwise it is derived
+  // deterministically from the order id so it stays stable across re-renders.
   const getETA = (order: any) => {
-    const days = Math.floor(Math.random() * 3) + 1;
+    if (order.eta) return new Date(order.eta).toLocaleDateString();
+    const hash = order.id.split('').reduce((a: number, c: string) => a + c.charCodeAt(0), 0);
     const d = new Date();
-    d.setDate(d.getDate() + days);
+    d.setDate(d.getDate() + (hash % 3) + 1);
     return d.toLocaleDateString();
   };
 
@@ -3379,105 +3731,105 @@ const FpoLogisticsPage: React.FC = () => {
         ))}
       </div>
 
-      {loading && <Loading />}
-      {error && <ErrorState message={error} />}
+      {error && <ErrorState message={error} onRetry={() => setError('')} />}
 
-      {!loading && !error && (
-        <>
-          {tab === 'active' && (
-            <div className="mt-5 space-y-4">
-              {activeShipments.length === 0 ? <Empty text="No active shipments." />
-               : activeShipments.map((o: any) => {
-                  const timeline = getTimeline(o);
-                  return (
-                    <div key={o.id} className="rounded-2xl border border-border bg-white p-4">
-                      <div className="flex items-start justify-between">
-                        <div className="flex-1">
-                          <div className="font-mono text-sm text-brand-deep font-semibold">{o.id}</div>
-                          <div className="text-sm text-foreground mt-0.5">{o.items?.map((it: any) => `${it.quantity} KG ${it.produce?.cropName || ''}`).join(', ')}</div>
-                          <div className="text-xs text-foreground-muted mt-0.5">{o.deliveryLocation || 'Delivery location'}</div>
-                        </div>
-                        <div className="text-right">
-                          <StatusBadge status={o.shipment?.status || o.status} />
-                          <div className="text-xs text-foreground-muted mt-1">ETA: {getETA(o)}</div>
-                        </div>
-                      </div>
-                      <div className="mt-3">
-                        <div className="flex items-center gap-1">
-                          {timeline.map((step, i) => (
-                            <React.Fragment key={step.step}>
-                              <div className={`flex flex-col items-center ${i > 0 ? 'ml-1' : ''}`}>
-                                <div className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold ${step.done ? 'bg-brand-fresh text-white' : 'bg-border text-foreground-muted'}`}>
-                                  {step.done ? '✓' : i + 1}
-                                </div>
-                                <div className="text-[9px] text-foreground-muted mt-0.5 text-center leading-tight">{step.step}</div>
-                              </div>
-                              {i < timeline.length - 1 && <div className={`flex-1 h-0.5 mt-[-12px] ${timeline[i + 1].done ? 'bg-brand-fresh' : 'bg-border'}`} style={{ minWidth: 8 }} />}
-                            </React.Fragment>
-                          ))}
-                        </div>
-                      </div>
-                      {o.shipment?.partner && (
-                        <div className="mt-2 flex items-center gap-2 p-2 rounded-lg bg-background-secondary/50">
-                          <Truck className="w-3.5 h-3.5 text-foreground-muted" />
-                          <span className="text-xs text-foreground-secondary">{o.shipment.partner}</span>
-                          <span className="text-xs text-foreground-muted ml-auto">{o.shipment.vehicleNo || 'TN 01 AB 1234'}</span>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-            </div>
-          )}
-
-          {tab === 'delivered' && (
-            <div className="mt-5 space-y-3">
-              {deliveredOrders.length === 0 ? <Empty text="No delivered orders yet." />
-               : deliveredOrders.slice(0, 10).map((o: any) => (
-                  <div key={o.id} className="rounded-2xl border border-border bg-white p-4 flex items-center gap-4">
-                    <div className="w-10 h-10 rounded-full bg-green-100 flex items-center justify-center">
-                      <Check className="w-5 h-5 text-green-600" />
-                    </div>
+      {tab === 'active' && (
+        <div className="mt-5 space-y-4">
+          {activeShipments.length === 0 ? <Empty text="No active shipments." />
+            : activeShipments.map((o: any) => {
+              const timeline = getTimeline(o);
+              return (
+                <div key={o.id} className="rounded-2xl border border-border bg-white p-4">
+                  <div className="flex items-start justify-between">
                     <div className="flex-1">
-                      <div className="font-mono text-sm text-brand-deep">{o.id}</div>
-                      <div className="text-xs text-foreground-secondary">{o.items?.map((it: any) => `${it.quantity} KG ${it.produce?.cropName}`).join(', ')}</div>
+                      <div className="font-mono text-sm text-brand-deep font-semibold">{o.id}</div>
+                      <div className="text-sm text-foreground mt-0.5">{o.items?.map((it: any) => `${it.quantity} KG ${it.produce?.cropName || ''}`).join(', ')}</div>
+                      <div className="text-xs text-foreground-muted mt-0.5">{o.deliveryLocation || 'Delivery location'} · Buyer: {o.buyer?.name || 'N/A'}</div>
                     </div>
                     <div className="text-right">
                       <StatusBadge status={o.status} />
-                      <div className="text-[10px] text-foreground-muted mt-0.5">{o.deliveredAt ? new Date(o.deliveredAt).toLocaleDateString() : new Date(o.updatedAt).toLocaleDateString()}</div>
+                      <div className="text-xs text-foreground-muted mt-1">ETA: {getETA(o)}</div>
                     </div>
                   </div>
-                ))}
-            </div>
-          )}
-
-          {tab === 'partners' && (
-            <div className="mt-5 grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {transportPartners.map((p: any) => (
-                <div key={p.name} className="rounded-2xl border border-border bg-white p-4">
-                  <div className="flex items-start justify-between">
-                    <div className="w-10 h-10 rounded-full bg-brand-subtle flex items-center justify-center">
-                      <Truck className="w-5 h-5 text-brand-deep" />
-                    </div>
-                    <span className="px-2 py-0.5 rounded-full bg-green-50 text-green-700 text-[11px] font-semibold">Active</span>
-                  </div>
-                  <div className="font-semibold text-foreground mt-3">{p.name}</div>
-                  <div className="text-xs text-foreground-secondary mt-0.5">{p.vehicles} vehicles</div>
-                  <div className="flex items-center gap-1 mt-2">
-                    <div className="flex items-center gap-0.5">
-                      {[1,2,3,4,5].map((s) => (
-                        <div key={s} className={`w-3 h-3 rounded-full ${s <= Math.round(p.rating) ? 'bg-brand-fresh' : 'bg-border'}`} />
+                  <div className="mt-3">
+                    <div className="flex items-center gap-1">
+                      {timeline.map((step, i) => (
+                        <React.Fragment key={step.step}>
+                          <div className={`flex flex-col items-center ${i > 0 ? 'ml-1' : ''}`}>
+                            <div className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold ${step.done ? 'bg-brand-fresh text-white' : 'bg-border text-foreground-muted'}`}>
+                              {step.done ? '✓' : i + 1}
+                            </div>
+                            <div className="text-[9px] text-foreground-muted mt-0.5 text-center leading-tight">{step.step}</div>
+                          </div>
+                          {i < timeline.length - 1 && <div className={`flex-1 h-0.5 mt-[-12px] ${timeline[i + 1].done ? 'bg-brand-fresh' : 'bg-border'}`} style={{ minWidth: 8 }} />}
+                        </React.Fragment>
                       ))}
                     </div>
-                    <span className="text-[10px] text-foreground-muted">{p.rating}</span>
                   </div>
-                  <div className="text-xs text-foreground-muted mt-2">{p.phone}</div>
-                  <Button variant="lime" className="w-full mt-3 text-xs py-2"><Phone className="w-3 h-3" /> Contact</Button>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {['CONFIRMED', 'PROCESSING', 'PACKED'].includes(o.status) && (
+                      <Button variant="lime" onClick={() => advance(o.id, 'SHIPPED')} disabled={actionLoading === o.id} loading={actionLoading === o.id} className="text-xs py-1.5">
+                        <Truck className="w-3.5 h-3.5" /> Mark Shipped
+                      </Button>
+                    )}
+                    {['SHIPPED', 'IN_TRANSIT', 'OUT_FOR_DELIVERY'].includes(o.status) && (
+                      <Button onClick={() => advance(o.id, 'DELIVERED')} disabled={actionLoading === o.id} loading={actionLoading === o.id} className="text-xs py-1.5">
+                        <Check className="w-3.5 h-3.5" /> Mark Delivered
+                      </Button>
+                    )}
+                  </div>
                 </div>
-              ))}
+              );
+            })}
+        </div>
+      )}
+
+      {tab === 'delivered' && (
+        <div className="mt-5 space-y-3">
+          {deliveredOrders.length === 0 ? <Empty text="No delivered orders yet." />
+            : deliveredOrders.slice(0, 10).map((o: any) => (
+              <div key={o.id} className="rounded-2xl border border-border bg-white p-4 flex items-center gap-4">
+                <div className="w-10 h-10 rounded-full bg-green-100 flex items-center justify-center">
+                  <Check className="w-5 h-5 text-green-600" />
+                </div>
+                <div className="flex-1">
+                  <div className="font-mono text-sm text-brand-deep">{o.id}</div>
+                  <div className="text-xs text-foreground-secondary">{o.items?.map((it: any) => `${it.quantity} KG ${it.produce?.cropName}`).join(', ')}</div>
+                </div>
+                <div className="text-right">
+                  <StatusBadge status={o.status} />
+                  <div className="text-[10px] text-foreground-muted mt-0.5">{o.deliveredAt ? new Date(o.deliveredAt).toLocaleDateString() : ''}</div>
+                </div>
+              </div>
+            ))}
+        </div>
+      )}
+
+      {tab === 'partners' && (
+        <div className="mt-5 grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {transportPartners.map((p: any) => (
+            <div key={p.name} className="rounded-2xl border border-border bg-white p-4">
+              <div className="flex items-start justify-between">
+                <div className="w-10 h-10 rounded-full bg-brand-subtle flex items-center justify-center">
+                  <Truck className="w-5 h-5 text-brand-deep" />
+                </div>
+                <span className="px-2 py-0.5 rounded-full bg-green-50 text-green-700 text-[11px] font-semibold">Active</span>
+              </div>
+              <div className="font-semibold text-foreground mt-3">{p.name}</div>
+              <div className="text-xs text-foreground-secondary mt-0.5">{p.vehicles} vehicles</div>
+              <div className="flex items-center gap-1 mt-2">
+                <div className="flex items-center gap-0.5">
+                  {[1, 2, 3, 4, 5].map((s) => (
+                    <div key={s} className={`w-3 h-3 rounded-full ${s <= Math.round(p.rating) ? 'bg-brand-fresh' : 'bg-border'}`} />
+                  ))}
+                </div>
+                <span className="text-[10px] text-foreground-muted">{p.rating}</span>
+              </div>
+              <div className="text-xs text-foreground-muted mt-2">{p.phone}</div>
+              <Button variant="lime" className="w-full mt-3 text-xs py-2"><Phone className="w-3 h-3" /> Contact</Button>
             </div>
-          )}
-        </>
+          ))}
+        </div>
       )}
     </DashboardLayout>
   );
@@ -3485,33 +3837,57 @@ const FpoLogisticsPage: React.FC = () => {
 
 // ====================== FPO PROCUREMENT PAGE ======================
 const FpoProcurementPage: React.FC = () => {
-  const [farmers, setFarmers] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const { version } = useSystem();
   const [selectedFarmer, setSelectedFarmer] = useState<any>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [farmerCode, setFarmerCode] = useState('');
-  const [adding, setAdding] = useState(false);
+  const [notice, setNotice] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    await new Promise((r) => setTimeout(r, 400));
-    setFarmers(MOCK_FPO_FARMERS);
-    setLoading(false);
-  }, []);
+  const fpoId = getActorIds('FPO').fpoId;
 
-  useEffect(() => { load(); }, [load]);
+  // Procurement works off the same membership roster as the Farmers page, with
+  // each member's live listings attached so collection can be planned.
+  const farmers = useMemo(() => {
+    if (!fpoId) return [] as any[];
+    return db.fpoFarmers
+      .filter((m) => m.fpoId === fpoId)
+      .map((m) => db.farmers.find((f) => f.id === m.farmerId))
+      .filter(Boolean)
+      .map((profile: any) => {
+        const produce = db.produce.filter((p) => p.farmerId === profile.id && p.status === 'ACTIVE');
+        return {
+          id: profile.id,
+          code: profile.code,
+          name: db.users.find((u) => u.id === profile.userId)?.name ?? profile.code,
+          phone: db.users.find((u) => u.id === profile.userId)?.phone ?? '—',
+          village: profile.village,
+          district: profile.district,
+          produce,
+        };
+      });
+  }, [fpoId, version]);
 
-  const addFarmer = async () => {
-    if (!farmerCode.trim()) return;
-    setAdding(true);
-    await new Promise((r) => setTimeout(r, 400));
-    setAdding(false);
+  const addFarmer = () => {
+    const code = farmerCode.trim();
+    if (!code) return;
+    const profile = db.farmers.find((f) => f.code.toLowerCase() === code.toLowerCase());
+    if (!profile) { setNotice(`No farmer found with code "${code}".`); return; }
+    if (db.fpoFarmers.some((m) => m.fpoId === fpoId && m.farmerId === profile.id)) {
+      setNotice(`${profile.code} is already in your network.`);
+      return;
+    }
+    db.fpoFarmers.push({ fpoId, farmerId: profile.id });
     setFarmerCode('');
     setShowAdd(false);
-    setFarmers((prev) => [...prev, { id: `FF${Date.now()}`, user: { name: `Farmer ${farmerCode}`, email: `${farmerCode}@example.com` }, village: 'Nashik', district: 'Nashik', produce: [] }]);
+    setNotice(`${profile.code} added to your procurement network.`);
+    emit();
   };
+
+  const topCrop = useMemo(() => {
+    const counts = new Map<string, number>();
+    farmers.forEach((f: any) => f.produce.forEach((p: any) => counts.set(p.cropName, (counts.get(p.cropName) ?? 0) + p.availableQuantity)));
+    return [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+  }, [farmers]);
 
   return (
     <DashboardLayout role="fpo">
@@ -3521,48 +3897,67 @@ const FpoProcurementPage: React.FC = () => {
       </div>
 
       <Panel title="AI Recommendations" className="mt-5">
-        <Recommendation text="Tomato demand is expected to rise by 18% in Nashik region. Consider reaching out to farmers with tomato crops for early procurement." />
+        <Recommendation text={topCrop
+          ? `Your network is holding ${topCrop[1]} KG of ${topCrop[0]}. Consider aggregating it now while the mandi price is favourable.`
+          : 'Add member farmers to start receiving procurement recommendations.'} />
       </Panel>
 
-      {loading && <Loading />}
-      {error && <ErrorState message={error} onRetry={load} />}
-      {!loading && !error && (
-        <div className="mt-5 rounded-2xl border border-border overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
-                <th className="py-3 px-4">Farmer</th><th className="py-3 px-4">Location</th><th className="py-3 px-4">Active Crops</th><th className="py-3 px-4">Listings</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60">
-              {farmers.length === 0 ? <tr><td colSpan={4} className="py-6 text-center text-foreground-secondary">No farmers in your network. Add farmers by their code.</td></tr>
-               : farmers.map((f: any) => (
-                  <tr key={f.id} className="cursor-pointer hover:bg-background-secondary/40" onClick={() => setSelectedFarmer(f)}>
-                    <td className="py-3 px-4 font-medium text-foreground">{f.user?.name || f.id}</td>
-                    <td className="py-3 px-4 text-foreground-secondary text-xs">{f.village || ''}, {f.district || ''}</td>
-                    <td className="py-3 px-4">
-                      <div className="flex flex-wrap gap-1">
-                        {(f.produce || []).slice(0, 2).map((p: any) => (
-                          <span key={p.id} className="px-2 py-0.5 rounded-full bg-brand-fresh/15 text-brand-primary text-[10px] font-bold">{p.cropName}</span>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="py-3 px-4 font-mono">{f.produce?.length || 0}</td>
-                  </tr>
-                ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      {notice && <p className="text-xs text-foreground-secondary mt-2">{notice}</p>}
+
+      <div className="mt-5 rounded-2xl border border-border overflow-hidden">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
+              <th className="py-3 px-4">Farmer</th><th className="py-3 px-4">Location</th><th className="py-3 px-4">Active Crops</th><th className="py-3 px-4">Listings</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border/60">
+            {farmers.length === 0 ? <tr><td colSpan={4} className="py-6 text-center text-foreground-secondary">No farmers in your network. Add farmers by their code.</td></tr>
+              : farmers.map((f: any) => (
+                <tr key={f.id} className="cursor-pointer hover:bg-background-secondary/40" onClick={() => setSelectedFarmer(f)}>
+                  <td className="py-3 px-4 font-medium text-foreground">{f.name} <span className="text-foreground-muted text-xs font-mono">({f.code})</span></td>
+                  <td className="py-3 px-4 text-foreground-secondary text-xs">{f.village}, {f.district}</td>
+                  <td className="py-3 px-4">
+                    <div className="flex flex-wrap gap-1">
+                      {f.produce.slice(0, 2).map((p: any) => (
+                        <span key={p.id} className="px-2 py-0.5 rounded-full bg-brand-fresh/15 text-brand-primary text-[10px] font-bold">{p.cropName}</span>
+                      ))}
+                      {f.produce.length === 0 && <span className="text-xs text-foreground-muted">No active listings</span>}
+                    </div>
+                  </td>
+                  <td className="py-3 px-4 font-mono">{f.produce.length}</td>
+                </tr>
+              ))}
+          </tbody>
+        </table>
+      </div>
+
+      <Modal open={!!selectedFarmer} onClose={() => setSelectedFarmer(null)} title={selectedFarmer ? `${selectedFarmer.name} (${selectedFarmer.code})` : ''}>
+        {selectedFarmer && (
+          <div className="space-y-3">
+            <div className="text-sm text-foreground-secondary">{selectedFarmer.village}, {selectedFarmer.district} · {selectedFarmer.phone}</div>
+            {selectedFarmer.produce.length === 0 ? <Empty text="This farmer has no active listings." />
+              : selectedFarmer.produce.map((p: any) => (
+                <div key={p.id} className="flex items-center justify-between rounded-xl border border-border bg-white px-4 py-3">
+                  <div>
+                    <div className="font-semibold text-foreground">{p.cropName}</div>
+                    <div className="text-xs text-foreground-secondary">{p.availableQuantity} KG available · Grade {p.qualityGrade ?? '—'}</div>
+                  </div>
+                  <div className="font-mono text-sm text-brand-deep">₹{p.expectedPrice}/kg</div>
+                </div>
+              ))}
+          </div>
+        )}
+      </Modal>
 
       <Modal open={showAdd} onClose={() => setShowAdd(false)} title="Add Farmer to Network">
         <div className="space-y-3">
           <p className="text-sm text-foreground-secondary">Enter the farmer's registration code to add them to your FPO network.</p>
           <Field label="Farmer Code">
-            <input value={farmerCode} onChange={(e) => setFarmerCode(e.target.value)} placeholder="e.g. FRM-001"
+            <input value={farmerCode} onChange={(e) => setFarmerCode(e.target.value)} placeholder="e.g. F102"
               className="w-full h-11 px-3 rounded-xl border border-border bg-white" />
           </Field>
-          <Button onClick={addFarmer} loading={adding} className="w-full" variant="lime">Add Farmer</Button>
+          <Button onClick={addFarmer} className="w-full" variant="lime">Add Farmer</Button>
         </div>
       </Modal>
     </DashboardLayout>
@@ -3600,7 +3995,7 @@ const AdminFposPage: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-border/60">
               {users.length === 0 ? <tr><td colSpan={4} className="py-6 text-center text-foreground-secondary">No FPOs registered.</td></tr>
-               : users.map((u: any) => (
+                : users.map((u: any) => (
                   <tr key={u.id}>
                     <td className="py-3 px-4 font-medium text-foreground">{u.name}</td>
                     <td className="py-3 px-4 text-foreground-secondary">{u.email}</td>
@@ -3647,7 +4042,7 @@ const AdminBuyersPage: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-border/60">
               {users.length === 0 ? <tr><td colSpan={4} className="py-6 text-center text-foreground-secondary">No buyers registered.</td></tr>
-               : users.map((u: any) => (
+                : users.map((u: any) => (
                   <tr key={u.id}>
                     <td className="py-3 px-4 font-medium text-foreground">{u.name}</td>
                     <td className="py-3 px-4 text-foreground-secondary">{u.email}</td>
@@ -3804,26 +4199,48 @@ const AdminReportsPage: React.FC = () => {
 
 // ====================== FPO PRODUCE PAGE ======================
 const FpoProducePage: React.FC = () => {
-  const [inventory, setInventory] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const { version } = useSystem();
   const [tab, setTab] = useState<'overview' | 'quality' | 'listings'>('overview');
-  const [listings, setListings] = useState<any[]>([]);
   const [showGradeModal, setShowGradeModal] = useState(false);
   const [selectedItem, setSelectedItem] = useState<any>(null);
   const [gradeForm, setGradeForm] = useState({ grade: '', notes: '' });
-  const [submitting, setSubmitting] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    await new Promise((r) => setTimeout(r, 400));
-    setInventory(MOCK_FPO_INVENTORY);
-    setListings(MOCK_MARKETPLACE_LISTINGS.filter((l) => l.fpoId));
-    setLoading(false);
-  }, []);
+  // Inventory, listings and quality certificates all come from the shared
+  // store, scoped to the acting FPO, so what this screen shows is exactly what
+  // the FPO's marketplace, dashboard and buyers see.
+  const fpoId = getActorIds('FPO').fpoId;
 
-  useEffect(() => { load(); }, [load]);
+  const inventory = useMemo(
+    () => (fpoId ? db.inventory.filter((i) => i.fpoId === fpoId) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [fpoId, version],
+  );
+
+  const listings = useMemo(
+    () => (fpoId ? db.produce.filter((p) => p.sellerType === 'FPO' && p.fpoId === fpoId) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [fpoId, version],
+  );
+
+  const saveGrade = () => {
+    if (!selectedItem || !gradeForm.grade) return;
+    const row = db.inventory.find((i) => i.fpoId === selectedItem.fpoId && i.cropId === selectedItem.cropId);
+    if (row) {
+      row.avgGrade = gradeForm.grade;
+      const cert = db.quality.find((q) => q.produceId === selectedItem.produceId);
+      if (cert) {
+        cert.grade = gradeForm.grade;
+        if (gradeForm.notes) cert.recommendations = [gradeForm.notes, ...(cert.recommendations ?? []).slice(0, 1)];
+      }
+      db.produce
+        .filter((p) => p.sellerType === 'FPO' && p.fpoId === row.fpoId && p.cropId === row.cropId)
+        .forEach((p) => { p.qualityGrade = gradeForm.grade; });
+      emit();
+    }
+    setGradeForm({ grade: '', notes: '' });
+    setShowGradeModal(false);
+    setSelectedItem(null);
+  };
 
   const totalValue = inventory.reduce((s, i) => s + ((i.available || 0) * (i.pricePerKg || 0)), 0);
 
@@ -3854,35 +4271,30 @@ const FpoProducePage: React.FC = () => {
         ))}
       </div>
 
-      {loading && <Loading />}
-      {error && <ErrorState message={error} onRetry={load} />}
-
-      {!loading && !error && (
-        <>
-          {tab === 'overview' && (
-            <div className="mt-5 rounded-2xl border border-border overflow-hidden">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
-                    <th className="py-3 px-4">Crop</th><th className="py-3 px-4">Available</th><th className="py-3 px-4">Reserved</th><th className="py-3 px-4">Sold</th><th className="py-3 px-4">Avg Grade</th><th className="py-3 px-4">Value (₹)</th>
+      {tab === 'overview' && (
+        <div className="mt-5 rounded-2xl border border-border overflow-hidden">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
+                <th className="py-3 px-4">Crop</th><th className="py-3 px-4">Available</th><th className="py-3 px-4">Reserved</th><th className="py-3 px-4">Sold</th><th className="py-3 px-4">Avg Grade</th><th className="py-3 px-4">Value (₹)</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/60">
+              {inventory.length === 0 ? <tr><td colSpan={6} className="py-8 text-center text-foreground-secondary">No inventory. Aggregate produce from farmers first.</td></tr>
+                : inventory.map((i: any) => (
+                  <tr key={`${i.fpoId}-${i.cropId}`} className="hover:bg-background-secondary/30 cursor-pointer" onClick={() => { setSelectedItem(i); setShowGradeModal(true); }}>
+                    <td className="py-3 px-4 font-medium text-foreground">{i.cropName}</td>
+                    <td className="py-3 px-4 font-mono text-green-600 font-semibold">{i.available?.toLocaleString()}</td>
+                    <td className="py-3 px-4 font-mono text-amber-600">{i.reserved || 0}</td>
+                    <td className="py-3 px-4 font-mono text-red-500">{i.sold || 0}</td>
+                    <td className="py-3 px-4">{i.avgGrade ? <span className="px-2 py-0.5 rounded-full bg-brand-fresh/15 text-brand-primary text-[11px] font-bold">Grade {i.avgGrade}</span> : <span className="text-foreground-muted text-xs">Ungraded</span>}</td>
+                    <td className="py-3 px-4 font-mono">₹{((i.available || 0) * (i.pricePerKg || 0)).toLocaleString()}</td>
                   </tr>
-                </thead>
-                <tbody className="divide-y divide-border/60">
-                  {inventory.length === 0 ? <tr><td colSpan={6} className="py-8 text-center text-foreground-secondary">No inventory. Aggregate produce from farmers first.</td></tr>
-                   : inventory.map((i: any) => (
-                      <tr key={i.id} className="hover:bg-background-secondary/30 cursor-pointer" onClick={() => { setSelectedItem(i); setShowGradeModal(true); }}>
-                        <td className="py-3 px-4 font-medium text-foreground">{i.cropName}</td>
-                        <td className="py-3 px-4 font-mono text-green-600 font-semibold">{i.available?.toLocaleString()}</td>
-                        <td className="py-3 px-4 font-mono text-amber-600">{i.reserved || 0}</td>
-                        <td className="py-3 px-4 font-mono text-red-500">{i.sold || 0}</td>
-                        <td className="py-3 px-4">{i.avgGrade ? <span className="px-2 py-0.5 rounded-full bg-brand-fresh/15 text-brand-primary text-[11px] font-bold">Grade {i.avgGrade}</span> : <span className="text-foreground-muted text-xs">Ungraded</span>}</td>
-                        <td className="py-3 px-4 font-mono">₹{((i.available || 0) * (i.pricePerKg || 0)).toLocaleString()}</td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
           {tab === 'quality' && (
             <div className="mt-5 space-y-4">
@@ -3902,20 +4314,24 @@ const FpoProducePage: React.FC = () => {
                   })}
                 </div>
               </Panel>
-              <Panel title="Quality Check">
+              <Panel title="Quality Certificates">
                 <div className="space-y-3">
-                  {inventory.filter((i: any) => !i.avgGrade).length === 0 ? (
-                    <Empty text="All produce has been graded." />
+                  {db.quality.filter((q: any) => listings.some((l: any) => l.id === q.produceId)).length === 0 ? (
+                    <Empty text="No certificates yet. Publish stock to generate a quality scan." />
                   ) : (
-                    inventory.filter((i: any) => !i.avgGrade).map((i: any) => (
-                      <div key={i.id} className="flex items-center justify-between p-3 rounded-xl border border-border bg-white">
-                        <div>
-                          <div className="font-semibold text-foreground">{i.cropName}</div>
-                          <div className="text-xs text-foreground-secondary">{i.available} KG available</div>
+                    db.quality
+                      .filter((q: any) => listings.some((l: any) => l.id === q.produceId))
+                      .map((q: any) => (
+                        <div key={q.id} className="flex items-center justify-between p-3 rounded-xl border border-border bg-white">
+                          <div>
+                            <div className="font-semibold text-foreground">{q.crop} · Grade {q.grade}</div>
+                            <div className="text-xs text-foreground-secondary">
+                              CV score {q.qualityScore ?? q.score ?? '—'}/100 · {q.certificateId}
+                            </div>
+                          </div>
+                          <span className="text-xs font-mono text-brand-deep">{q.confidence}% confidence</span>
                         </div>
-                        <Button variant="soft" onClick={() => { setSelectedItem(i); setGradeForm({ grade: '', notes: '' }); setShowGradeModal(true); }}><Award className="w-3.5 h-3.5" /> Grade</Button>
-                      </div>
-                    ))
+                      ))
                   )}
                 </div>
               </Panel>
@@ -3924,11 +4340,11 @@ const FpoProducePage: React.FC = () => {
 
           {tab === 'listings' && (
             <div className="mt-5 grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {listings.length === 0 ? <div className="col-span-full"><Empty text="No marketplace listings. Publish inventory to create listings." /></div>
-               : listings.filter((l: any) => l.fpoId).map((l: any) => (
+              {listings.length === 0 ? <div className="col-span-full"><Empty text="No marketplace listings. Create an aggregation batch on the Stock Hub to publish stock." /></div>
+                : listings.map((l: any) => (
                   <div key={l.id} className="rounded-2xl border border-border bg-white overflow-hidden">
                     <div className="aspect-[16/10] bg-brand-light flex items-center justify-center">
-                      {l.produce?.images?.[0] ? <img src={l.produce.images[0]} alt={l.cropName} className="w-full h-full object-cover" /> : <Sprout className="w-8 h-8 text-brand-fresh/40" />}
+                      {l.images?.[0] ? <img src={l.images[0]} alt={l.cropName} className="w-full h-full object-cover" /> : <Sprout className="w-8 h-8 text-brand-fresh/40" />}
                     </div>
                     <div className="p-4">
                       <div className="flex items-start justify-between">
@@ -3936,17 +4352,15 @@ const FpoProducePage: React.FC = () => {
                         <StatusBadge status={l.status} />
                       </div>
                       <div className="mt-2 space-y-1 text-xs text-foreground-secondary">
-                        <div className="flex justify-between"><span>Qty:</span><span className="font-mono font-semibold">{l.availableQuantity} KG</span></div>
+                        <div className="flex justify-between"><span>Available:</span><span className="font-mono font-semibold">{l.availableQuantity} KG</span></div>
                         <div className="flex justify-between"><span>Price:</span><span className="font-mono text-brand-deep">₹{l.expectedPrice}/Qtl</span></div>
-                        <div className="flex justify-between"><span>Views:</span><span className="font-mono">{l.viewCount || 0}</span></div>
+                        <div className="flex justify-between"><span>Grade:</span><span className="font-mono">{l.qualityGrade} · {l.qualityScore}/100</span></div>
                       </div>
                     </div>
                   </div>
                 ))}
             </div>
           )}
-        </>
-      )}
 
       <Modal open={showGradeModal} onClose={() => setShowGradeModal(false)} title={`Grade ${selectedItem?.cropName || ''}`} maxW="max-w-sm">
         <div className="space-y-4">
@@ -3966,7 +4380,7 @@ const FpoProducePage: React.FC = () => {
             <textarea value={gradeForm.notes} onChange={(e) => setGradeForm({ ...gradeForm, notes: e.target.value })} rows={3} placeholder="Color, size, freshness details..."
               className="w-full p-3 rounded-xl border border-border bg-white text-sm" />
           </Field>
-          <Button onClick={() => { setShowGradeModal(false); }} className="w-full" variant="lime" disabled={!gradeForm.grade}>Save Grade</Button>
+          <Button onClick={saveGrade} className="w-full" variant="lime" disabled={!gradeForm.grade}>Save Grade</Button>
         </div>
       </Modal>
     </DashboardLayout>
@@ -3976,34 +4390,40 @@ const FpoProducePage: React.FC = () => {
 // ====================== BUYER PROCUREMENT HUB PAGE ======================
 // Merged: BuyerBulkProcurementPage + BuyerRecurringOrdersPage
 const BuyerProcurementPage: React.FC = () => {
+  const { version } = useSystem();
   const [tab, setTab] = useState<'rfq' | 'subscriptions' | 'compare' | 'history'>('rfq');
-  const [requests, setRequests] = useState<any[]>([]);
   const [selectedItems, setSelectedItems] = useState<Record<string, any>>({});
   const [rfqForm, setRfqForm] = useState({ crop: 'Tomato', qty: 5000, delivery: '', notes: '' });
-  const [subscriptions, setSubscriptions] = useState<any[]>([]);
-  const [orders, setOrders] = useState<any[]>([]);
   const [showCreateSub, setShowCreateSub] = useState(false);
   const [subForm, setSubForm] = useState({ crop: 'Tomato', qty: 500, frequency: 'weekly', startDate: '', endDate: '' });
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    await new Promise((r) => setTimeout(r, 400));
-    setRequests(MOCK_MARKETPLACE_LISTINGS);
-    setSubscriptions([
-      { id: 'SUB001', cropName: 'Tomato', quantity: 500, frequency: 'weekly', pricePerQtl: 2850, status: 'ACTIVE', nextDelivery: '2026-09-02', deliveryLocation: 'Pune, Maharashtra' },
-      { id: 'SUB002', cropName: 'Onion', quantity: 800, frequency: 'biweekly', pricePerQtl: 2200, status: 'ACTIVE', nextDelivery: '2026-09-05', deliveryLocation: 'Pune, Maharashtra' },
-      { id: 'SUB003', cropName: 'Pomegranate', quantity: 200, frequency: 'monthly', pricePerQtl: 6700, status: 'ACTIVE', nextDelivery: '2026-09-15', deliveryLocation: 'Mumbai, Maharashtra' },
-    ]);
-    setOrders(MOCK_BUYER_ORDERS.map((o) => ({ ...o, isRecurring: o.id === 'ORD-B-004' })));
-    setLoading(false);
-  }, []);
+  // Load from store: marketplace listings for the buyer to browse.
+  const requests = useMemo(() => db.produce.filter((p) => p.status === 'ACTIVE'), [version]);
 
-  useEffect(() => { load(); }, [load]);
+  // Subscriptions are state, not a memo: "Create Subscription" appends to them,
+  // and a memoised array made the create handler throw. A real backend would
+  // persist these; in demo mode they live for the session.
+  const [subscriptions, setSubscriptions] = useState([
+    { id: 'SUB001', cropName: 'Tomato', quantity: 500, frequency: 'weekly', pricePerQtl: 2850, status: 'ACTIVE', nextDelivery: '2026-09-02', deliveryLocation: 'Pune, Maharashtra' },
+    { id: 'SUB002', cropName: 'Onion', quantity: 800, frequency: 'biweekly', pricePerQtl: 2200, status: 'ACTIVE', nextDelivery: '2026-09-05', deliveryLocation: 'Pune, Maharashtra' },
+    { id: 'SUB003', cropName: 'Pomegranate', quantity: 200, frequency: 'monthly', pricePerQtl: 6700, status: 'ACTIVE', nextDelivery: '2026-09-15', deliveryLocation: 'Mumbai, Maharashtra' },
+  ]);
+
+  // Load orders from the store, scoped to the current buyer.
+  const orders = useMemo(() => {
+    const actor = getActorIds('BUYER');
+    if (!actor.buyerId) return [];
+    return db.orders.filter((o) => o.buyerId === actor.buyerId).map((o) => ({
+      ...o,
+      isRecurring: false,
+      items: o.items.map((it) => ({ ...it, produce: { cropName: resolveCropName(it) } })),
+    }));
+  }, [version]);
+
+  const loading = false;
 
   const highVolume = requests.filter((r: any) => (r.availableQuantity || r.requiredQuantity || 0) >= 1000);
   const activeSubscriptions = subscriptions.filter((s: any) => s.status === 'ACTIVE');
@@ -4023,7 +4443,7 @@ const BuyerProcurementPage: React.FC = () => {
   const handleCreateSub = async () => {
     setSubmitting(true);
     await new Promise((r) => setTimeout(r, 1000));
-    const newSub = { id: `SUB${Date.now()}`, cropName: subForm.crop, quantity: subForm.qty, frequency: subForm.frequency, pricePerQtl: 2800, status: 'ACTIVE', nextDelivery: '2026-09-10', deliveryLocation: subForm.delivery || 'Pune, Maharashtra' };
+    const newSub = { id: `SUB${Date.now()}`, cropName: subForm.crop, quantity: subForm.qty, frequency: subForm.frequency, pricePerQtl: 2800, status: 'ACTIVE', nextDelivery: '2026-09-10', deliveryLocation: 'Pune, Maharashtra' };
     setSubscriptions((prev) => [...prev, newSub]);
     setSubmitting(false);
     setShowCreateSub(false);
@@ -4089,7 +4509,7 @@ const BuyerProcurementPage: React.FC = () => {
       </div>
 
       {loading && <Loading />}
-      {error && <ErrorState message={error} onRetry={load} />}
+      {error && <ErrorState message={error} onRetry={() => setError('')} />}
 
       {!loading && !error && (
         <>
@@ -4126,7 +4546,7 @@ const BuyerProcurementPage: React.FC = () => {
               <Panel title="Bulk Suppliers">
                 <div className="space-y-3">
                   {highVolume.length === 0 ? <Empty text="No bulk suppliers found." />
-                   : highVolume.slice(0, 6).map((r: any) => (
+                    : highVolume.slice(0, 6).map((r: any) => (
                       <div key={r.id} className="flex items-center justify-between p-3 rounded-xl border border-border bg-white">
                         <div>
                           <div className="font-semibold text-foreground">{r.cropName}{r.variety ? ` (${r.variety})` : ''}</div>
@@ -4234,7 +4654,7 @@ const BuyerProcurementPage: React.FC = () => {
               <Panel title="Subscription History">
                 <div className="space-y-3">
                   {orders.filter((o: any) => o.isRecurring).length === 0 ? <Empty text="No recurring order history yet." />
-                   : orders.filter((o: any) => o.isRecurring).map((o: any) => (
+                    : orders.filter((o: any) => o.isRecurring).map((o: any) => (
                       <div key={o.id} className="flex items-center justify-between p-3 rounded-xl border border-border bg-white">
                         <div>
                           <div className="font-mono text-sm text-brand-deep">{o.id}<span className="ml-2"><StatusBadge status={o.status} /></span></div>
@@ -4300,6 +4720,8 @@ export const FarmerPages = {
   Farm: FarmerFarmPage,
   Produce: FarmerProducePage,
   Orders: FarmerOrdersPage,
+  Logistics: () => <DashboardLayout role="farmer"><FarmerLogisticsPage /></DashboardLayout>,
+  AIIntelligence: () => <DashboardLayout role="farmer"><FarmerAIIntelligencePage /></DashboardLayout>,
   Payments: FarmerPaymentsPage,
   Traceability: FarmerTraceabilityPage,
   Marketplace: FarmerMarketplacePage,
@@ -4315,29 +4737,61 @@ export const FarmerPages = {
   Blockchain: BlockchainVerifyPage,
 };
 
+// ====================== FPO & BUYER WRAPPERS ======================
+const FpoMarketplaceWrapper: React.FC = () => <DashboardLayout role="fpo"><FpoMarketplace /></DashboardLayout>;
+const FpoInventoryWrapper: React.FC = () => <DashboardLayout role="fpo"><FpoInventory /></DashboardLayout>;
+const FpoQualityWrapper: React.FC = () => <DashboardLayout role="fpo"><FpoQuality /></DashboardLayout>;
+const FpoPaymentsWrapper: React.FC = () => <DashboardLayout role="fpo"><FpoPayments /></DashboardLayout>;
+const FpoAiInsightsWrapper: React.FC = () => <DashboardLayout role="fpo"><FpoAiInsights /></DashboardLayout>;
+const FpoFarmersWrapper: React.FC = () => <DashboardLayout role="fpo"><FpoFarmers /></DashboardLayout>;
+const FpoDashboardWrapper: React.FC = () => <DashboardLayout role="fpo"><FpoDashboard /></DashboardLayout>;
+
+// The store-backed marketplace (BuyerMarketplacePage) is the routed one: it
+// lists live produce from the shared store and places real orders through
+// data-service, so purchases flow straight to the FPO / farmer order queues.
+const BuyerMarketplaceWrapper: React.FC = () => <DashboardLayout role="buyer"><BuyerMarketplacePage /></DashboardLayout>;
+const BuyerRequirementsWrapper: React.FC = () => <DashboardLayout role="buyer"><BuyerRequirements /></DashboardLayout>;
+const BuyerOrdersWrapper: React.FC = () => <DashboardLayout role="buyer"><BuyerOrders /></DashboardLayout>;
+const BuyerPaymentsWrapper: React.FC = () => <DashboardLayout role="buyer"><BuyerPayments /></DashboardLayout>;
+const BuyerQualityWrapper: React.FC = () => <DashboardLayout role="buyer"><BuyerQuality /></DashboardLayout>;
+const BuyerSuppliersWrapper: React.FC = () => <DashboardLayout role="buyer"><BuyerSuppliers /></DashboardLayout>;
+const BuyerTraceabilityWrapper: React.FC = () => <DashboardLayout role="buyer"><BuyerTraceability /></DashboardLayout>;
+const BuyerAiInsightsWrapper: React.FC = () => <DashboardLayout role="buyer"><BuyerAiInsights /></DashboardLayout>;
+const BuyerDashboardWrapper: React.FC = () => <DashboardLayout role="buyer"><BuyerDashboard /></DashboardLayout>;
+
+
 export const FpoPages = {
-  Dashboard: FpoDashboardPage,
-  Farmers: FpoFarmersPage,
+  Dashboard: FpoDashboardWrapper,
+  Farmers: FpoFarmersWrapper,
   Produce: FpoProducePage,
   Aggregation: FpoAggregationPage,
-  Inventory: FpoInventoryPage,
+  Inventory: FpoInventoryWrapper,
   Orders: FpoOrdersPage,
   Buyers: FpoBuyersPage,
   Procurement: FpoProcurementPage,
   Logistics: FpoLogisticsPage,
   Settlements: FpoSettlementsPage,
   Analytics: FpoAnalyticsPage,
+  Marketplace: FpoMarketplaceWrapper,
+  Quality: FpoQualityWrapper,
+  Payments: FpoPaymentsWrapper,
+  AiInsights: FpoAiInsightsWrapper,
   Schemes: () => <SchemesPage role="FPO" />,
   Assistant: () => <AssistantPage role="FPO" />,
   Blockchain: BlockchainVerifyPage,
 };
 
 export const BuyerPages = {
-  Marketplace: BuyerMarketplacePage,
-  Suppliers: BuyerSuppliersPage,
-  Orders: BuyerOrdersPage,
+  Dashboard: BuyerDashboardWrapper,
+  Marketplace: BuyerMarketplaceWrapper,
+  Suppliers: BuyerSuppliersWrapper,
+  Orders: BuyerOrdersWrapper,
   Procurement: BuyerProcurementPage,
-  Traceability: BuyerTraceabilityPage,
+  Requirements: BuyerRequirementsWrapper,
+  Quality: BuyerQualityWrapper,
+  Payments: BuyerPaymentsWrapper,
+  Traceability: BuyerTraceabilityWrapper,
+  AiInsights: BuyerAiInsightsWrapper,
   AI: BuyerAIInsightsPage,
   Schemes: () => <SchemesPage role="BUYER" />,
   Assistant: () => <AssistantPage role="BUYER" />,

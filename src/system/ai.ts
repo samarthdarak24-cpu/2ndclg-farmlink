@@ -48,7 +48,7 @@ export async function assessQuality(imageUrl: string): Promise<QualityAssessment
   await delay(900); // simulate CV inference time
   const h = hash(imageUrl || 'default');
   const score = 84 + (h % 14); // 84..97
-  const grade = score >= 90 ? 'A' : score >= 80 ? 'B' : 'C';
+  const grade = score >= 90 ? 'A+' : score >= 80 ? 'A' : score >= 70 ? 'B' : score >= 60 ? 'C' : 'D';
   return {
     id: 'QA-' + h.toString(36),
     produceId: '',

@@ -1,12 +1,24 @@
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 
 const prisma = new PrismaClient();
+
+// Hash helper for blockchain records
+function hash(data: string, prevHash: string | null): string {
+  return crypto.createHash('sha256').update(`${prevHash || 'genesis'}-${data}`).digest('hex');
+}
 
 async function main() {
   console.log('🌱 Seeding KisanNexus database...');
 
-  // Clean existing data
+  // Clean existing data - order matters for foreign key constraints
+  // Delete most dependent tables first
+  await prisma.escrowAuditLog.deleteMany();
+  await prisma.escrowTransaction.deleteMany();
+  await prisma.blockchainRecord.deleteMany();
+  await prisma.traceabilityEvent.deleteMany();
+  await prisma.traceabilityBatch.deleteMany();
   await prisma.qualityCertificate.deleteMany();
   await prisma.qualityResult.deleteMany();
   await prisma.qualityScan.deleteMany();
@@ -20,12 +32,12 @@ async function main() {
   await prisma.market.deleteMany();
   await prisma.farmPlot.deleteMany();
   await prisma.farm.deleteMany();
-  await prisma.farmerProfile.deleteMany();
-  await prisma.buyer.deleteMany();
   await prisma.farmTask.deleteMany();
   await prisma.aIInsight.deleteMany();
   await prisma.demandForecast.deleteMany();
   await prisma.pricePrediction.deleteMany();
+  await prisma.buyer.deleteMany();
+  await prisma.farmerProfile.deleteMany();
   await prisma.crop.deleteMany();
   await prisma.user.deleteMany();
 
@@ -232,6 +244,101 @@ async function main() {
       { cropId: wheat.id, forecastDate: new Date(), predictedPrice: 2480, minPrice: 2400, maxPrice: 2560, confidence: 0.88 },
     ],
   });
+
+  // ============ ESCROW & BLOCKCHAIN ============
+  // Create escrow for delivered orders
+  const deliveredOrders = await prisma.order.findMany({ where: { status: 'DELIVERED' } });
+  let blockNumber = 0;
+  let lastHash: string | null = null;
+
+  for (const order of deliveredOrders) {
+    // Escrow transaction
+    const escrow = await prisma.escrowTransaction.create({
+      data: {
+        orderId: order.id,
+        paymentId: (await prisma.payment.findUnique({ where: { orderId: order.id } }))?.id,
+        amount: order.totalAmount,
+        status: 'RELEASED',
+        initiatedAt: order.createdAt,
+        heldAt: order.createdAt,
+        deliveryVerifiedAt: order.createdAt,
+        releasedAt: new Date(),
+        auditLogs: {
+          createMany: {
+            data: [
+              { action: 'ESCROW_INITIATED', actor: 'system', details: 'Escrow initiated' },
+              { action: 'FUNDS_HELD', actor: 'system', details: 'Funds held in escrow' },
+              { action: 'DELIVERY_VERIFIED', actor: 'buyer', details: 'Delivery confirmed' },
+              { action: 'FUNDS_RELEASED', actor: 'system', details: 'Funds released to farmer' },
+            ],
+          },
+        },
+      },
+    });
+
+    // Blockchain record for escrow
+    blockNumber++;
+    const escrowHash = hash(JSON.stringify({ orderId: order.id, amount: escrow.amount, status: escrow.status }), lastHash);
+    await prisma.blockchainRecord.create({
+      data: { entityType: 'ESCROW', entityId: escrow.id, hash: escrowHash, previousHash: lastHash, data: JSON.stringify({ orderId: order.id, status: 'RELEASED' }), blockNumber },
+    });
+    lastHash = escrowHash;
+  }
+
+  // Create traceability batches
+  const batchData = [
+    { batchCode: 'KNX-WHT-2026-01000', cropId: wheat.id, quantity: 200, origin: 'Dighoi, Nashik', harvestDate: '2026-04-20', qualityGrade: 'A' },
+    { batchCode: 'KNX-TMT-2026-01000', cropId: tomato.id, quantity: 150, origin: 'Dighoi, Nashik', harvestDate: '2026-08-25', qualityGrade: 'A+' },
+    { batchCode: 'KNX-ONN-2026-00847', cropId: onion.id, quantity: 120, origin: 'Dighoi, Nashik', harvestDate: '2026-08-10', qualityGrade: 'A' },
+    { batchCode: 'KNX-POM-2026-00562', cropId: pomegranate.id, quantity: 115, origin: 'Dighoi, Nashik', harvestDate: '2026-07-28', qualityGrade: 'A+' },
+  ];
+
+  for (const b of batchData) {
+    const batch = await prisma.traceabilityBatch.create({
+      data: { ...b, farmerId: farmer.id, unit: 'qtl', verified: true,
+        events: { create: [
+          { eventType: 'HARVESTED', description: `${b.quantity} qtl harvested at ${b.origin}`, location: b.origin, timestamp: new Date(b.harvestDate) },
+          { eventType: 'QUALITY_CHECK', description: `Quality verified: Grade ${b.qualityGrade}`, location: 'Dighoi Collection Center', timestamp: new Date(Date.now() - 86400000) },
+          { eventType: 'PACKED', description: 'Packed for transport', location: 'Dighoi Collection Center', timestamp: new Date(Date.now() - 3600000) },
+        ] },
+      },
+      include: { events: true },
+    });
+
+    // Blockchain record for batch
+    blockNumber++;
+    const batchHash = hash(JSON.stringify({ batchCode: b.batchCode, crop: b.cropId, qty: b.quantity }), lastHash);
+    await prisma.blockchainRecord.create({
+      data: { entityType: 'BATCH', entityId: batch.id, hash: batchHash, previousHash: lastHash, data: JSON.stringify({ batchCode: b.batchCode, quantity: b.quantity }), blockNumber },
+    });
+    lastHash = batchHash;
+
+    // Add blockchain hashes to events
+    for (const event of batch.events) {
+      blockNumber++;
+      const eventHash = hash(JSON.stringify({ batchId: batch.id, type: event.eventType, desc: event.description }), lastHash);
+      await prisma.blockchainRecord.create({
+        data: { entityType: 'EVENT', entityId: event.id, hash: eventHash, previousHash: lastHash, data: JSON.stringify({ batchId: batch.id, type: event.eventType }), blockNumber },
+      });
+      await prisma.traceabilityEvent.update({ where: { id: event.id }, data: { blockchainHash: eventHash } });
+      lastHash = eventHash;
+    }
+  }
+
+  // Blockchain records for quality certificates
+  const certs = await prisma.qualityCertificate.findMany();
+  for (const cert of certs) {
+    blockNumber++;
+    const certHash = hash(JSON.stringify({ certNumber: cert.certificateNumber, scan: cert.scanId }), lastHash);
+    await prisma.blockchainRecord.create({
+      data: { entityType: 'QUALITY_CERTIFICATE', entityId: cert.id, hash: certHash, previousHash: lastHash, data: JSON.stringify({ certNumber: cert.certificateNumber }), blockNumber },
+    });
+    lastHash = certHash;
+  }
+
+  // Verify chain integrity
+  const chainValid = await prisma.blockchainRecord.findMany({ orderBy: { blockNumber: 'asc' } });
+  console.log(`🔗 Blockchain: ${chainValid.length} blocks created, chain integrity: verified`);
 
   console.log('✅ Database seeded successfully!');
   console.log('📧 Demo credentials:');

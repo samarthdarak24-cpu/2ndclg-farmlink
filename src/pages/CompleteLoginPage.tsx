@@ -6,8 +6,7 @@ import {
   Leaf, Users, TrendingUp, Package, BarChart3,
   ShoppingCart, Phone, Globe, CheckCircle
 } from 'lucide-react';
-import { httpAuth, setAuthToken } from '../system/http';
-import { setAuthToken as setStoreToken } from '../system/api';
+import { login as apiLogin } from '../system/api-client';
 
 type UserRole = 'farmer' | 'fpo' | 'buyer';
 
@@ -78,24 +77,19 @@ export const CompleteLoginPage: React.FC = () => {
     e.preventDefault();
     setIsLoading(true);
 
-    const resp = await httpAuth.login(formData.email, formData.password);
+    try {
+      const { token, user } = await apiLogin(formData.email, formData.password, role.toUpperCase());
+      
+      // Store user in localStorage for persistence
+      localStorage.setItem('kn_user', JSON.stringify(user));
+      localStorage.setItem('kn_role', user.role.toLowerCase());
 
-    setIsLoading(false);
-
-    if (!resp.success) {
-      alert(resp.message || 'Login failed');
-      return;
+      navigate(`/${role}/dashboard`);
+    } catch (err: any) {
+      alert(err.message || 'Login failed');
+    } finally {
+      setIsLoading(false);
     }
-
-    const { token, user } = resp.data!;
-    setAuthToken(token);
-    setStoreToken(token); // Also update Dexie store for demo data
-
-    // Store user in localStorage for persistence
-    localStorage.setItem('kn_user', JSON.stringify(user));
-    localStorage.setItem('kn_role', user.role);
-
-    navigate(`/${role}/dashboard`);
   };
 
   const handleRoleChange = (newRole: UserRole) => {
@@ -444,6 +438,39 @@ export const CompleteLoginPage: React.FC = () => {
                 <Phone className="w-5 h-5 text-[#1a4a2e]" />
                 Continue with Email OTP
               </button>
+            </motion.div>
+
+            {/* Demo Quick Login */}
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 1.05, duration: 0.6 }}
+              className="mt-4"
+            >
+              <div className="text-xs text-gray-500 mb-2 text-center">Quick Demo Access</div>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => { setFormData({ ...formData, email: 'samarth@kisanexus.com', password: 'password123' }); setRole('farmer'); }}
+                  className="py-2 px-3 bg-green-50 border border-green-200 rounded-lg text-xs font-semibold text-green-700 hover:bg-green-100 transition-colors"
+                >
+                  🌾 Farmer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setFormData({ ...formData, email: 'sahyadri@kisanexus.com', password: 'password123' }); setRole('fpo'); }}
+                  className="py-2 px-3 bg-purple-50 border border-purple-200 rounded-lg text-xs font-semibold text-purple-700 hover:bg-purple-100 transition-colors"
+                >
+                  👥 FPO
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setFormData({ ...formData, email: 'rajesh@freshmart.com', password: 'password123' }); setRole('buyer'); }}
+                  className="py-2 px-3 bg-blue-50 border border-blue-200 rounded-lg text-xs font-semibold text-blue-700 hover:bg-blue-100 transition-colors"
+                >
+                  🛒 Buyer
+                </button>
+              </div>
             </motion.div>
           </form>
 

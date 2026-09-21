@@ -15,7 +15,10 @@ source .venv/bin/activate  # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp .env.example .env
 # Fill SARVAM_API_KEY, FARMILINK_API_URL, FARMILINK_API_KEY
-uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+# Launch from saathi/ — main.py uses package-relative imports, so the app
+# must be addressed as `backend.main`, not `main`.
+cd ..
+uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 ## Frontend setup
@@ -45,6 +48,24 @@ Ensure:
 cd saathi/backend
 pytest tests/ -v
 ```
+
+## Run everything at once
+
+From the repository root (Git Bash on Windows, or any POSIX shell):
+
+```bash
+./start-all.sh   # boots all three services, tails nothing, logs to files
+./stop-all.sh    # kills whatever is listening on 3001 / 5173 / 8000
+```
+
+| Service            | Command                                                     | URL                     | Log                              |
+| ------------------ | ----------------------------------------------------------- | ----------------------- | -------------------------------- |
+| API server         | `cd server && npx tsx src/index.ts`                          | `http://localhost:3001` | `server-dev.log`                 |
+| Web app            | `npx vite --port 5173 --host`                                | `http://localhost:5173` | `frontend-run.log`               |
+| Saathi voice agent | `cd saathi && uvicorn backend.main:app --port 8000`          | `http://localhost:8000` | `saathi/backend/saathi-run.log`  |
+
+Vite proxies `/api` to the API server on port 3001, so the frontend can use
+relative paths in the browser.
 
 ## Production notes
 - Replace in-memory `SessionManager` with Redis

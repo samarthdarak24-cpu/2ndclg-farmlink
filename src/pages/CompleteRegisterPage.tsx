@@ -5,7 +5,7 @@ import {
   ArrowRight, Eye, EyeOff, Mail, Lock, User, Phone, MapPin,
   Building, FileText, Leaf, Globe, Shield, CheckCircle
 } from 'lucide-react';
-import { httpAuth, setAuthToken } from '../system/http';
+import { register as apiRegister } from '../system/api-client';
 
 type UserRole = 'farmer' | 'fpo' | 'buyer';
 
@@ -116,32 +116,25 @@ export const CompleteRegisterPage: React.FC = () => {
     setIsLoading(true);
 
     const roleMap: Record<string, string> = { farmer: 'FARMER', fpo: 'FPO', buyer: 'BUYER' };
-    const resp = await httpAuth.register({
-      name: formData.fullName || formData.fpoName || formData.businessName || '',
-      email: formData.email,
-      phone: formData.mobile,
-      password: formData.password,
-      role: roleMap[role],
-      village: formData.village,
-      district: formData.district,
-      state: formData.state,
-      fpoName: formData.fpoName,
-      businessName: formData.businessName,
-    });
+    
+    try {
+      const { token, user } = await apiRegister(
+        formData.fullName || formData.fpoName || formData.businessName || '',
+        formData.email,
+        formData.password,
+        roleMap[role],
+        formData.mobile
+      );
 
-    setIsLoading(false);
+      localStorage.setItem('kn_user', JSON.stringify(user));
+      localStorage.setItem('kn_role', user.role.toLowerCase());
 
-    if (!resp.success) {
-      alert(resp.message || 'Registration failed');
-      return;
+      navigate(`/${role}/dashboard`);
+    } catch (err: any) {
+      alert(err.message || 'Registration failed');
+    } finally {
+      setIsLoading(false);
     }
-
-    const { token, user } = resp.data!;
-    setAuthToken(token);
-    localStorage.setItem('kn_user', JSON.stringify(user));
-    localStorage.setItem('kn_role', user.role);
-
-    navigate(`/${role}/dashboard`);
   };
 
   const handleInputChange = (name: string, value: string) => {

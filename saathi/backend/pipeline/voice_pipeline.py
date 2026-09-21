@@ -8,6 +8,7 @@ from pipecat.services.sarvam.stt import SarvamSTTService
 from pipecat.services.sarvam.tts import SarvamTTSService
 from pipecat.services.sarvam.llm import SarvamLLMService
 from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.frames.frames import LLMRunFrame, TTSSpeakFrame
 from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair, LLMUserAggregatorParams
 from pipecat.processors.aggregators.llm_context import LLMContext
@@ -34,8 +35,13 @@ class VoicePipeline:
             api_key=settings.sarvam_api_key,
             settings=SarvamSTTService.Settings(
                 model=settings.stt_model,
-                vad_signals=True,
-                high_vad_sensitivity=True,
+                # Use Pipecat's Silero VAD (configured on the user aggregator) for
+                # utterance boundaries instead of Sarvam's server-side VAD. With
+                # vad_signals=True + high_vad_sensitivity=True, Sarvam ends the turn
+                # on the very first sound (the "1-second click" cutoff) and conflicts
+                # with the Silero VAD. vad_signals=False makes the STT just
+                # transcribe the audio between Silero's start/stop frames.
+                vad_signals=False,
             ),
         )
 
@@ -52,8 +58,6 @@ class VoicePipeline:
         )
 
     def _build_llm(self):
-        if settings.llm_service != "sarvam":
-            raise ValueError(f"Unsupported LLM service: {settings.llm_service}")
         role = self.session.role if self.session else None
         system_content = get_system_prompt(role)
         messages = [{"role": "system", "content": system_content}]
@@ -62,15 +66,47 @@ class VoicePipeline:
         aggregators = LLMContextAggregatorPair(
             context,
             user_params=LLMUserAggregatorParams(
-                vad_analyzer=SileroVADAnalyzer(),
+                vad_analyzer=SileroVADAnalyzer(
+                    params=VADParams(
+                        # More forgiving than defaults so normal/hesitant speech isn't
+                        # cut short. stop_secs raised so brief pauses between words/phrases
+                        # don't end the utterance; confidence/min_volume lowered so soft
+                        # Indian-language speech isn't dropped as silence.
+                        confidence=0.5,
+                        start_secs=0.2,
+                        stop_secs=0.8,
+                        min_volume=0.3,
+                    )
+                ),
             ),
         )
-        llm = SarvamLLMService(
-            api_key=settings.sarvam_api_key,
-            settings=SarvamLLMService.Settings(
-                model=settings.llm_model,
-            ),
-        )
+
+        if settings.llm_service == "gemini":
+            # Lazy import so the Sarvam path never depends on the google-genai SDK.
+            try:
+                from pipecat.services.google.llm import GoogleLLMService
+            except ImportError as e:
+                raise RuntimeError(
+                    "LLM_SERVICE=gemini requires the 'google-genai' package. "
+                    "Install it with: .venv/Scripts/python.exe -m pip install google-genai"
+                ) from e
+            if not settings.gemini_api_key:
+                raise RuntimeError(
+                    "LLM_SERVICE=gemini requires GEMINI_API_KEY in saathi/backend/.env"
+                )
+            llm = GoogleLLMService(
+                api_key=settings.gemini_api_key,
+                settings=GoogleLLMService.Settings(model=settings.gemini_model),
+            )
+        elif settings.llm_service == "sarvam":
+            llm = SarvamLLMService(
+                api_key=settings.sarvam_api_key,
+                settings=SarvamLLMService.Settings(
+                    model=settings.llm_model,
+                ),
+            )
+        else:
+            raise ValueError(f"Unsupported LLM service: {settings.llm_service}")
 
         @llm.event_handler("on_function_calls_started")
         async def on_function_calls_started(service, function_calls):

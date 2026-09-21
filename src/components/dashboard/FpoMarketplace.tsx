@@ -1,29 +1,33 @@
 import React, { useState, useMemo } from 'react';
 import {
   Search, Filter, MapPin, Calendar, Star, ChevronRight, X,
-  TrendingUp, Award, Package, CheckCircle, ArrowRight, Brain,
+  TrendingUp, Award, Package, CheckCircle, ArrowRight, Brain, Warehouse,
 } from 'lucide-react';
-import { BUYER_REQUIREMENTS, type BuyerRequirement } from './fpoData';
+import { useFpoRequirements, type RequirementRow } from './fpoLive';
 
-type TabFilter = 'All' | 'Recommended' | 'Nearby' | 'High Demand';
+type TabFilter = 'All' | 'Recommended' | 'Local' | 'High Volume';
 
 const FpoMarketplace: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<TabFilter>('All');
   const [cropFilter, setCropFilter] = useState('All');
-  const [selectedRequirement, setSelectedRequirement] = useState<BuyerRequirement | null>(null);
+  const [selectedRequirement, setSelectedRequirement] = useState<RequirementRow | null>(null);
   const [showQuoteForm, setShowQuoteForm] = useState(false);
   const [quotePrice, setQuotePrice] = useState('');
   const [quoteQty, setQuoteQty] = useState('');
   const [compareList, setCompareList] = useState<string[]>([]);
   const [showCompare, setShowCompare] = useState(false);
 
+  // Requirements are the buyer's own rows from the shared store — the same set
+  // the buyer sees on their "Procurement Requirements" screen.
+  const requirements = useFpoRequirements();
+
   const filteredRequirements = useMemo(() => {
-    let result = BUYER_REQUIREMENTS;
+    let result = requirements;
 
     if (activeTab === 'Recommended') result = result.filter(r => r.matchScore >= 85);
-    if (activeTab === 'Nearby') result = result.filter(r => r.distance <= 200);
-    if (activeTab === 'High Demand') result = result.filter(r => r.quantity >= 5000);
+    if (activeTab === 'Local') result = result.filter(r => r.sameRegion);
+    if (activeTab === 'High Volume') result = result.filter(r => r.quantity >= 5000);
 
     if (cropFilter !== 'All') result = result.filter(r => r.crop === cropFilter);
 
@@ -37,9 +41,9 @@ const FpoMarketplace: React.FC = () => {
     }
 
     return result;
-  }, [activeTab, cropFilter, searchQuery]);
+  }, [requirements, activeTab, cropFilter, searchQuery]);
 
-  const crops = ['All', ...Array.from(new Set(BUYER_REQUIREMENTS.map(r => r.crop)))];
+  const crops = ['All', ...Array.from(new Set(requirements.map(r => r.crop)))];
 
   const toggleCompare = (id: string) => {
     setCompareList(prev =>
@@ -47,7 +51,7 @@ const FpoMarketplace: React.FC = () => {
     );
   };
 
-  const comparedItems = BUYER_REQUIREMENTS.filter(r => compareList.includes(r.id));
+  const comparedItems = requirements.filter(r => compareList.includes(r.id));
 
   return (
     <div className="space-y-6">
@@ -97,7 +101,7 @@ const FpoMarketplace: React.FC = () => {
 
       {/* Tabs */}
       <div className="flex gap-2 overflow-x-auto pb-1">
-        {(['All', 'Recommended', 'Nearby', 'High Demand'] as TabFilter[]).map((tab) => (
+        {(['All', 'Recommended', 'Local', 'High Volume'] as TabFilter[]).map((tab) => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
@@ -162,12 +166,18 @@ const FpoMarketplace: React.FC = () => {
                 <span className="font-medium text-foreground">{req.quality}</span>
               </div>
               <div className="flex items-center justify-between text-sm">
+                <span className="text-foreground-secondary flex items-center gap-1"><Warehouse className="w-3.5 h-3.5" /> Your Stock</span>
+                <span className={`font-medium ${req.canSupply > 0 ? 'text-foreground' : 'text-amber-600'}`}>
+                  {req.canSupply > 0 ? `${req.canSupply.toLocaleString('en-IN')} ${req.unit}` : 'None held'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-sm">
                 <span className="text-foreground-secondary flex items-center gap-1"><TrendingUp className="w-3.5 h-3.5" /> Max Price</span>
                 <span className="font-medium text-emerald-600">₹{req.maxPrice.toLocaleString()}/q</span>
               </div>
               <div className="flex items-center justify-between text-sm">
                 <span className="text-foreground-secondary flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> Location</span>
-                <span className="font-medium text-foreground">{req.buyerLocation} ({req.distance} km)</span>
+                <span className="font-medium text-foreground">{req.buyerLocation}{req.sameRegion && ` · ${req.region}`}</span>
               </div>
               <div className="flex items-center justify-between text-sm">
                 <span className="text-foreground-secondary flex items-center gap-1"><Calendar className="w-3.5 h-3.5" /> Delivery</span>
@@ -218,7 +228,10 @@ const FpoMarketplace: React.FC = () => {
                 <div className="w-12 h-12 rounded-xl bg-brand-fresh/20 grid place-items-center text-brand-deep font-bold text-lg">{selectedRequirement.buyer.charAt(0)}</div>
                 <div>
                   <h4 className="font-semibold text-foreground">{selectedRequirement.buyer}</h4>
-                  <p className="text-sm text-foreground-secondary">{selectedRequirement.buyerLocation} · {selectedRequirement.distance} km away</p>
+                  <p className="text-sm text-foreground-secondary">
+                    {selectedRequirement.buyerLocation}
+                    {selectedRequirement.sameRegion ? ` · same region (${selectedRequirement.region})` : ' · interstate'}
+                  </p>
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -322,7 +335,7 @@ const FpoMarketplace: React.FC = () => {
                       <tr><td className="p-3 text-foreground-secondary">Quantity</td>{comparedItems.map(i => <td key={i.id} className="p-3 text-foreground">{(i.quantity / 1000).toFixed(1)} T</td>)}</tr>
                       <tr><td className="p-3 text-foreground-secondary">Quality</td>{comparedItems.map(i => <td key={i.id} className="p-3 text-foreground">{i.quality}</td>)}</tr>
                       <tr><td className="p-3 text-foreground-secondary">Max Price</td>{comparedItems.map(i => <td key={i.id} className="p-3 text-emerald-600 font-medium">₹{i.maxPrice.toLocaleString()}/q</td>)}</tr>
-                      <tr><td className="p-3 text-foreground-secondary">Distance</td>{comparedItems.map(i => <td key={i.id} className="p-3 text-foreground">{i.distance} km</td>)}</tr>
+                      <tr><td className="p-3 text-foreground-secondary">Region</td>{comparedItems.map(i => <td key={i.id} className="p-3 text-foreground">{i.sameRegion ? i.region : 'Interstate'}</td>)}</tr>
                       <tr><td className="p-3 text-foreground-secondary">Delivery</td>{comparedItems.map(i => <td key={i.id} className="p-3 text-foreground">{i.deliveryDate}</td>)}</tr>
                       <tr><td className="p-3 text-foreground-secondary">AI Match</td>{comparedItems.map(i => <td key={i.id} className="p-3 text-brand-deep font-bold">{i.matchScore}%</td>)}</tr>
                     </tbody>

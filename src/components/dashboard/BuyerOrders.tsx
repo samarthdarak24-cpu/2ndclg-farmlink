@@ -1,0 +1,348 @@
+import React, { useState, useMemo } from 'react';
+import { motion, AnimatePresence, type Variants } from 'framer-motion';
+import {
+  Search, Eye, X, Truck, Package, CheckCircle, Download, RefreshCw,
+} from 'lucide-react';
+import { useBuyerOrders, statusMeta } from './buyerLive';
+
+const EASE = [0.16, 1, 0.3, 1] as [number, number, number, number];
+
+const container: Variants = {
+  hidden: { opacity: 0 },
+  show: { opacity: 1, transition: { staggerChildren: 0.05 } },
+};
+
+const item: Variants = {
+  hidden: { opacity: 0, y: 14 },
+  show: { opacity: 1, y: 0, transition: { duration: 0.5, ease: EASE } },
+};
+
+type OrderTab =
+  | 'all' | 'PENDING' | 'ACCEPTED' | 'CONFIRMED' | 'PROCESSING'
+  | 'READY_FOR_PICKUP' | 'SHIPPED' | 'DELIVERED' | 'CANCELLED';
+
+const TABS: { key: OrderTab; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'PENDING', label: 'Pending' },
+  { key: 'ACCEPTED', label: 'Accepted' },
+  { key: 'CONFIRMED', label: 'Confirmed' },
+  { key: 'PROCESSING', label: 'Processing' },
+  { key: 'READY_FOR_PICKUP', label: 'Ready' },
+  { key: 'SHIPPED', label: 'In Transit' },
+  { key: 'DELIVERED', label: 'Delivered' },
+  { key: 'CANCELLED', label: 'Cancelled' },
+];
+
+const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+const inrL = (n: number) => `₹${(n / 100000).toFixed(2)}L`;
+const qty = (kg: number) => (kg >= 1000 ? `${(kg / 1000).toFixed(1)} T` : `${kg} kg`);
+
+const BuyerOrders: React.FC = () => {
+  const orders = useBuyerOrders();
+  const [activeTab, setActiveTab] = useState<OrderTab>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const filtered = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return orders.filter((o) => {
+      const tabOk = activeTab === 'all' || o.status === activeTab;
+      const textOk =
+        !q ||
+        o.id.toLowerCase().includes(q) ||
+        o.crop.toLowerCase().includes(q) ||
+        o.sellerName.toLowerCase().includes(q);
+      return tabOk && textOk;
+    });
+  }, [orders, activeTab, searchQuery]);
+
+  const stats = useMemo(
+    () => ({
+      total: orders.length,
+      pending: orders.filter((o) => o.status === 'PENDING').length,
+      inTransit: orders.filter((o) => ['PROCESSING', 'READY_FOR_PICKUP', 'SHIPPED'].includes(o.status)).length,
+      delivered: orders.filter((o) => o.status === 'DELIVERED').length,
+      totalValue: orders.reduce((s, o) => s + o.totalAmount, 0),
+    }),
+    [orders],
+  );
+
+  const selected = orders.find((o) => o.id === selectedId) ?? null;
+
+  const refresh = () => {
+    setRefreshing(true);
+    window.setTimeout(() => setRefreshing(false), 700);
+  };
+
+  return (
+    <motion.div variants={container} initial="hidden" animate="show" className="space-y-5">
+      {/* ------------------------------- header ------------------------------- */}
+      <motion.div variants={item} className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h2 className="font-display text-xl font-bold tracking-tight text-foreground">Order Management</h2>
+          <p className="mt-0.5 text-xs text-foreground-secondary">
+            Track and manage every order placed on the marketplace.
+          </p>
+        </div>
+        <motion.button
+          whileHover={{ y: -2 }}
+          whileTap={{ scale: 0.97 }}
+          onClick={refresh}
+          className="inline-flex items-center gap-2 self-start rounded-xl border border-border bg-white px-4 py-2.5 text-sm font-medium text-foreground shadow-card transition-colors hover:border-brand-primary/50 hover:text-brand-deep sm:self-auto"
+        >
+          <motion.span animate={refreshing ? { rotate: 360 } : { rotate: 0 }} transition={{ duration: 0.7, ease: 'linear' }} className="inline-flex">
+            <RefreshCw className="h-4 w-4" />
+          </motion.span>
+          Refresh
+        </motion.button>
+      </motion.div>
+
+      {/* -------------------------------- stats ------------------------------- */}
+      <motion.div variants={item} className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {[
+          { label: 'Total Orders', value: String(stats.total), tone: 'text-foreground' },
+          { label: 'Pending', value: String(stats.pending), tone: 'text-amber-600' },
+          { label: 'In Transit', value: String(stats.inTransit), tone: 'text-indigo-600' },
+          { label: 'Total Value', value: inrL(stats.totalValue), tone: 'text-brand-primary' },
+        ].map((s) => (
+          <div key={s.label} className="rounded-xl border border-border bg-white p-4">
+            <p className="text-xs text-foreground-secondary">{s.label}</p>
+            <p className={`mt-1 font-mono text-lg font-bold ${s.tone}`}>{s.value}</p>
+          </div>
+        ))}
+      </motion.div>
+
+      {/* -------------------------------- tabs -------------------------------- */}
+      <motion.div variants={item} className="flex gap-2 overflow-x-auto pb-1">
+        {TABS.map((tab) => {
+          const count = tab.key === 'all' ? orders.length : orders.filter((o) => o.status === tab.key).length;
+          const active = activeTab === tab.key;
+          return (
+            <button
+              key={tab.key}
+              onClick={() => setActiveTab(tab.key)}
+              className={`relative shrink-0 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                active
+                  ? 'border-brand-primary bg-brand-primary text-white'
+                  : 'border-border bg-white text-foreground-secondary hover:border-brand-primary/50'
+              }`}
+            >
+              {tab.label} ({count})
+            </button>
+          );
+        })}
+      </motion.div>
+
+      {/* ------------------------------- search ------------------------------- */}
+      <motion.div variants={item} className="relative">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-foreground-muted" />
+        <input
+          type="text"
+          placeholder="Search by order ID, crop, or seller..."
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          className="h-10 w-full rounded-xl border border-border bg-white pl-10 pr-4 text-sm text-foreground placeholder:text-foreground-muted focus:border-brand-primary focus:outline-none"
+        />
+      </motion.div>
+
+      {/* -------------------------------- table -------------------------------- */}
+      <motion.div variants={item} className="overflow-hidden rounded-2xl border border-border bg-white shadow-card">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-border bg-background text-[10px] uppercase tracking-wider text-foreground-secondary">
+                <th className="px-5 py-3 font-medium">Order</th>
+                <th className="px-5 py-3 font-medium">Crop</th>
+                <th className="hidden px-5 py-3 font-medium md:table-cell">Quantity</th>
+                <th className="hidden px-5 py-3 font-medium lg:table-cell">Supplier</th>
+                <th className="hidden px-5 py-3 font-medium sm:table-cell">Delivery</th>
+                <th className="px-5 py-3 text-center font-medium">Status</th>
+                <th className="px-5 py-3 text-right font-medium">Amount</th>
+                <th className="px-5 py-3 text-center font-medium" />
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/60">
+              {filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="px-5 py-10 text-center text-sm text-foreground-secondary">
+                    No orders found.
+                  </td>
+                </tr>
+              ) : (
+                filtered.map((order, i) => {
+                  const m = statusMeta(order.status);
+                  return (
+                    <motion.tr
+                      key={order.id}
+                      initial={{ opacity: 0, x: -12 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{ duration: 0.4, delay: Math.min(i, 10) * 0.035, ease: EASE }}
+                      className="transition-colors hover:bg-background"
+                    >
+                      <td className="px-5 py-3 font-mono text-xs font-semibold text-foreground">{order.id}</td>
+                      <td className="px-5 py-3 text-foreground">{order.crop}</td>
+                      <td className="hidden px-5 py-3 font-mono text-xs text-foreground-secondary md:table-cell">
+                        {qty(order.quantity)}
+                      </td>
+                      <td className="hidden px-5 py-3 text-foreground-secondary lg:table-cell">{order.sellerName}</td>
+                      <td className="hidden px-5 py-3 text-xs text-foreground-secondary sm:table-cell">
+                        {order.deliveryDate || '—'}
+                      </td>
+                      <td className="px-5 py-3 text-center">
+                        <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${m.chip}`}>
+                          <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />
+                          {m.label}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3 text-right font-mono text-xs font-medium text-foreground">
+                        {inrL(order.totalAmount)}
+                      </td>
+                      <td className="px-5 py-3 text-center">
+                        <button
+                          onClick={() => setSelectedId(order.id)}
+                          aria-label={`View ${order.id}`}
+                          className="grid h-7 w-7 place-items-center rounded-lg bg-brand-subtle text-brand-deep transition-colors hover:bg-brand-primary hover:text-white"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
+                    </motion.tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </motion.div>
+
+      {/* ----------------------------- detail modal ---------------------------- */}
+      <AnimatePresence>
+        {selected && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setSelectedId(null)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 24, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 16, scale: 0.98 }}
+              transition={{ duration: 0.28, ease: EASE }}
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white shadow-float"
+            >
+              <div className="flex items-center justify-between border-b border-border px-5 py-4">
+                <div>
+                  <h3 className="font-display text-base font-bold text-foreground">Order {selected.id}</h3>
+                  <p className="text-xs text-foreground-secondary">Placed on {selected.orderedAt}</p>
+                </div>
+                <button
+                  onClick={() => setSelectedId(null)}
+                  aria-label="Close"
+                  className="grid h-8 w-8 place-items-center rounded-full bg-background text-foreground-secondary transition-colors hover:bg-border"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-4 p-5">
+                <div className="flex items-center justify-between gap-3">
+                  {(() => {
+                    const m = statusMeta(selected.status);
+                    return (
+                      <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${m.chip}`}>
+                        <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />
+                        {m.label}
+                      </span>
+                    );
+                  })()}
+                  <span className="font-mono text-2xl font-bold text-foreground">{inrL(selected.totalAmount)}</span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5 text-sm">
+                  {[
+                    { label: 'Crop', value: `${selected.crop} (${selected.variety})` },
+                    { label: 'Quantity', value: `${selected.quantity.toLocaleString('en-IN')} ${selected.unit}`, mono: true },
+                    { label: 'Supplier', value: selected.sellerName },
+                    { label: 'Quality', value: `${selected.quality} Grade`, mono: true },
+                    { label: 'Price/q', value: inr(selected.pricePerUnit), mono: true },
+                    { label: 'Tracking', value: selected.trackingId || 'Not shipped', mono: true },
+                  ].map((f) => (
+                    <div key={f.label} className="rounded-xl bg-background px-3 py-2.5">
+                      <span className="block text-[11px] text-foreground-secondary">{f.label}</span>
+                      <span className={`font-medium text-foreground ${f.mono ? 'font-mono' : ''}`}>{f.value}</span>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Timeline — driven by the real status history in the store */}
+                <div>
+                  <span className="mb-2 block text-[10px] font-medium uppercase tracking-wide text-foreground-secondary">
+                    Order Timeline
+                  </span>
+                  {selected.timeline.length === 0 ? (
+                    <p className="rounded-xl bg-background px-3 py-3 text-xs text-foreground-secondary">
+                      Status history will appear here as the seller progresses the order.
+                    </p>
+                  ) : (
+                    <ol className="space-y-2">
+                      {selected.timeline.map((step, i) => (
+                        <motion.li
+                          key={`${step.status}-${i}`}
+                          initial={{ opacity: 0, x: -8 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          transition={{ duration: 0.35, delay: i * 0.06, ease: EASE }}
+                          className="flex items-start gap-2.5"
+                        >
+                          <div className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full bg-emerald-500">
+                            <CheckCircle className="h-3 w-3 text-white" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-medium text-foreground">{statusMeta(step.status).label}</p>
+                            {step.note && <p className="truncate text-[11px] text-foreground-secondary">{step.note}</p>}
+                          </div>
+                          <span className="shrink-0 text-[10px] text-foreground-muted">{step.timestamp.slice(0, 10)}</span>
+                        </motion.li>
+                      ))}
+                    </ol>
+                  )}
+                </div>
+
+                <div className="flex gap-2">
+                  {selected.trackingId && (
+                    <motion.button
+                      whileHover={{ scale: 1.02 }}
+                      whileTap={{ scale: 0.98 }}
+                      onClick={() => setSelectedId(null)}
+                      className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-brand-primary text-sm font-semibold text-white transition-colors hover:bg-brand-deep"
+                    >
+                      <Truck className="h-4 w-4" /> Track Shipment
+                    </motion.button>
+                  )}
+                  <button
+                    onClick={() => setSelectedId(null)}
+                    className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-border px-4 text-sm font-medium text-foreground transition-colors hover:border-brand-primary/50"
+                  >
+                    <Download className="h-4 w-4" /> Invoice
+                  </button>
+                </div>
+
+                {!selected.trackingId && (
+                  <p className="flex items-center gap-2 rounded-xl bg-background px-3 py-2.5 text-[11px] text-foreground-secondary">
+                    <Package className="h-3.5 w-3.5 shrink-0" />
+                    Tracking appears once the seller dispatches this order.
+                  </p>
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
+  );
+};
+
+export default BuyerOrders;
