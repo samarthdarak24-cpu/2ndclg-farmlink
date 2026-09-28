@@ -701,6 +701,72 @@ export async function fallbackDispatcher<T>(method: string, path: string, body?:
     return ok({ settlements: list, total: list.length });
   }
 
+  // ----------------------------------------------------
+  // ADMIN SETTLEMENTS
+  // Offline twin of GET /api/admin/settlements: roll realised orders up under
+  // the FPO that owns the listing they were raised on. Without this the admin
+  // ledger renders an empty table in the jsdom harness and any offline build.
+  // ----------------------------------------------------
+  if (cleanPath === '/admin/settlements') {
+    const rate = 0.05;
+    const realised = ['DELIVERED', 'PAYMENT_RELEASED', 'COMPLETED'];
+    const byFpo = new Map<string, { orders: number; gross: number; last: string }>();
+    const produceById = new Map(db.produce.map(p => [p.id, p]));
+
+    for (const o of db.orders) {
+      if (!realised.includes(o.status)) continue;
+
+      // Resolve the order's listing either by the item's produceId (offline
+      // store) or its listingId (backend shape), then attribute to the FPO that
+      // owns it. Falling back to an explicit FPO seller keeps orders without a
+      // resolvable listing from being dropped off the ledger entirely.
+      const item = o.items?.[0] as any;
+      const listing = produceById.get(item?.produceId ?? item?.listingId ?? '')
+        ?? db.produce.find(p => o.items?.some(it => {
+          const key = (it as any).produceId ?? (it as any).listingId;
+          return key === p.id;
+        }));
+
+      const owner = listing?.fpoId
+        ?? (o.sellerType === 'FPO' ? o.sellerId : undefined);
+      if (!owner) continue;
+
+      const b = byFpo.get(owner) ?? { orders: 0, gross: 0, last: '' };
+      b.orders += 1;
+      b.gross += o.totalAmount ?? (o as any).amount ?? 0;
+      const when = o.deliveredAt ?? o.createdAt ?? '';
+      if (when > b.last) b.last = when;
+      byFpo.set(owner, b);
+    }
+
+    const settlements = [...byFpo.entries()].map(([id, b]) => {
+      const commission = Math.round(b.gross * rate);
+      return {
+        id,
+        fpoId: id,
+        name: db.users.find(u => u.id === id)?.name
+          ?? db.fpos.find(f => f.id === id)?.name
+          ?? 'FPO Collective',
+        email: db.users.find(u => u.id === id)?.email ?? '',
+        orders: b.orders,
+        gross: b.gross,
+        commission,
+        net: b.gross - commission,
+        period: b.last || null,
+        status: 'PENDING',
+      };
+    });
+
+    return ok({
+      settlements,
+      total: settlements.length,
+      totalGMV: settlements.reduce((s, r) => s + r.gross, 0),
+      totalCommission: settlements.reduce((s, r) => s + r.commission, 0),
+      totalNet: settlements.reduce((s, r) => s + r.net, 0),
+      commissionRate: rate,
+    });
+  }
+
   if (cleanPath === '/fpo/analytics/summary') {
     const inventory = db.inventory.filter(i => i.fpoId === fpoId);
     const orders = db.orders.filter(

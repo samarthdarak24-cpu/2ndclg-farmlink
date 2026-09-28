@@ -4,7 +4,7 @@ import { login as apiLogin, register as apiRegister, logout as apiLogout, getCur
 interface AuthContextType {
   user: AuthUser | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, role?: string) => Promise<AuthUser>;
   register: (name: string, email: string, password: string, role: string, phone?: string) => Promise<void>;
   logout: () => void;
 }
@@ -21,9 +21,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setLoading(false);
   }, []);
 
-  const login = async (email: string, password: string) => {
-    const { user: u } = await apiLogin(email, password);
+  // Returns the authenticated user so callers can route on the role the SERVER
+  // reports, rather than on local form state. `role` is only sent when a caller
+  // explicitly asks for one — sending a default would let the backend rewrite
+  // an existing account's role.
+  const login = async (email: string, password: string, role?: string): Promise<AuthUser> => {
+    const { user: u } = await apiLogin(email, password, role);
     setUser(u);
+    return u;
   };
 
   const register = async (name: string, email: string, password: string, role: string, phone?: string) => {

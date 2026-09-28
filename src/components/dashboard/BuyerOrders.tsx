@@ -1,9 +1,17 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import { motion, AnimatePresence, type Variants } from 'framer-motion';
 import {
   Search, Eye, X, Truck, Package, CheckCircle, Download, RefreshCw,
 } from 'lucide-react';
 import { useBuyerOrders, statusMeta } from './buyerLive';
+import { toast } from './ui';
+import {
+  CheckAllBar,
+  CheckAllCheckbox,
+  CheckAllStatus,
+  Checkbox,
+  useSelection,
+} from '../selection';
 
 const EASE = [0.16, 1, 0.3, 1] as [number, number, number, number];
 
@@ -37,6 +45,25 @@ const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
 const inrL = (n: number) => `₹${(n / 100000).toFixed(2)}L`;
 const qty = (kg: number) => (kg >= 1000 ? `${(kg / 1000).toFixed(1)} T` : `${kg} kg`);
 
+/** ISO timestamp or plain date → `12 Sep 2026`. Returns null for empty input. */
+const fmtDate = (value?: string): string | null => {
+  if (!value) return null;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+};
+
+/** Colour for the backend's settlement state. */
+const payTone = (status?: string): string => {
+  switch (String(status ?? '').toUpperCase()) {
+    case 'PAID': return 'text-emerald-600';
+    case 'PROCESSING': return 'text-amber-600';
+    case 'FAILED': return 'text-red-600';
+    case 'REFUNDED': return 'text-violet-600';
+    default: return 'text-foreground-muted';
+  }
+};
+
 const BuyerOrders: React.FC = () => {
   const orders = useBuyerOrders();
   const [activeTab, setActiveTab] = useState<OrderTab>('all');
@@ -51,6 +78,7 @@ const BuyerOrders: React.FC = () => {
       const textOk =
         !q ||
         o.id.toLowerCase().includes(q) ||
+        (o.orderNumber ?? '').toLowerCase().includes(q) ||
         o.crop.toLowerCase().includes(q) ||
         o.sellerName.toLowerCase().includes(q);
       return tabOk && textOk;
@@ -69,6 +97,27 @@ const BuyerOrders: React.FC = () => {
   );
 
   const selected = orders.find((o) => o.id === selectedId) ?? null;
+
+  // Check-all selection over the currently filtered rows. `allIds` is the full
+  // order list so a selection made under one tab survives a tab switch.
+  const filteredIds = useMemo(() => filtered.map((o) => o.id), [filtered]);
+  const allOrderIds = useMemo(() => orders.map((o) => o.id), [orders]);
+  const {
+    selected: selectedIds,
+    selectedSet,
+    summary,
+    toggle: toggleOne,
+    toggleAll,
+    clear: clearSelection,
+    invert: invertSelection,
+  } = useSelection({ ids: filteredIds, allIds: allOrderIds });
+
+  const handleRowCheck = useCallback(
+    (id: string, next: boolean) => {
+      if (next !== selectedSet.has(id)) toggleOne(id);
+    },
+    [selectedSet, toggleOne],
+  );
 
   const refresh = () => {
     setRefreshing(true);
@@ -146,12 +195,76 @@ const BuyerOrders: React.FC = () => {
         />
       </motion.div>
 
+      {/* ---------------------- check-all selection bar ----------------------- */}
+      <motion.div variants={item} className="space-y-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <CheckAllCheckbox
+            summary={summary}
+            onToggleAll={toggleAll}
+            noun="orders"
+            testId="orders-check-all"
+          />
+          <span className="text-xs text-foreground-secondary" data-testid="orders-rowcount">
+            {filtered.length} of {orders.length} orders shown
+          </span>
+          {summary.hidden > 0 && (
+            <span className="text-xs text-amber-700" data-testid="orders-hidden">
+              {summary.hidden} selected outside this view
+            </span>
+          )}
+        </div>
+
+        <CheckAllStatus
+          summary={summary}
+          selectedIds={selectedIds}
+          idPrefix="orders-check-all"
+          testId="orders-check-all-status"
+        />
+
+        <CheckAllBar
+          summary={summary}
+          noun="order"
+          onClear={clearSelection}
+          onInvert={invertSelection}
+          idPrefix="orders-check-all"
+          testId="orders-check-all-bar"
+          actions={
+            <>
+              <button
+                onClick={() => { toast.success(`Exporting ${summary.count} order(s)`); clearSelection(); }}
+                className="h-8 rounded-lg border border-border bg-white px-3 text-xs font-medium text-foreground hover:border-brand-primary"
+                data-testid="orders-bulk-export"
+              >
+                Export
+              </button>
+              <button
+                onClick={() => { toast.success(`Tracking ${summary.count} order(s)`); clearSelection(); }}
+                className="h-8 rounded-lg bg-brand-deep px-3 text-xs font-medium text-white hover:bg-brand-primary"
+                data-testid="orders-bulk-track"
+              >
+                Track all
+              </button>
+            </>
+          }
+        />
+      </motion.div>
+
       {/* -------------------------------- table -------------------------------- */}
       <motion.div variants={item} className="overflow-hidden rounded-2xl border border-border bg-white shadow-card">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-border bg-background text-[10px] uppercase tracking-wider text-foreground-secondary">
+                <th className="w-10 px-4 py-3">
+                  <Checkbox
+                    checked={summary.all}
+                    indeterminate={summary.some}
+                    onChange={toggleAll}
+                    label={`Select all ${filtered.length} orders`}
+                    size="sm"
+                    testId="orders-head-checkbox"
+                  />
+                </th>
                 <th className="px-5 py-3 font-medium">Order</th>
                 <th className="px-5 py-3 font-medium">Crop</th>
                 <th className="hidden px-5 py-3 font-medium md:table-cell">Quantity</th>
@@ -159,35 +272,53 @@ const BuyerOrders: React.FC = () => {
                 <th className="hidden px-5 py-3 font-medium sm:table-cell">Delivery</th>
                 <th className="px-5 py-3 text-center font-medium">Status</th>
                 <th className="px-5 py-3 text-right font-medium">Amount</th>
+                <th className="px-5 py-3 text-center font-medium">Payment</th>
                 <th className="px-5 py-3 text-center font-medium" />
               </tr>
             </thead>
             <tbody className="divide-y divide-border/60">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-5 py-10 text-center text-sm text-foreground-secondary">
+                  <td colSpan={10} className="px-5 py-10 text-center text-sm text-foreground-secondary">
                     No orders found.
                   </td>
                 </tr>
               ) : (
                 filtered.map((order, i) => {
                   const m = statusMeta(order.status);
+                  const checked = selectedSet.has(order.id);
                   return (
                     <motion.tr
                       key={order.id}
                       initial={{ opacity: 0, x: -12 }}
                       animate={{ opacity: 1, x: 0 }}
                       transition={{ duration: 0.4, delay: Math.min(i, 10) * 0.035, ease: EASE }}
-                      className="transition-colors hover:bg-background"
+                      className={`transition-colors ${checked ? 'bg-brand-subtle/70' : 'hover:bg-background'}`}
+                      data-testid="order-row"
+                      data-row-id={order.id}
+                      data-checked={checked ? 'true' : 'false'}
                     >
-                      <td className="px-5 py-3 font-mono text-xs font-semibold text-foreground">{order.id}</td>
-                      <td className="px-5 py-3 text-foreground">{order.crop}</td>
+                      <td className="w-10 px-4 py-3">
+                        <Checkbox
+                          checked={checked}
+                          onChange={(next) => handleRowCheck(order.id, next)}
+                          label={`Select order ${order.orderNumber || order.id}`}
+                          testId={`order-check-${order.id}`}
+                        />
+                      </td>
+                      <td className="px-5 py-3 font-mono text-xs font-semibold text-foreground">{order.orderNumber || order.id}</td>
+                      <td className="px-5 py-3 text-foreground">
+                        {order.crop}
+                        {order.variety ? (
+                          <span className="ml-1.5 text-[10px] text-foreground-muted">{order.variety}</span>
+                        ) : null}
+                      </td>
                       <td className="hidden px-5 py-3 font-mono text-xs text-foreground-secondary md:table-cell">
                         {qty(order.quantity)}
                       </td>
                       <td className="hidden px-5 py-3 text-foreground-secondary lg:table-cell">{order.sellerName}</td>
                       <td className="hidden px-5 py-3 text-xs text-foreground-secondary sm:table-cell">
-                        {order.deliveryDate || '—'}
+                        {fmtDate(order.deliveryDate) ?? fmtDate(order.eta) ?? '—'}
                       </td>
                       <td className="px-5 py-3 text-center">
                         <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${m.chip}`}>
@@ -195,8 +326,22 @@ const BuyerOrders: React.FC = () => {
                           {m.label}
                         </span>
                       </td>
-                      <td className="px-5 py-3 text-right font-mono text-xs font-medium text-foreground">
-                        {inrL(order.totalAmount)}
+                      <td className="px-5 py-3 text-right">
+                        <div className="font-mono text-xs font-medium text-foreground">
+                          {inrL(order.totalAmount)}
+                        </div>
+                        {/* Transport is charged separately by the backend; showing
+                            the total alone hid where the money went. */}
+                        {order.transportCost ? (
+                          <div className="font-mono text-[10px] text-foreground-muted">
+                            incl. {inr(order.transportCost)} freight
+                          </div>
+                        ) : null}
+                      </td>
+                      <td className="px-5 py-3 text-center" data-payment-status={order.paymentStatus ?? ''}>
+                        <span className={`text-[10px] font-medium ${payTone(order.paymentStatus)}`}>
+                          {order.paymentStatus ?? 'PENDING'}
+                        </span>
                       </td>
                       <td className="px-5 py-3 text-center">
                         <button

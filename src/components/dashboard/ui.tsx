@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { CheckCircle2, XCircle, Info, X, Loader2, AlertTriangle } from 'lucide-react';
 
 // ============================================================================
@@ -14,6 +14,15 @@ interface Toast { id: number; kind: ToastKind; title: string; message?: string }
 
 const ToastCtx = createContext<{ push: (kind: ToastKind, title: string, message?: string) => void } | null>(null);
 
+// Module-level push so non-component modules can raise toasts without the hook.
+// The provider registers its `push` here on mount (and clears it on unmount).
+let _push: ((kind: ToastKind, title: string, message?: string) => void) | null = null;
+export const toast = {
+  success: (title: string, message?: string) => (_push ? _push('success', title, message) : alert(title)),
+  error: (title: string, message?: string) => (_push ? _push('error', title, message) : alert(title)),
+  info: (title: string, message?: string) => (_push ? _push('info', title, message) : alert(title)),
+};
+
 export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const push = useCallback((kind: ToastKind, title: string, message?: string) => {
@@ -21,6 +30,8 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setToasts((t) => [...t.slice(-3), { id, kind, title, message }]);
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3800);
   }, []);
+  // Register the live push handler so the module-level `toast` proxy works.
+  useEffect(() => { _push = push; return () => { _push = null; }; }, [push]);
   return (
     <ToastCtx.Provider value={{ push }}>
       {children}

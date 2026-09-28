@@ -19,12 +19,16 @@ export const LoginPage: React.FC = () => {
     setError('');
     setLoading(true);
     try {
+      // The server is authoritative about the account's role. Routing on local
+      // form state would send a user to a dashboard their token cannot access.
+      let effectiveRole = role;
       if (isLogin) {
-        await login(email, password);
+        const u = await login(email, password);
+        effectiveRole = u.role;
       } else {
         await register(name, email, password, role);
       }
-      const prefix = role === 'FARMER' ? '/farmer' : role === 'BUYER' ? '/buyer' : role === 'FPO' ? '/fpo' : '/admin';
+      const prefix = effectiveRole === 'FARMER' ? '/farmer' : effectiveRole === 'BUYER' ? '/buyer' : effectiveRole === 'FPO' ? '/fpo' : '/admin';
       navigate(`${prefix}/dashboard`);
     } catch (err: any) {
       setError(err.message || 'Authentication failed');

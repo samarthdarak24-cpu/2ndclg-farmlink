@@ -9,7 +9,7 @@
 // ---------------------------------------------------------------------------
 
 import { db } from './store';
-import type { Order, OrderItem, ProduceListing } from './types';
+import type { Fpo, Order, OrderItem, ProduceListing } from './types';
 
 export function findProduce(produceId: string): ProduceListing | undefined {
   return db.produce.find((p) => p.id === produceId);
@@ -25,15 +25,26 @@ export function resolveUserName(userId: string): string {
   return db.users.find((u) => u.id === userId)?.name ?? userId;
 }
 
+/** Find the FPO row for either the fixture id or the backend's own id. */
+export function findFpo(sellerId: string): Fpo | undefined {
+  return db.fpos.find((f) => f.id === sellerId)
+    ?? db.fpos.find((f) => f.backendId === sellerId)
+    ?? db.fpos.find((f) => f.userId === sellerId);
+}
+
 export function resolveSellerName(sellerId: string, sellerType: 'FARMER' | 'FPO'): string {
-  if (sellerType === 'FPO') return db.fpos.find((f) => f.id === sellerId)?.name ?? sellerId;
+  if (sellerType === 'FPO') {
+    // The FPO's profile/user id is what listings reference, and that differs
+    // from the fixture id — matching only on `id` left a raw cuid in the table.
+    return findFpo(sellerId)?.name ?? sellerId;
+  }
   const profile = db.farmers.find((f) => f.id === sellerId);
   const user = profile ? db.users.find((u) => u.id === profile.userId) : undefined;
   return user?.name ?? profile?.code ?? sellerId;
 }
 
 export function resolveSellerLocation(sellerId: string, sellerType: 'FARMER' | 'FPO'): string {
-  if (sellerType === 'FPO') return db.fpos.find((f) => f.id === sellerId)?.location ?? '—';
+  if (sellerType === 'FPO') return findFpo(sellerId)?.location || '—';
   const profile = db.farmers.find((f) => f.id === sellerId);
   if (!profile) return '—';
   return [profile.village, profile.district].filter(Boolean).join(', ') || '—';

@@ -24,14 +24,8 @@
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
 
-    <!-- Farmilink Saathi voice assistant (Web Speech API + Gemini backend).
-         data-api-url should point to the backend API (dev: http://localhost:3001). -->
-    <script
-      src="/assistant.js"
-      data-user-id="farmilink-saathi"
-      data-api-url="http://localhost:3001"
-      data-theme="farm"
-      defer
-    ></script>
+    <!-- Saathi assistant is mounted in-app by <VoiceAssistant /> (src/App.tsx),
+         which uses the signed-in user so per-role answers are correct. The old
+         standalone widget (public/assistant.js) has been retired. -->
   </body>
 </html>

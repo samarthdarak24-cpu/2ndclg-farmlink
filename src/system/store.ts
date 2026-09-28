@@ -354,6 +354,11 @@ const ORDERS: Array<{
   // --- B003 Organic Basket (Bengaluru) ---
   { id: 'KNX-2026-1020', buyerId: 'U-B003', sellerId: 'FPO01', produceId: 'PL3004', qty: 600, rate: 85, status: 'DELIVERED', placed: '2026-08-13', daysOut: 6, rating: 5 },
   { id: 'KNX-2026-1021', buyerId: 'U-B003', sellerId: 'F101', produceId: 'PL2002', qty: 800, rate: 71, status: 'DELIVERED', placed: '2026-08-16', daysOut: 5, rating: 4 },
+  // FPO02 needs at least one *realised* order of its own: without it the
+  // settlement ledger only ever had one FPO on it, and the partial-selection
+  // behaviour (select-all then deselect one row) was untestable — deselecting
+  // the only row is "none", not "partial".
+  { id: 'KNX-2026-1028', buyerId: 'U-B003', sellerId: 'FPO02', produceId: 'PL3008', qty: 1000, rate: 24, status: 'DELIVERED', placed: '2026-08-12', daysOut: 5, rating: 5 },
   { id: 'KNX-2026-1022', buyerId: 'U-B003', sellerId: 'FPO02', produceId: 'PL3008', qty: 3500, rate: 24, status: 'SHIPPED', placed: '2026-08-21', daysOut: 7 },
   { id: 'KNX-2026-1023', buyerId: 'U-B003', sellerId: 'F102', produceId: 'PL2006', qty: 2000, rate: 19, status: 'DELIVERED', placed: '2026-08-17', daysOut: 4, rating: 3 },
   { id: 'KNX-2026-1024', buyerId: 'U-B003', sellerId: 'FPO01', produceId: 'PL3001', qty: 2200, rate: 27, status: 'READY_FOR_PICKUP', placed: '2026-08-25', daysOut: 7 },

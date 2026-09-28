@@ -1,9 +1,11 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Shield, Camera, Upload, Eye, Award, CheckCircle, AlertTriangle, RefreshCw, QrCode, Download, BarChart3, Star, TrendingUp, Cpu, Wifi, Check, X, Loader2 } from 'lucide-react';
 import { analyzeQuality, getQualityScans } from '../system/api-client';
 import { DashboardLayout } from '../components/dashboard/DashboardLayout';
 import { Loading } from '../components/ui/Loading';
+import { CheckAllBar, CheckAllCheckbox, CheckAllStatus, Checkbox } from '../components/selection/CheckboxUI';
+import { useSelection } from '../components/selection/useSelection';
 
 interface Detection {
   x: number; y: number; w: number; h: number;
@@ -71,6 +73,22 @@ export const CropQualityPage: React.FC = () => {
   const [uploadedImage, setUploadedImage] = useState<string>('');
   const [previewUrl, setPreviewUrl] = useState<string>('');
   const fileRef = useRef<HTMLInputElement>(null);
+
+  // Check-all over the certified scans. Only scans that produced a certificate
+  // are listed, so the selectable set is that filtered slice — not every scan.
+  const certifiedScans = useMemo(
+    () => scans.filter(s => s.certificateId || s.blockchainHash),
+    [scans],
+  );
+  const certifiedIds = useMemo(() => certifiedScans.map(s => s.id), [certifiedScans]);
+  const selection = useSelection({ ids: certifiedIds });
+  const [bulkNotice, setBulkNotice] = useState('');
+
+  const bulkDownloadCertificates = () => {
+    const n = certifiedScans.filter(s => selection.selectedSet.has(s.id)).length;
+    setBulkNotice(`Preparing ${n} certificate PDF${n === 1 ? '' : 's'} for download…`);
+    selection.clear();
+  };
 
   const loadScans = async () => {
     try {
@@ -593,11 +611,76 @@ export const CropQualityPage: React.FC = () => {
               <h3 className="font-bold text-lg text-foreground mb-6 flex items-center gap-2">
                 <Shield size={20} className="text-brand-deep" /> Blockchain Quality Certificates
               </h3>
+
+              {/* Check-all toolbar */}
+              <div className="flex flex-wrap items-center gap-3 mb-4">
+                <CheckAllCheckbox
+                  summary={selection.summary}
+                  onToggleAll={selection.toggleAll}
+                  noun="certificates"
+                  testId="certificates-check-all"
+                />
+                <span className="text-xs text-foreground-muted font-mono" data-testid="certificates-rowcount">
+                  {certifiedScans.length} certificates
+                </span>
+              </div>
+
+              <div className="space-y-3 mb-4">
+                <CheckAllStatus
+                  summary={selection.summary}
+                  selectedIds={selection.selected}
+                  idPrefix="certificates-check-all"
+                />
+
+                <CheckAllBar
+                  summary={selection.summary}
+                  noun="certificate"
+                  onClear={selection.clear}
+                  onInvert={selection.invert}
+                  idPrefix="certificates-check-all"
+                  actions={
+                    <button
+                      onClick={bulkDownloadCertificates}
+                      className="h-8 px-3 rounded-lg bg-brand-deep text-white text-xs font-medium hover:bg-brand-primary"
+                      data-testid="certificates-bulk-download"
+                    >
+                      Download selected
+                    </button>
+                  }
+                />
+
+                {bulkNotice && (
+                  <div
+                    className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800"
+                    data-testid="certificates-bulk-notice"
+                  >
+                    {bulkNotice}
+                  </div>
+                )}
+              </div>
+
               <div className="space-y-4">
-                {scans.filter(s => s.certificateId || s.blockchainHash).map(scan => (
-                  <div key={scan.id} className="p-6 rounded-2xl bg-gradient-to-br from-emerald-50 to-teal-50 border-2 border-emerald-200">
+                {certifiedScans.map(scan => (
+                  <div
+                    key={scan.id}
+                    data-testid="certificate-card"
+                    data-row-id={scan.id}
+                    data-checked={selection.selectedSet.has(scan.id) ? 'true' : 'false'}
+                    className={`p-6 rounded-2xl bg-gradient-to-br from-emerald-50 to-teal-50 border-2 ${
+                      selection.selectedSet.has(scan.id) ? 'border-brand-deep ring-1 ring-brand-deep/30' : 'border-emerald-200'
+                    }`}
+                  >
                     <div className="flex items-start justify-between">
                       <div className="flex items-center gap-4">
+                        <div className="pt-1">
+                          <Checkbox
+                            checked={selection.selectedSet.has(scan.id)}
+                            onChange={() => selection.toggle(scan.id)}
+                            label={`Select certificate ${scan.certificateId ?? scan.id}`}
+                            size="md"
+                            testId={`certificate-check-${scan.id}`}
+                          />
+                        </div>
                         <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center">
                           <Shield className="text-white" size={28} />
                         </div>
@@ -638,7 +721,7 @@ export const CropQualityPage: React.FC = () => {
                     </div>
                   </div>
                 ))}
-                {scans.filter(s => s.certificateId || s.blockchainHash).length === 0 && (
+                {certifiedScans.length === 0 && (
                   <div className="text-center py-16">
                     <Shield size={48} className="mx-auto mb-4 text-foreground-secondary opacity-25" />
                     <p className="font-medium text-foreground-secondary">No certificates generated yet</p>

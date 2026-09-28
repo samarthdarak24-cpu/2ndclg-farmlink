@@ -41,6 +41,21 @@ export function getAuthToken(): string | null {
   return authToken;
 }
 
+/**
+ * The backend's Saathi assistant resolves the caller by user *id* (not by JWT),
+ * so the widget has to send the persisted user id along with the message.
+ */
+export function getCurrentUserId(): string | null {
+  try {
+    const raw = localStorage.getItem('kisanexus_user') || localStorage.getItem('kn_user');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed?.id ?? parsed?.user?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
 async function request<T>(
   method: string,
   path: string,
@@ -102,6 +117,7 @@ async function request<T>(
 
 const get = <T>(path: string) => request<T>('GET', path);
 const post = <T>(path: string, body?: unknown) => request<T>('POST', path, body);
+const patch = <T>(path: string, body?: unknown) => request<T>('PATCH', path, body);
 const put = <T>(path: string, body?: unknown) => request<T>('PUT', path, body);
 const del = <T>(path: string) => request<T>('DELETE', path);
 
@@ -124,6 +140,21 @@ export const httpAuth = {
 
   changePassword: (currentPassword: string, newPassword: string) =>
     put<null>('/auth/password', { currentPassword, newPassword }),
+
+  /**
+   * Request a password-reset token for a registered email/phone (no auth).
+   * This deployment has no mail transport, so the response also carries
+   * `resetToken` — the UI surfaces it rather than pretending an email was sent.
+   */
+  forgotPassword: (identifier: string) =>
+    post<{ message: string; resetToken?: string; expiresInMinutes?: number }>(
+      '/auth/forgot-password',
+      { identifier }
+    ),
+
+  /** Redeem a reset token and set a new password (no auth). */
+  resetPassword: (token: string, newPassword: string) =>
+    post<{ message: string }>('/auth/reset-password', { token, newPassword }),
 };
 
 // ============================================================================
@@ -246,8 +277,12 @@ export const httpOrders = {
   placeOrder: (data: { produceId: string; quantity: number; deliveryLocation: string; deliveryAddress?: string; notes?: string }) =>
     post<any>('/orders', data),
   cancelOrder: (id: string) => post<null>(`/orders/${id}/cancel`, {}),
+  /** Charge the buyer and lock the funds in escrow (mock gateway). */
+  payOrder: (id: string, method = 'UPI') => post<any>(`/orders/${id}/pay`, { method }),
+  /** Buyer confirms receipt, which releases the escrow to the seller. */
+  confirmDelivery: (id: string) => post<any>(`/orders/${id}/confirm-delivery`, {}),
   updateStatus: (id: string, status: string, note?: string) =>
-    post<any>(`/orders/${id}/status`, { status, note }),
+    patch<any>(`/orders/${id}/status`, { status, note }),
 };
 
 // ============================================================================
@@ -287,8 +322,58 @@ export const httpAI = {
     const qs = q.toString();
     return get<any>(`/ai/price/history${qs ? `?${qs}` : ''}`);
   },
+  /**
+   * AI recommendations addressed to the signed-in account (GET /ai/insights).
+   * Backed by the AIInsight table — demand, price and quality advisories that
+   * the platform generated from live marketplace data.
+   */
+  insights: (params?: { limit?: number }) => {
+    const q = new URLSearchParams();
+    if (params?.limit) q.set('limit', String(params.limit));
+    const qs = q.toString();
+    return get<any>(`/ai/insights${qs ? `?${qs}` : ''}`);
+  },
   qualityCheck: (data: { produceId?: string; imageUrl: string }) =>
     post<any>('/ai/quality', data),
+  /**
+   * Saathi conversational assistant (multilingual, function-calling).
+   * Backed by POST /api/assistant/:userId/chat, which answers from live platform
+   * data and can drive safe UI actions via `navigateTo`.
+   */
+  assistant: async (
+    message: string,
+    lang = 'en',
+    conversationHistory: Array<{ role: string; text: string }> = []
+  ) => {
+    const uid = getCurrentUserId() ?? 'demo';
+    const res = await post<any>(`/assistant/${uid}/chat`, {
+      message,
+      lang,
+      conversationHistory,
+      userId: uid,
+    });
+    if (!res.success) {
+      return res as ApiResponse<{ reply: string; navigateTo: string | null }>;
+    }
+    // The assistant endpoint answers flat ({success, reply, navigateTo, ...})
+    // rather than wrapping its payload in `data`, so normalise it into the
+    // standard envelope that every other httpAI caller returns.
+    return {
+      success: true,
+      data: {
+        reply: res.reply ?? res.data?.reply ?? '',
+        navigateTo: res.navigateTo ?? res.data?.navigateTo ?? null,
+        lang: res.lang ?? lang,
+        assistantName: res.assistantName ?? 'Saathi',
+      },
+      timestamp: res.timestamp ?? new Date().toISOString(),
+    } as ApiResponse<{
+      reply: string;
+      navigateTo: string | null;
+      lang: string;
+      assistantName: string;
+    }>;
+  },
 };
 
 // ============================================================================
@@ -402,6 +487,10 @@ export const httpFpo = {
   // Inventory
   getInventory: () => get<any>('/fpo/inventory'),
 
+  // Listings (produce the FPO offers on the marketplace)
+  getListings: () => get<any>('/fpo/listings'),
+  createListing: (data: any) => post<any>('/fpo/listings', data),
+
   // Aggregation
   getAggregation: () => get<any>('/fpo/aggregation'),
   createBatch: (data: { cropId: string; cropName: string }) => post<any>('/fpo/aggregation', data),
@@ -448,11 +537,14 @@ export const httpFpo = {
 // ============================================================================
 export const httpAdmin = {
   getOverview: () => get<any>('/admin/overview'),
+  // `limit` was accepted but never sent, so every call silently fell back to
+  // the server's default page of 20 — 47 of 67 users never reached the screen.
   getUsers: (params?: { role?: string; status?: string; page?: number; limit?: number }) => {
     const q = new URLSearchParams();
     if (params?.role) q.set('role', params.role);
     if (params?.status) q.set('status', params.status);
     if (params?.page) q.set('page', String(params.page));
+    if (params?.limit) q.set('limit', String(params.limit));
     const qs = q.toString();
     return get<any>(`/admin/users${qs ? `?${qs}` : ''}`);
   },
@@ -462,6 +554,7 @@ export const httpAdmin = {
     const q = new URLSearchParams();
     if (params?.status) q.set('status', params.status);
     if (params?.page) q.set('page', String(params.page));
+    if (params?.limit) q.set('limit', String(params.limit));
     const qs = q.toString();
     return get<any>(`/admin/orders${qs ? `?${qs}` : ''}`);
   },
@@ -469,9 +562,12 @@ export const httpAdmin = {
     const q = new URLSearchParams();
     if (params?.status) q.set('status', params.status);
     if (params?.page) q.set('page', String(params.page));
+    if (params?.limit) q.set('limit', String(params.limit));
     const qs = q.toString();
     return get<any>(`/admin/payments${qs ? `?${qs}` : ''}`);
   },
+  // Platform-side settlement ledger: one row per FPO with realised orders.
+  getSettlements: () => get<any>('/admin/settlements'),
   getPendingVerifications: () => get<any>('/admin/verify/farmers'),
   verifyFarmer: (id: string, action: 'approve' | 'reject') =>
     post<any>(`/admin/verify/farmers/${id}`, { action }),

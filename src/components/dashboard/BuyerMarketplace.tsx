@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { toast } from './ui';
 import {
   Search, Filter, MapPin, Star, ShieldCheck, Award, Eye, X,
   ShoppingCart, MessageSquare, Phone, ChevronRight, Heart,
@@ -241,7 +242,7 @@ const BuyerMarketplace: React.FC = () => {
             <SlidersHorizontal className="w-4 h-4" /> Filters
           </button>
           {compareList.length > 0 && (
-            <button onClick={() => alert(`Comparing ${compareList.length} listings`)} className="h-10 px-4 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] flex items-center gap-2">
+            <button onClick={() => toast.success(`Comparing ${compareList.length} listings`)} className="h-10 px-4 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] flex items-center gap-2">
               Compare ({compareList.length})
             </button>
           )}
@@ -378,10 +379,10 @@ const BuyerMarketplace: React.FC = () => {
                 <button onClick={() => setSelectedListing(listing)} className="flex-1 h-8 rounded-lg bg-[#3F6B3F] text-white text-xs font-medium hover:bg-[#2d5a3d] flex items-center justify-center gap-1">
                   <Eye className="w-3 h-3" /> View
                 </button>
-                <button onClick={() => alert(`Requesting quote from ${listing.fpoName}...`)} className="h-8 px-3 rounded-lg border border-[rgba(30,50,30,0.12)] flex items-center justify-center hover:border-[#3F6B3F]">
+                <button onClick={() => toast.success(`Requesting quote from ${listing.fpoName}...`)} className="h-8 px-3 rounded-lg border border-[rgba(30,50,30,0.12)] flex items-center justify-center hover:border-[#3F6B3F]">
                   <MessageSquare className="w-3.5 h-3.5 text-[#687268]" />
                 </button>
-                <button onClick={() => alert(`Placing order with ${listing.fpoName}...`)} className="h-8 px-3 rounded-lg border border-[rgba(30,50,30,0.12)] flex items-center justify-center hover:border-[#3F6B3F]">
+                <button onClick={() => toast.success(`Placing order with ${listing.fpoName}...`)} className="h-8 px-3 rounded-lg border border-[rgba(30,50,30,0.12)] flex items-center justify-center hover:border-[#3F6B3F]">
                   <ShoppingCart className="w-3.5 h-3.5 text-[#687268]" />
                 </button>
               </div>
@@ -435,13 +436,13 @@ const BuyerMarketplace: React.FC = () => {
               </div>
 
               <div className="flex gap-2">
-                <button onClick={() => { alert(`Contacting ${selectedListing.fpoName}...`); setSelectedListing(null); }} className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center justify-center gap-2">
+                <button onClick={() => { toast.success(`Contacting ${selectedListing.fpoName}...`); setSelectedListing(null); }} className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center justify-center gap-2">
                   <Phone className="w-4 h-4" /> Contact FPO
                 </button>
-                <button onClick={() => { alert(`Requesting quote from ${selectedListing.fpoName}...`); setSelectedListing(null); }} className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center justify-center gap-2">
+                <button onClick={() => { toast.success(`Requesting quote from ${selectedListing.fpoName}...`); setSelectedListing(null); }} className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center justify-center gap-2">
                   Request Quote
                 </button>
-                <button onClick={() => { alert(`Placing order with ${selectedListing.fpoName}...`); setSelectedListing(null); }} className="flex-1 h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] flex items-center justify-center gap-2">
+                <button onClick={() => { toast.success(`Placing order with ${selectedListing.fpoName}...`); setSelectedListing(null); }} className="flex-1 h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] flex items-center justify-center gap-2">
                   <ShoppingCart className="w-4 h-4" /> Place Order
                 </button>
               </div>

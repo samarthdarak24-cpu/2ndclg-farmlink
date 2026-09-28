@@ -413,7 +413,7 @@ const BuyerDashboard: React.FC = () => {
                       className="transition-colors hover:bg-background"
                     >
                       <td className="py-3 pr-3">
-                        <p className="font-mono text-xs font-semibold text-foreground">{o.id}</p>
+                        <p className="font-mono text-xs font-semibold text-foreground">{o.orderNumber || o.id}</p>
                         <p className="text-[11px] text-foreground-secondary">{o.crop}</p>
                       </td>
                       <td className="py-3 pr-3">
@@ -493,7 +493,7 @@ const BuyerDashboard: React.FC = () => {
                   className="flex items-center justify-between gap-3 rounded-xl bg-background px-3 py-2.5 transition-colors hover:bg-brand-subtle"
                 >
                   <div className="min-w-0">
-                    <p className="font-mono text-xs font-semibold text-foreground">{o.id}</p>
+                    <p className="font-mono text-xs font-semibold text-foreground">{o.orderNumber || o.id}</p>
                     <p className="truncate text-[11px] text-foreground-secondary">
                       {o.crop} · {qty(o.quantity)} · {o.sellerName}
                     </p>

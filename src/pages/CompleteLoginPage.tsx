@@ -79,12 +79,15 @@ export const CompleteLoginPage: React.FC = () => {
 
     try {
       const { token, user } = await apiLogin(formData.email, formData.password, role.toUpperCase());
-      
+
       // Store user in localStorage for persistence
       localStorage.setItem('kn_user', JSON.stringify(user));
       localStorage.setItem('kn_role', user.role.toLowerCase());
 
-      navigate(`/${role}/dashboard`);
+      // Route on the role the SERVER returned, not the tab that was clicked.
+      // The account's role is a property of the account; navigating on local
+      // state could land a user on a dashboard their token gets 403 on.
+      navigate(`/${String(user.role).toLowerCase()}/dashboard`);
     } catch (err: any) {
       alert(err.message || 'Login failed');
     } finally {

@@ -16,11 +16,11 @@ import { db, emit, nextId } from '../system/store';
 import { useDataService } from '../system/data-service';
 import { decorateOrder, fpoOrderScope, resolveCropName, resolveSellerLocation, resolveSellerName } from '../system/relations';
 import { getActorIds } from '../system/session';
-import { setOrderStatus as apiSetOrderStatus, createAggregation } from '../system/api';
 import {
   httpFarmer, httpMarketplace, httpOrders, httpPayments,
   httpAI, httpTrace, httpSchemes, httpAdmin, httpBuyer, httpFpo, httpMandi, httpCrops,
 } from '../system/http';
+import { syncNow } from '../system/backend-sync';
 import { CropQualityPage } from './CropQualityPage';
 import { BlockchainVerifyPage } from './BlockchainVerifyPage';
 import { PaymentsPage } from '../components/dashboard/PaymentsPage';
@@ -28,7 +28,6 @@ import { ProducePage } from '../components/dashboard/ProducePage';
 import { LiveMandiPage } from '../components/dashboard/LiveMandiPage';
 import FpoDashboard from '../components/dashboard/FpoDashboard';
 import FpoMarketplace from '../components/dashboard/FpoMarketplace';
-import FpoOrders from '../components/dashboard/FpoOrders';
 import FpoInventory from '../components/dashboard/FpoInventory';
 import FpoPayments from '../components/dashboard/FpoPayments';
 import FpoQuality from '../components/dashboard/FpoQuality';
@@ -44,6 +43,9 @@ import BuyerTraceability from '../components/dashboard/BuyerTraceability';
 import BuyerAiInsights from '../components/dashboard/BuyerAiInsights';
 import FarmerLogisticsPage from './FarmerLogisticsPage';
 import FarmerAIIntelligencePage from './FarmerAIIntelligencePage';
+import { CheckAllBar, CheckAllCheckbox, CheckAllStatus, Checkbox } from '../components/selection/CheckboxUI';
+import { useSelection } from '../components/selection/useSelection';
+import { DataTable, type DataTableColumn } from '../components/dashboard/DataTable';
 
 const crops = ['Tomato', 'Onion', 'Wheat', 'Pomegranate', 'Potato', 'Soybean', 'Cotton'];
 const states = ['Maharashtra', 'Karnataka', 'Madhya Pradesh', 'Gujarat', 'Rajasthan', 'Punjab'];
@@ -90,7 +92,8 @@ const Button: React.FC<{
   children: React.ReactNode; onClick?: () => void; disabled?: boolean;
   variant?: 'primary' | 'lime' | 'ghost' | 'danger' | 'soft';
   className?: string; type?: 'button' | 'submit'; loading?: boolean;
-}> = ({ children, onClick, disabled, variant = 'primary', className = '', type = 'button', loading }) => {
+  'data-testid'?: string;
+}> = ({ children, onClick, disabled, variant = 'primary', className = '', type = 'button', loading, ...rest }) => {
   const v = {
     primary: 'bg-brand-deep text-white hover:bg-[#1c2e24]',
     lime: 'bg-brand-fresh text-brand-dark hover:bg-[#8cba36]',
@@ -99,7 +102,7 @@ const Button: React.FC<{
     soft: 'bg-brand-subtle text-brand-deep hover:bg-brand-fresh/20',
   }[variant];
   return (
-    <button type={type} onClick={onClick} disabled={disabled || loading}
+    <button type={type} onClick={onClick} disabled={disabled || loading} data-testid={rest['data-testid']}
       className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full text-sm font-semibold transition-all disabled:opacity-50 ${v} ${className}`}>
       {loading && <Loader2 className="w-4 h-4 animate-spin" />}
       {children}
@@ -746,6 +749,23 @@ const ORDER_STATUSES = {
   PICKED_UP: { label: 'Picked Up', color: 'bg-indigo-500', text: 'text-indigo-700', bg: 'bg-indigo-50', border: 'border-indigo-200', gradient: 'from-indigo-500 to-indigo-600', step: 4 },
   DELIVERED: { label: 'Delivered', color: 'bg-green-500', text: 'text-green-700', bg: 'bg-green-50', border: 'border-green-200', gradient: 'from-green-500 to-emerald-500', step: 6 },
   CANCELLED: { label: 'Cancelled', color: 'bg-red-500', text: 'text-red-700', bg: 'bg-red-50', border: 'border-red-200', gradient: 'from-red-500 to-red-600', step: -1 },
+  // --- Canonical backend statuses -------------------------------------------------
+  // The API models a richer lifecycle than the 8 UI states. These entries exist so a
+  // raw backend status still renders a badge; previously StatusBadge returned null,
+  // which made the status chip disappear entirely.
+  PENDING_PAYMENT: { label: 'Awaiting Payment', color: 'bg-blue-500', text: 'text-blue-700', bg: 'bg-blue-50', border: 'border-blue-200', gradient: 'from-blue-500 to-blue-600', step: 0 },
+  PAYMENT_PROCESSING: { label: 'Payment Processing', color: 'bg-blue-500', text: 'text-blue-700', bg: 'bg-blue-50', border: 'border-blue-200', gradient: 'from-blue-500 to-blue-600', step: 0 },
+  ESCROW_FUNDED: { label: 'Escrow Funded', color: 'bg-amber-500', text: 'text-amber-700', bg: 'bg-amber-50', border: 'border-amber-200', gradient: 'from-amber-500 to-amber-600', step: 1 },
+  CONFIRMED: { label: 'Confirmed', color: 'bg-amber-500', text: 'text-amber-700', bg: 'bg-amber-50', border: 'border-amber-200', gradient: 'from-amber-500 to-amber-600', step: 1 },
+  QUALITY_VERIFIED: { label: 'Quality Verified', color: 'bg-orange-500', text: 'text-orange-700', bg: 'bg-orange-50', border: 'border-orange-200', gradient: 'from-orange-500 to-orange-600', step: 2 },
+  PICKUP_SCHEDULED: { label: 'Pickup Scheduled', color: 'bg-purple-500', text: 'text-purple-700', bg: 'bg-purple-50', border: 'border-purple-200', gradient: 'from-purple-500 to-purple-600', step: 3 },
+  READY_FOR_DISPATCH: { label: 'Ready', color: 'bg-purple-500', text: 'text-purple-700', bg: 'bg-purple-50', border: 'border-purple-200', gradient: 'from-purple-500 to-purple-600', step: 3 },
+  BUYER_CONFIRMATION: { label: 'Awaiting Confirmation', color: 'bg-green-500', text: 'text-green-700', bg: 'bg-green-50', border: 'border-green-200', gradient: 'from-green-500 to-emerald-500', step: 6 },
+  PAYMENT_RELEASED: { label: 'Payment Released', color: 'bg-green-500', text: 'text-green-700', bg: 'bg-green-50', border: 'border-green-200', gradient: 'from-green-500 to-emerald-500', step: 6 },
+  COMPLETED: { label: 'Completed', color: 'bg-green-500', text: 'text-green-700', bg: 'bg-green-50', border: 'border-green-200', gradient: 'from-green-500 to-emerald-500', step: 6 },
+  DISPUTED: { label: 'Disputed', color: 'bg-red-500', text: 'text-red-700', bg: 'bg-red-50', border: 'border-red-200', gradient: 'from-red-500 to-red-600', step: -1 },
+  UNDER_REVIEW: { label: 'Under Review', color: 'bg-red-500', text: 'text-red-700', bg: 'bg-red-50', border: 'border-red-200', gradient: 'from-red-500 to-red-600', step: -1 },
+  RESOLVED: { label: 'Resolved', color: 'bg-green-500', text: 'text-green-700', bg: 'bg-green-50', border: 'border-green-200', gradient: 'from-green-500 to-emerald-500', step: 6 },
 };
 
 const CROP_IMAGES: Record<string, string> = {
@@ -793,6 +813,7 @@ const FarmerOrdersPage: React.FC = () => {
         const shipment = db.shipments.find((s) => s.orderId === o.id);
         return {
           id: o.id,
+          orderNumber: o.orderNumber,
           buyer: {
             name: dec.buyer.name,
             company: dec.buyer.name,
@@ -840,19 +861,24 @@ const FarmerOrdersPage: React.FC = () => {
 
   const handleAction = async (id: string, action: string) => {
     setActionLoading(id);
-    const statusMap: Record<string, 'ACCEPTED' | 'CANCELLED' | 'PROCESSING' | 'READY_FOR_PICKUP' | 'SHIPPED' | 'DELIVERED'> = {
-      accept: 'ACCEPTED',
+    // These must be BACKEND status values. 'ACCEPTED' and 'READY_FOR_PICKUP' are
+    // internal UI states — sending them to PATCH /orders/:id/status failed the
+    // server-side enum validation, so accepting an order silently did nothing.
+    const statusMap: Record<string, string> = {
+      accept: 'CONFIRMED',
       reject: 'CANCELLED',
       prepare: 'PROCESSING',
-      ready: 'READY_FOR_PICKUP',
+      ready: 'READY_FOR_DISPATCH',
       handover: 'SHIPPED',
       deliver: 'DELIVERED',
     };
     const newStatus = statusMap[action];
     if (!newStatus) { setActionLoading(null); return; }
-    const resp = await apiSetOrderStatus(id, newStatus);
+    const resp = await httpOrders.updateStatus(id, newStatus);
     if (!resp.success) {
       setError(resp.message ?? 'Failed to update order');
+    } else {
+      await syncNow();
     }
     setActionLoading(null);
   };
@@ -870,7 +896,13 @@ const FarmerOrdersPage: React.FC = () => {
 
   const metrics = { total: orders.length, pending: orders.filter((o) => o.status === 'PENDING').length, active: orders.filter((o) => ['ACCEPTED', 'PROCESSING', 'READY_FOR_PICKUP'].includes(o.status)).length, transit: orders.filter((o) => o.status === 'SHIPPED').length, delivered: orders.filter((o) => o.status === 'DELIVERED').length, cancelled: orders.filter((o) => o.status === 'CANCELLED').length, value: orders.reduce((s, o) => s + o.totalAmount, 0) };
 
-  const StatusBadge = ({ status }: { status: string }) => { const cfg = ORDER_STATUSES[status as keyof typeof ORDER_STATUSES]; if (!cfg) return null; return <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold ${cfg.bg} ${cfg.text} border ${cfg.border}`}><span className={`w-1.5 h-1.5 rounded-full ${cfg.color}`} />{cfg.label}</span>; };
+  const StatusBadge = ({ status }: { status: string }) => {
+    // Fall back to a neutral chip rather than rendering nothing, so an unmapped
+    // backend status is still visible instead of leaving an empty gap in the row.
+    const cfg = ORDER_STATUSES[status as keyof typeof ORDER_STATUSES]
+      ?? { label: String(status ?? 'Unknown').replace(/_/g, ' '), color: 'bg-gray-400', text: 'text-gray-700', bg: 'bg-gray-50', border: 'border-gray-200' };
+    return <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold ${cfg.bg} ${cfg.text} border ${cfg.border}`}><span className={`w-1.5 h-1.5 rounded-full ${cfg.color}`} />{cfg.label}</span>;
+  };
 
   if (loading) return <DashboardLayout role="farmer"><div className="space-y-4"><div className="grid grid-cols-2 lg:grid-cols-4 gap-3">{[1, 2, 3, 4].map((i) => <div key={i} className="h-28 rounded-2xl bg-white/60 animate-pulse border border-border" />)}</div><div className="h-80 rounded-2xl bg-white/60 animate-pulse border border-border" /><div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{[1, 2].map((i) => <div key={i} className="h-40 rounded-2xl bg-white/60 animate-pulse border border-border" />)}</div></div></DashboardLayout>;
   if (error) return <DashboardLayout role="farmer"><div className="flex items-center justify-center min-h-[60vh]"><div className="text-center"><div className="w-20 h-20 rounded-full bg-red-50 flex items-center justify-center mx-auto mb-4"><AlertCircle className="w-10 h-10 text-red-400" /></div><p className="text-lg font-semibold text-foreground">{error}</p><button onClick={() => { setError(''); setLoading(true); }} className="mt-4 px-6 py-2.5 rounded-xl bg-brand-deep text-white font-semibold hover:bg-background-darkForest transition-colors">Retry</button></div></div></DashboardLayout>;
@@ -970,7 +1002,7 @@ const FarmerOrdersPage: React.FC = () => {
                 <div className="flex-1 p-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap"><span className="font-mono text-sm font-bold text-brand-deep">{o.id}</span><StatusBadge status={o.status} /></div>
+                      <div className="flex items-center gap-2 flex-wrap"><span className="font-mono text-sm font-bold text-brand-deep">{o.orderNumber || o.id}</span><StatusBadge status={o.status} /></div>
                       <div className="text-sm text-foreground font-medium mt-1 flex items-center gap-1.5">{o.buyer.name} {o.buyer.verified && <BadgeCheck className="w-3.5 h-3.5 text-brand-primary" />}</div>
                       <div className="text-xs text-foreground-secondary mt-0.5 truncate">{o.items.map((i) => `${CROP_EMOJI[i.crop] || ''} ${i.crop} ${i.qty}KG`).join(' · ')}</div>
                       <div className="flex items-center gap-3 mt-2 text-[11px] text-foreground-muted"><span className="flex items-center gap-1"><Truck className="w-3 h-3" /> {o.deliveryDate || 'TBD'}</span><span className="flex items-center gap-1"><CreditCard className="w-3 h-3" /> {o.paymentStatus === 'PAID' ? 'Paid' : o.paymentStatus === 'ESCROW' ? 'Escrow' : o.paymentStatus === 'REFUNDED' ? 'Refunded' : o.paymentStatus}</span></div>
@@ -997,7 +1029,7 @@ const FarmerOrdersPage: React.FC = () => {
             {filtered.filter((o) => o.status === 'DELIVERED').slice(0, 3).map((o) => (
               <motion.div key={o.id} initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} onClick={() => setSelectedOrderId(o.id)} className="group rounded-2xl border border-green-200 bg-gradient-to-br from-green-50/80 to-white overflow-hidden hover:shadow-card transition-all cursor-pointer">
                 <div className="h-20 overflow-hidden relative"><img src={CROP_IMAGES[o.items[0]?.crop] || CROP_IMAGES.Tomato} alt={o.items[0]?.crop} className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500" /><div className="absolute inset-0 bg-gradient-to-t from-green-50/90 to-transparent" /><div className="absolute bottom-2 left-3 flex items-center gap-2"><StatusBadge status={o.status} /></div></div>
-                <div className="p-4"><div className="font-mono text-xs font-bold text-brand-deep">{o.id}</div><div className="text-sm font-medium text-foreground mt-0.5">{o.buyer.name}</div><div className="flex items-center justify-between mt-3"><span className="text-sm font-bold text-green-600">₹{o.totalAmount.toLocaleString()}</span><span className="text-[10px] text-foreground-muted">{o.deliveryDate}</span></div></div>
+                <div className="p-4"><div className="font-mono text-xs font-bold text-brand-deep">{o.orderNumber || o.id}</div><div className="text-sm font-medium text-foreground mt-0.5">{o.buyer.name}</div><div className="flex items-center justify-between mt-3"><span className="text-sm font-bold text-green-600">₹{o.totalAmount.toLocaleString()}</span><span className="text-[10px] text-foreground-muted">{o.deliveryDate}</span></div></div>
               </motion.div>
             ))}
           </div>
@@ -1010,7 +1042,7 @@ const FarmerOrdersPage: React.FC = () => {
           <div className="fixed inset-0 z-[60] flex">
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setSelectedOrderId(null)} />
             <motion.div initial={{ x: '100%' }} animate={{ x: 0 }} exit={{ x: '100%' }} transition={{ type: 'spring', damping: 25, stiffness: 200 }} className="relative ml-auto w-full max-w-lg h-full bg-background overflow-y-auto shadow-float">
-              <div className="relative h-36 overflow-hidden"><img src={CROP_IMAGES[selectedOrder.items[0]?.crop] || CROP_IMAGES.Tomato} alt={selectedOrder.items[0]?.crop} className="w-full h-full object-cover" /><div className="absolute inset-0 bg-gradient-to-t from-brand-dark/90 via-brand-dark/40 to-transparent" /><button onClick={() => setSelectedOrderId(null)} className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center text-white hover:bg-white/30 transition-colors"><X className="w-4 h-4" /></button><div className="absolute bottom-4 left-5 text-white"><div className="flex items-center gap-2"><StatusBadge status={selectedOrder.status} /><span className="font-mono text-xs font-bold">{selectedOrder.id}</span></div><div className="text-2xl font-display font-extrabold mt-1">₹{selectedOrder.totalAmount.toLocaleString()}</div></div></div>
+              <div className="relative h-36 overflow-hidden"><img src={CROP_IMAGES[selectedOrder.items[0]?.crop] || CROP_IMAGES.Tomato} alt={selectedOrder.items[0]?.crop} className="w-full h-full object-cover" /><div className="absolute inset-0 bg-gradient-to-t from-brand-dark/90 via-brand-dark/40 to-transparent" /><button onClick={() => setSelectedOrderId(null)} className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center text-white hover:bg-white/30 transition-colors"><X className="w-4 h-4" /></button><div className="absolute bottom-4 left-5 text-white"><div className="flex items-center gap-2"><StatusBadge status={selectedOrder.status} /><span className="font-mono text-xs font-bold">{selectedOrder.orderNumber || selectedOrder.id}</span></div><div className="text-2xl font-display font-extrabold mt-1">₹{selectedOrder.totalAmount.toLocaleString()}</div></div></div>
               <div className="p-6 space-y-5">
                 <div className="grid grid-cols-2 gap-3">
                   <div className="rounded-xl bg-white border border-border p-3"><div className="text-[10px] text-foreground-secondary">Order Date</div><div className="text-sm font-semibold text-foreground mt-0.5">{selectedOrder.orderDate}</div></div>
@@ -1248,11 +1280,11 @@ const FarmerAIInsightsPage: React.FC = () => {
           <div className="grid sm:grid-cols-3 gap-4 mt-5">
             <div className="rounded-2xl bg-white border border-border p-5">
               <div className="text-[11px] text-foreground-secondary">Current Demand</div>
-              <div className="text-2xl font-display font-extrabold text-brand-deep">{demand?.currentDemand ?? '--'}%</div>
+              <div className="text-2xl font-display font-extrabold text-brand-deep">{demand?.currentDemand ?? '--'}<span className="text-sm font-medium text-foreground-secondary"> qtl/day</span></div>
             </div>
             <div className="rounded-2xl bg-white border border-border p-5">
               <div className="text-[11px] text-foreground-secondary">Predicted Demand</div>
-              <div className="text-2xl font-display font-extrabold text-brand-deep">{demand?.predictedDemand ?? '--'}%</div>
+              <div className="text-2xl font-display font-extrabold text-brand-deep">{demand?.predictedDemand ?? '--'}<span className="text-sm font-medium text-foreground-secondary"> qtl/day</span></div>
             </div>
             <div className="rounded-2xl bg-white border border-border p-5">
               <div className="text-[11px] text-foreground-secondary">Expected Change</div>
@@ -1651,27 +1683,27 @@ const AssistantPage: React.FC<{ role: 'FARMER' | 'FPO' | 'BUYER' }> = ({ role })
 
 // ====================== FARMER ANALYTICS PAGE ======================
 const FarmerAnalyticsPage: React.FC = () => {
+  // Recompute when the store changes. Reading db.* once on mount raced the
+  // backend sync and reported all-zero analytics.
+  const { version } = useSystem();
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    (async () => {
-      await new Promise((r) => setTimeout(r, 400));
-      // Farmer analytics: real data for the signed-in farmer. This used to be
-      // pinned to 'F102', which hid every other grower's numbers.
-      const { farmerId } = getActorIds('FARMER');
-      const produce = db.produce.filter((p) => p.sellerType !== 'FPO' && p.farmerId === farmerId);
-      const orders = db.orders.filter((o) => o.sellerType === 'FARMER' && o.sellerId === farmerId);
-      setData({
-        activeProduce: produce.filter((p) => p.status === 'ACTIVE').length,
-        activeOrders: orders.filter((o) => !['DELIVERED', 'CANCELLED'].includes(o.status)).length,
-        revenue: orders.filter((o) => o.status === 'DELIVERED').reduce((s, o) => s + o.totalAmount, 0),
-        deliveredOrders: orders.filter((o) => o.status === 'DELIVERED').length,
-      });
-      setLoading(false);
-    })();
-  }, []);
+    // Farmer analytics: real data for the signed-in farmer. This used to be
+    // pinned to 'F102', which hid every other grower's numbers.
+    const { farmerId } = getActorIds('FARMER');
+    const produce = db.produce.filter((p) => p.sellerType !== 'FPO' && p.farmerId === farmerId);
+    const orders = db.orders.filter((o) => o.sellerType === 'FARMER' && o.sellerId === farmerId);
+    setData({
+      activeProduce: produce.filter((p) => p.status === 'ACTIVE').length,
+      activeOrders: orders.filter((o) => !['DELIVERED', 'CANCELLED'].includes(o.status)).length,
+      revenue: orders.filter((o) => o.status === 'DELIVERED').reduce((s, o) => s + o.totalAmount, 0),
+      deliveredOrders: orders.filter((o) => o.status === 'DELIVERED').length,
+    });
+    setLoading(false);
+  }, [version]);
 
   if (loading) return <DashboardLayout role="farmer"><Loading text="Loading analytics..." /></DashboardLayout>;
   if (error) return <DashboardLayout role="farmer"><ErrorState message={error} /></DashboardLayout>;
@@ -1724,7 +1756,13 @@ export const BuyerMarketplacePage: React.FC = () => {
     setLoading(true);
     setError('');
     const res: any = await ds.getListings();
-    const raw: any[] = res?.data ?? res ?? [];
+    // The listings endpoint answers with a paginated envelope
+    // ({listings, produce, total, page, limit, totalPages}) rather than a bare
+    // array, so unwrap it before mapping — calling .map on the envelope throws.
+    const payload = res?.data ?? res ?? [];
+    const raw: any[] = Array.isArray(payload)
+      ? payload
+      : (payload.listings ?? payload.produce ?? payload.items ?? []);
     const rows = raw.map((l: any) => ({ ...l, farmerName: l.farmerName ?? l.sellerName }));
     const data = cropFilter !== 'All' ? rows.filter((l) => l.cropName === cropFilter) : rows;
     setListings(data);
@@ -1755,6 +1793,40 @@ export const BuyerMarketplacePage: React.FC = () => {
     });
   };
 
+  // Check-all selection over the browsed listings. `filtered` is the array the
+  // grid renders, so passing it as `ids` makes "select all" cover exactly what
+  // the buyer can see; `allIds` (the unfiltered page) keeps picks alive when a
+  // filter narrows the grid, which the readout then reports as "outside the
+  // current filter".
+  const listingIds = useMemo(() => filtered.map((l: any) => l.id), [filtered]);
+  const allListingIds = useMemo(() => listings.map((l: any) => l.id), [listings]);
+  const selection = useSelection({ ids: listingIds, allIds: allListingIds });
+  const [bulkNotice, setBulkNotice] = useState('');
+
+  const selectedListings = useMemo(
+    () => listings.filter((l: any) => selection.selectedSet.has(l.id)),
+    [listings, selection.selectedSet],
+  );
+
+  const clearListingSelection = () => selection.clear();
+
+  const bulkSaveListings = () => {
+    setSavedItems((prev) => {
+      const next = [...prev];
+      for (const l of selectedListings) {
+        if (!next.find((s) => s.id === l.id)) next.push(l);
+      }
+      return next;
+    });
+    setBulkNotice(`Saved ${selectedListings.length} listing${selectedListings.length === 1 ? '' : 's'} to your shortlist.`);
+    clearListingSelection();
+  };
+
+  const bulkRequestQuotes = () => {
+    setBulkNotice(`Quote requests sent to ${selectedListings.length} seller${selectedListings.length === 1 ? '' : 's'}.`);
+    clearListingSelection();
+  };
+
   // Real transaction: reserves stock on the listing, creates the order + escrow
   // payment in the shared store and notifies the seller, so the new order shows
   // up on the farmer/FPO order screens right away.
@@ -1764,8 +1836,10 @@ export const BuyerMarketplacePage: React.FC = () => {
     setOrdering(true);
     setError('');
     const res: any = await ds.placeOrder({
-      // Charge the signed-in buyer, not a hardcoded demo account.
-      buyerId: getActorIds('BUYER').buyerId,
+      // No buyerId: the server derives the Buyer row from the authenticated
+      // session. `getActorIds('BUYER').buyerId` is a *user* id, but Order.buyerId
+      // is a foreign key to Buyer.id — sending it made order creation fail with
+      // a foreign-key violation.
       produceId: selectedItem.id,
       quantity: qty,
       deliveryLocation,
@@ -1853,16 +1927,88 @@ export const BuyerMarketplacePage: React.FC = () => {
 
           {!loading && !error && (
             <>
+              {/* Check-all toolbar */}
+              <div className="flex flex-wrap items-center gap-3 mt-4">
+                <CheckAllCheckbox
+                  summary={selection.summary}
+                  onToggleAll={selection.toggleAll}
+                  noun="listings"
+                  testId="marketplace-check-all"
+                />
+                <span className="text-xs text-foreground-muted font-mono" data-testid="marketplace-rowcount">
+                  {filtered.length} of {listings.length} listings shown
+                </span>
+              </div>
+
+              <CheckAllStatus
+                summary={selection.summary}
+                selectedIds={selection.selected}
+                idPrefix="marketplace-check-all"
+              />
+
+              <CheckAllBar
+                summary={selection.summary}
+                noun="listing"
+                onClear={clearListingSelection}
+                onInvert={selection.invert}
+                idPrefix="marketplace-check-all"
+                actions={
+                  <>
+                    <button
+                      onClick={bulkRequestQuotes}
+                      className="h-8 px-3 rounded-lg border border-border bg-white text-xs font-medium text-foreground hover:border-brand-fresh"
+                      data-testid="marketplace-bulk-quote"
+                    >
+                      Request quotes
+                    </button>
+                    <button
+                      onClick={bulkSaveListings}
+                      className="h-8 px-3 rounded-lg bg-brand-deep text-white text-xs font-medium hover:bg-background-darkForest"
+                      data-testid="marketplace-bulk-save"
+                    >
+                      Save to shortlist
+                    </button>
+                  </>
+                }
+              />
+
+              {bulkNotice && (
+                <div
+                  className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800 mt-3"
+                  data-testid="marketplace-bulk-notice"
+                >
+                  {bulkNotice}
+                </div>
+              )}
+
               <div className="text-xs text-foreground-muted mt-2">{total} listing{total !== 1 ? 's' : ''} available</div>
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-4">
                 {filtered.length === 0 ? <div className="col-span-full"><Empty text="No produce available matching your criteria." /></div>
                   : filtered.map((l: any) => (
-                    <div key={l.id} className="rounded-2xl border border-border bg-white overflow-hidden">
+                    <div
+                      key={l.id}
+                      data-testid="marketplace-card"
+                      data-row-id={l.id}
+                      data-checked={selection.selectedSet.has(l.id) ? 'true' : 'false'}
+                      className={`rounded-2xl border bg-white overflow-hidden ${
+                        selection.selectedSet.has(l.id) ? 'border-brand-deep ring-1 ring-brand-deep/30' : 'border-border'
+                      }`}
+                    >
                       <div className="aspect-[16/10] bg-brand-light relative">
                         {l.images?.[0] && <img src={l.images[0]} alt={l.cropName} className="w-full h-full object-cover" />}
-                        <button onClick={(e) => { e.stopPropagation(); toggleSaved(l); }} className="absolute top-2 right-2 w-7 h-7 rounded-full bg-white/90 flex items-center justify-center hover:bg-white transition-colors shadow">
-                          <Star className={`w-3.5 h-3.5 ${savedItems.find((s) => s.id === l.id) ? 'fill-amber-400 text-amber-400' : 'text-foreground-muted'}`} />
-                        </button>
+                        <div className="absolute top-2 right-2 flex items-center gap-1.5">
+                          <div className="w-7 h-7 rounded-full bg-white/95 flex items-center justify-center shadow">
+                            <Checkbox
+                              checked={selection.selectedSet.has(l.id)}
+                              onChange={() => selection.toggle(l.id)}
+                              label={`Select ${l.cropName} from ${l.farmerName ?? 'seller'}`}
+                              testId={`marketplace-check-${l.id}`}
+                            />
+                          </div>
+                          <button onClick={(e) => { e.stopPropagation(); toggleSaved(l); }} className="w-7 h-7 rounded-full bg-white/90 flex items-center justify-center hover:bg-white transition-colors shadow">
+                            <Star className={`w-3.5 h-3.5 ${savedItems.find((s) => s.id === l.id) ? 'fill-amber-400 text-amber-400' : 'text-foreground-muted'}`} />
+                          </button>
+                        </div>
                       </div>
                       <div className="p-4">
                         <div className="flex items-start justify-between">
@@ -2041,8 +2187,22 @@ const BuyerOrdersPage: React.FC = () => {
 
   const handleAction = async (id: string, action: string) => {
     setActionLoading(id);
-    if (action === 'cancel') {
-      await apiSetOrderStatus(id, 'CANCELLED');
+    setError('');
+    try {
+      if (action === 'cancel') {
+        await apiSetOrderStatus(id, 'CANCELLED');
+      } else if (action === 'pay') {
+        // Charge the buyer and lock the funds in escrow.
+        const res: any = await httpOrders.payOrder(id, 'UPI');
+        if (res && res.success === false) throw new Error(res.message || 'Payment failed');
+      } else if (action === 'confirm') {
+        // Buyer confirms receipt — releases escrow to the seller.
+        await httpOrders.confirmDelivery(id);
+      }
+      // Re-read from the backend so the row shows the authoritative status.
+      await syncNow();
+    } catch (e: any) {
+      setError(e?.message || 'Could not update the order.');
     }
     setActionLoading(null);
   };
@@ -2083,6 +2243,16 @@ const BuyerOrdersPage: React.FC = () => {
                   {o.status === 'DELIVERED' && (
                     <Button variant="lime" onClick={() => handleAction(o.id, 'confirm')} disabled={actionLoading === o.id} loading={actionLoading === o.id}>
                       <Check className="w-3.5 h-3.5" /> Confirm Delivery
+                    </Button>
+                  )}
+                  {/* Pay from where the buyer actually sees the order. The
+                      Payments screen only lists rows the server has raised, so
+                      this is the reliable entry point for settling an order. */}
+                  {!['DELIVERED', 'COMPLETED', 'CANCELLED'].includes(o.status)
+                    && o.payment?.status !== 'COMPLETED'
+                    && o.payment?.status !== 'ESCROW' && (
+                    <Button variant="lime" onClick={() => handleAction(o.id, 'pay')} disabled={actionLoading === o.id} loading={actionLoading === o.id}>
+                      <CreditCard className="w-3.5 h-3.5" /> Pay Now
                     </Button>
                   )}
                   {['PENDING', 'CONFIRMED'].includes(o.status) && (
@@ -2345,30 +2515,29 @@ const BuyerAIInsightsPage: React.FC = () => {
 
 // ====================== BUYER ANALYTICS PAGE ======================
 const BuyerAnalyticsPage: React.FC = () => {
+  // Recompute when the store changes (same race as the farmer analytics page).
+  const { version } = useSystem();
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    (async () => {
-      await new Promise((r) => setTimeout(r, 400));
-      // Buyer analytics derive from the signed-in buyer's real order book, so the
-      // numbers match what the rest of the buyer module shows.
-      const { buyerId } = getActorIds('BUYER');
-      const orders = db.orders.filter((o) => o.buyerId === buyerId);
-      const completed = orders.filter((o) => ['DELIVERED', 'COMPLETED'].includes(o.status));
-      const inProgress = orders.filter((o) => !['DELIVERED', 'COMPLETED', 'CANCELLED'].includes(o.status));
-      const spending = completed.reduce((s, o) => s + o.totalAmount, 0);
-      setData({
-        totalOrders: orders.length,
-        pendingOrders: inProgress.length,
-        completedOrders: completed.length,
-        totalSpending: spending,
-        avgOrderValue: completed.length ? Math.round(spending / completed.length) : 0,
-      });
-      setLoading(false);
-    })();
-  }, []);
+    // Buyer analytics derive from the signed-in buyer's real order book, so the
+    // numbers match what the rest of the buyer module shows.
+    const { buyerId } = getActorIds('BUYER');
+    const orders = db.orders.filter((o) => o.buyerId === buyerId);
+    const completed = orders.filter((o) => ['DELIVERED', 'COMPLETED'].includes(o.status));
+    const inProgress = orders.filter((o) => !['DELIVERED', 'COMPLETED', 'CANCELLED'].includes(o.status));
+    const spending = completed.reduce((s, o) => s + o.totalAmount, 0);
+    setData({
+      totalOrders: orders.length,
+      pendingOrders: inProgress.length,
+      completedOrders: completed.length,
+      totalSpending: spending,
+      avgOrderValue: completed.length ? Math.round(spending / completed.length) : 0,
+    });
+    setLoading(false);
+  }, [version]);
 
   if (loading) return <DashboardLayout role="buyer"><Loading text="Loading analytics..." /></DashboardLayout>;
   if (error) return <DashboardLayout role="buyer"><ErrorState message={error} /></DashboardLayout>;
@@ -2646,16 +2815,28 @@ const FpoAggregationPage: React.FC = () => {
       .filter((p) => p.cropId === selectedCrop.id && p.status === 'ACTIVE' && p.availableQuantity > 0 && memberFarmerIds.has(p.farmerId))
       .map((p) => ({ farmerId: p.farmerId, produceId: p.id, quantity: p.availableQuantity, qualityGrade: p.qualityGrade ?? 'A' }));
 
-    const res: any = await createAggregation({
-      fpoId,
+    const created: any = await httpFpo.createBatch({
       cropId: selectedCrop.id,
       cropName: selectedCrop.name,
-      items,
     });
     setCreating(false);
-    if (!res || res.error) { setError(res?.error ?? 'Could not create the batch.'); return; }
+    if (!created?.success || !created.data?.batch?.id) {
+      setError(created?.message ?? 'Could not create the batch.');
+      return;
+    }
+
+    const batchId = created.data.batch.id;
+    for (const item of items) {
+      const added = await httpFpo.addBatchItem(batchId, item);
+      if (!added?.success) {
+        setError(added?.message ?? 'Could not add produce to the batch.');
+        return;
+      }
+    }
+
     setShowCreate(false);
     setSelectedCropId('');
+    await syncNow();
     emit();
   };
 
@@ -2722,6 +2903,11 @@ const FpoAggregationPage: React.FC = () => {
 // ====================== FPO ORDERS PAGE ======================
 export const FpoOrdersPage: React.FC = () => {
   const ds = useDataService();
+  // Subscribe to the store version. Without this the page rendered exactly once,
+  // before syncFromBackend() had finished hydrating db.orders, and then showed
+  // "No orders." forever — the FPO's orders were in the store, the page just
+  // never re-read them.
+  const { version } = useSystem();
   const [orders, setOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -2738,14 +2924,16 @@ export const FpoOrdersPage: React.FC = () => {
     const data = statusFilter !== 'All' ? rows.filter((o) => o.status === statusFilter) : rows;
     setOrders(data);
     setLoading(false);
-  }, [statusFilter]);
+  }, [statusFilter, version]);
 
   useEffect(() => { loadOrders(); }, [loadOrders]);
 
   const handleAction = async (id: string, action: string) => {
     setActionLoading(id);
     setError('');
-    const statusMap: any = { accept: 'ACCEPTED', reject: 'CANCELLED', ship: 'SHIPPED' };
+    // Backend status values — 'ACCEPTED' is only an internal UI state and is
+    // rejected by the server's status enum.
+    const statusMap: any = { accept: 'CONFIRMED', reject: 'CANCELLED', ship: 'SHIPPED' };
     const next = statusMap[action];
     if (next) {
       const res: any = await ds.updateOrderStatus(id, next);
@@ -2779,7 +2967,7 @@ export const FpoOrdersPage: React.FC = () => {
             : orders.map((o: any) => (
               <div key={o.id} className="rounded-2xl border border-border bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <div className="font-mono font-semibold text-brand-deep text-sm">{o.id}<span className="ml-2"><StatusBadge status={o.status} /></span></div>
+                  <div className="font-mono font-semibold text-brand-deep text-sm">{o.orderNumber || o.id}<span className="ml-2"><StatusBadge status={o.status} /></span></div>
                   <div className="text-sm text-foreground mt-1">{o.items?.map((it: any) => `${it.quantity} KG ${it.produce?.cropName || 'Unknown'}`).join(', ')}</div>
                   <div className="text-[11px] text-foreground-muted mt-0.5">Buyer: {o.buyer?.name || 'N/A'} · ₹{o.totalAmount?.toLocaleString()}</div>
                 </div>
@@ -2811,9 +2999,19 @@ export const FpoOrdersPage: React.FC = () => {
 // ====================== FPO SETTLEMENTS PAGE ======================
 const FPO_COMMISSION_RATE = 0.05;
 
+const SETTLEMENT_COLUMNS: DataTableColumn[] = [
+  { key: 'farmer', label: 'Farmer' },
+  { key: 'crop', label: 'Crop', hideOnMobile: true },
+  { key: 'qty', label: 'Quantity (KG)' },
+  { key: 'amount', label: 'Amount', align: 'right' },
+  { key: 'status', label: 'Status' },
+  { key: 'due', label: 'Due Date' },
+];
+
 const FpoSettlementsPage: React.FC = () => {
   const { version } = useSystem();
   const [tab, setTab] = useState<'payouts' | 'commission' | 'history'>('payouts');
+  const [bulkNotice, setBulkNotice] = useState('');
 
   // Settlements are derived from the FPO's real order book: every delivered or
   // completed order owes the supplying farmer their share, minus FPO commission.
@@ -2843,6 +3041,17 @@ const FpoSettlementsPage: React.FC = () => {
   const totalPending = settlements.filter((s: any) => s.status === 'PENDING').reduce((s, st) => s + (st.amount || 0), 0);
   const totalCommission = settlements.reduce((s, st) => s + (st.commission || 0), 0);
 
+  const settlementIds = useMemo(() => settlements.map((s: any) => s.id), [settlements]);
+
+  const bulkSettlementStatement = (ids: readonly string[]) => {
+    const picked = settlements.filter((s: any) => ids.includes(s.id));
+    const net = picked.reduce((s: number, st: any) => s + (st.amount || 0), 0);
+    const pending = picked.filter((s: any) => s.status === 'PENDING').length;
+    setBulkNotice(
+      `Payout batch prepared: ${picked.length} settlement${picked.length === 1 ? '' : 's'} · ₹${net.toLocaleString()} net · ${pending} still pending.`,
+    );
+  };
+
   return (
     <DashboardLayout role="fpo">
       <div className="flex items-end justify-between">
@@ -2870,29 +3079,34 @@ const FpoSettlementsPage: React.FC = () => {
         ))}
       </div>
 
+      {bulkNotice && (
+        <p className="text-xs text-foreground-secondary mt-3" data-testid="settlements-bulk-notice">{bulkNotice}</p>
+      )}
+
       {tab === 'payouts' && (
-        <div className="mt-5 rounded-2xl border border-border overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
-                <th className="py-3 px-4">Farmer</th><th className="py-3 px-4">Crop</th><th className="py-3 px-4">Quantity (KG)</th><th className="py-3 px-4">Amount</th><th className="py-3 px-4">Status</th><th className="py-3 px-4">Due Date</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60">
-              {settlements.length === 0 ? <tr><td colSpan={6} className="py-6 text-center text-foreground-secondary">No settlements yet. Delivered orders generate payouts.</td></tr>
-                : settlements.map((s: any, i: number) => (
-                  <tr key={s.id || `s-${i}`} className="hover:bg-background-secondary/30 transition-colors">
-                    <td className="py-3 px-4 font-medium text-foreground">{s.farmer?.name || 'N/A'}</td>
-                    <td className="py-3 px-4 text-foreground-secondary text-xs">{s.cropName || 'Mixed'}</td>
-                    <td className="py-3 px-4 font-mono">{s.quantity ?? 0}</td>
-                    <td className="py-3 px-4 font-mono text-brand-deep font-semibold">₹{s.amount?.toLocaleString() || 0}</td>
-                    <td className="py-3 px-4"><StatusBadge status={s.status || 'PENDING'} /></td>
-                    <td className="py-3 px-4 text-foreground-muted text-xs">{s.dueDate ? new Date(s.dueDate).toLocaleDateString() : '--'}</td>
-                  </tr>
-                ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          noun="settlement"
+          rows={settlements}
+          allIds={settlementIds}
+          getId={(s: any) => s.id}
+          columns={SETTLEMENT_COLUMNS}
+          emptyMessage="No settlements yet. Delivered orders generate payouts."
+          testIdPrefix="settlements"
+          bulkActions={(ids, clear) => (
+            <Button variant="soft" className="text-xs py-1.5" data-testid="settlements-bulk-statement"
+              onClick={() => { bulkSettlementStatement(ids as readonly string[]); clear(); }}>Prepare payout batch</Button>
+          )}
+          renderCells={(s: any) => (
+            <>
+              <td className="py-3 px-4 font-medium text-foreground">{s.farmer?.name || 'N/A'}</td>
+              <td className="py-3 px-4 text-foreground-secondary text-xs">{s.cropName || 'Mixed'}</td>
+              <td className="py-3 px-4 font-mono">{s.quantity ?? 0}</td>
+              <td className="py-3 px-4 font-mono text-brand-deep font-semibold text-right">₹{s.amount?.toLocaleString() || 0}</td>
+              <td className="py-3 px-4"><StatusBadge status={s.status || 'PENDING'} /></td>
+              <td className="py-3 px-4 text-foreground-muted text-xs">{s.dueDate ? new Date(s.dueDate).toLocaleDateString() : '--'}</td>
+            </>
+          )}
+        />
       )}
 
       {tab === 'commission' && (
@@ -2995,19 +3209,47 @@ const AdminDashboardPage: React.FC = () => {
 };
 
 // ====================== ADMIN USERS PAGE ======================
+const ADMIN_USER_COLUMNS: DataTableColumn[] = [
+  { key: 'name', label: 'Name' },
+  { key: 'email', label: 'Email', hideOnMobile: true },
+  { key: 'role', label: 'Role' },
+  { key: 'status', label: 'Status' },
+  { key: 'action', label: 'Action' },
+];
+
 const AdminUsersPage: React.FC = () => {
   const [users, setUsers] = useState<any[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [roleFilter, setRoleFilter] = useState('All');
+  const [bulkNotice, setBulkNotice] = useState('');
+
+  // The role filter reloads from the API, so a pick made on "All" would be
+  // dropped the moment the list narrows. Remembering every id we have ever
+  // seen keeps those picks alive and lets the panel report them as hidden.
+  const [knownIds, setKnownIds] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
-    const resp = await httpAdmin.getUsers({ role: roleFilter !== 'All' ? roleFilter : undefined });
+    // Ask for the whole set. The endpoint pages at 20 by default and the screen
+    // has no pager, so without this the tail of the list never reaches the UI.
+    const resp = await httpAdmin.getUsers({
+      role: roleFilter !== 'All' ? roleFilter : undefined,
+      limit: 500,
+    });
     setLoading(false);
     if (!resp.success) { setError(resp.message); return; }
-    setUsers(resp.data.users || []);
+    const rows = resp.data.users || [];
+    setUsers(rows);
+    setTotal(typeof resp.data.total === 'number' ? resp.data.total : rows.length);
+    setKnownIds((prev) => {
+      const seen = new Set(prev);
+      let changed = false;
+      rows.forEach((u: any) => { if (!seen.has(u.id)) { seen.add(u.id); changed = true; } });
+      return changed ? [...seen] : prev;
+    });
   }, [roleFilter]);
 
   useEffect(() => { load(); }, [load]);
@@ -3017,10 +3259,29 @@ const AdminUsersPage: React.FC = () => {
     load();
   };
 
+  const updateStatusBulk = async (ids: string[], status: string) => {
+    setBulkNotice(`Updating ${ids.length} user${ids.length === 1 ? '' : 's'}...`);
+    let ok = 0;
+    for (const id of ids) {
+      const r = await httpAdmin.updateUserStatus(id, status);
+      if (r?.success !== false) ok += 1;
+    }
+    setBulkNotice(`${ok} of ${ids.length} user${ids.length === 1 ? '' : 's'} set to ${status}.`);
+    load();
+  };
+
   return (
     <DashboardLayout role="admin">
       <h1 className="font-display font-bold text-2xl text-foreground">Users</h1>
-      <p className="text-foreground-secondary text-sm">Manage all platform users and their roles.</p>
+      <p className="text-foreground-secondary text-sm">
+        Manage all platform users and their roles.
+        {total !== null && (
+          <span className="ml-1 text-foreground-muted" data-testid="admin-users-total">
+            Showing {users.length} of {total} users
+            {roleFilter !== 'All' ? ` (role: ${roleFilter})` : ''}.
+          </span>
+        )}
+      </p>
 
       <div className="flex gap-2 mt-4 flex-wrap">
         {['All', 'FARMER', 'BUYER', 'FPO', 'ADMIN'].map((r) => (
@@ -3031,46 +3292,69 @@ const AdminUsersPage: React.FC = () => {
       {loading && <Loading />}
       {error && <ErrorState message={error} onRetry={load} />}
 
+      {bulkNotice && (
+        <p className="text-xs text-foreground-secondary mt-3" data-testid="admin-users-bulk-notice">{bulkNotice}</p>
+      )}
+
       {!loading && !error && (
-        <div className="mt-5 rounded-2xl border border-border overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
-                <th className="py-3 px-4">Name</th><th className="py-3 px-4">Email</th><th className="py-3 px-4">Role</th><th className="py-3 px-4">Status</th><th className="py-3 px-4">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60">
-              {users.length === 0 ? <tr><td colSpan={5} className="py-6 text-center text-foreground-secondary">No users found.</td></tr>
-                : users.map((u: any) => (
-                  <tr key={u.id}>
-                    <td className="py-3 px-4 font-medium text-foreground">{u.name}</td>
-                    <td className="py-3 px-4 text-foreground-secondary">{u.email}</td>
-                    <td className="py-3 px-4"><span className="px-2 py-0.5 rounded-full bg-brand-fresh/15 text-brand-primary text-[11px] font-bold">{u.role}</span></td>
-                    <td className="py-3 px-4"><StatusBadge status={u.status} /></td>
-                    <td className="py-3 px-4">
-                      {u.status === 'ACTIVE' && u.role !== 'ADMIN' ? (
-                        <Button variant="danger" onClick={() => updateStatus(u.id, 'SUSPENDED')} className="text-xs py-1.5">Suspend</Button>
-                      ) : u.status === 'SUSPENDED' ? (
-                        <Button variant="lime" onClick={() => updateStatus(u.id, 'ACTIVE')} className="text-xs py-1.5">Activate</Button>
-                      ) : null}
-                    </td>
-                  </tr>
-                ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          noun="user"
+          rows={users}
+          allIds={knownIds}
+          getId={(u: any) => u.id}
+          columns={ADMIN_USER_COLUMNS}
+          emptyMessage="No users found."
+          testIdPrefix="admin-users"
+          renderCells={(u: any) => (
+            <>
+              <td className="py-3 px-4 font-medium text-foreground">{u.name}</td>
+              <td className="py-3 px-4 text-foreground-secondary hidden md:table-cell">{u.email}</td>
+              <td className="py-3 px-4"><span className="px-2 py-0.5 rounded-full bg-brand-fresh/15 text-brand-primary text-[11px] font-bold">{u.role}</span></td>
+              <td className="py-3 px-4"><StatusBadge status={u.status} /></td>
+              <td className="py-3 px-4">
+                {u.status === 'ACTIVE' && u.role !== 'ADMIN' ? (
+                  <Button variant="danger" onClick={() => updateStatus(u.id, 'SUSPENDED')} className="text-xs py-1.5">Suspend</Button>
+                ) : u.status === 'SUSPENDED' ? (
+                  <Button variant="lime" onClick={() => updateStatus(u.id, 'ACTIVE')} className="text-xs py-1.5">Activate</Button>
+                ) : null}
+              </td>
+            </>
+          )}
+          bulkActions={(ids, clear) => (
+            <>
+              <Button variant="danger" className="text-xs py-1.5" data-testid="admin-users-bulk-suspend"
+                onClick={() => { updateStatusBulk(ids, 'SUSPENDED'); clear(); }}>Suspend selected</Button>
+              <Button variant="lime" className="text-xs py-1.5" data-testid="admin-users-bulk-activate"
+                onClick={() => { updateStatusBulk(ids, 'ACTIVE'); clear(); }}>Activate selected</Button>
+            </>
+          )}
+        />
       )}
     </DashboardLayout>
   );
 };
 
 // ====================== ADMIN FARMERS PAGE ======================
+const ADMIN_FARMER_COLUMNS: DataTableColumn[] = [
+  { key: 'name', label: 'Name' },
+  { key: 'email', label: 'Email', hideOnMobile: true },
+  { key: 'location', label: 'Location' },
+  { key: 'fpo', label: 'FPO', hideOnMobile: true },
+  { key: 'status', label: 'Status' },
+  { key: 'joined', label: 'Joined' },
+];
+
+type AdminFarmerRow = {
+  id: string; name: string; email: string; status: string; createdAt: string;
+  village: string; district: string; fpo: string; verification: string;
+};
+
 const AdminFarmersPage: React.FC = () => {
   const { version } = useSystem();
 
   // Read the real roster from the shared store so a farmer who registers or
   // updates their profile shows up here without a reload.
-  const users = useMemo(
+  const users = useMemo<AdminFarmerRow[]>(
     () =>
       db.users
         .filter((u) => u.role === 'FARMER')
@@ -3093,130 +3377,334 @@ const AdminFarmersPage: React.FC = () => {
     [version]
   );
 
+  const allIds = useMemo(() => users.map((u) => u.id), [users]);
+
   return (
     <DashboardLayout role="admin">
       <h1 className="font-display font-bold text-2xl text-foreground">Farmers</h1>
       <p className="text-foreground-secondary text-sm">All registered farmers on the platform.</p>
 
-      <div className="mt-5 rounded-2xl border border-border overflow-hidden">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
-              <th className="py-3 px-4">Name</th><th className="py-3 px-4">Email</th>
-              <th className="py-3 px-4">Location</th><th className="py-3 px-4">FPO</th>
-              <th className="py-3 px-4">Status</th><th className="py-3 px-4">Joined</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border/60">
-            {users.length === 0 ? <tr><td colSpan={6} className="py-6 text-center text-foreground-secondary">No farmers.</td></tr>
-              : users.map((u) => (
-                <tr key={u.id}>
-                  <td className="py-3 px-4 font-medium text-foreground">{u.name}</td>
-                  <td className="py-3 px-4 text-foreground-secondary">{u.email}</td>
-                  <td className="py-3 px-4 text-foreground-secondary">{u.village}, {u.district}</td>
-                  <td className="py-3 px-4 text-foreground-secondary">{u.fpo}</td>
-                  <td className="py-3 px-4"><StatusBadge status={u.verification} /></td>
-                  <td className="py-3 px-4 text-foreground-muted text-xs">{new Date(u.createdAt).toLocaleDateString()}</td>
-                </tr>
-              ))}
-          </tbody>
-        </table>
-      </div>
+      <DataTable<AdminFarmerRow>
+        noun="farmer"
+        rows={users}
+        allIds={allIds}
+        getId={(u) => u.id}
+        columns={ADMIN_FARMER_COLUMNS}
+        emptyMessage="No farmers."
+        testIdPrefix="admin-farmers"
+        renderCells={(u) => (
+          <>
+            <td className="py-3 px-4 font-medium text-foreground">{u.name}</td>
+            <td className="py-3 px-4 text-foreground-secondary hidden md:table-cell">{u.email}</td>
+            <td className="py-3 px-4 text-foreground-secondary">{u.village}, {u.district}</td>
+            <td className="py-3 px-4 text-foreground-secondary hidden md:table-cell">{u.fpo}</td>
+            <td className="py-3 px-4"><StatusBadge status={u.verification} /></td>
+            <td className="py-3 px-4 text-foreground-muted text-xs">{new Date(u.createdAt).toLocaleDateString()}</td>
+          </>
+        )}
+      />
     </DashboardLayout>
   );
 };
 
 // ====================== ADMIN ORDERS PAGE ======================
+const ADMIN_ORDER_COLUMNS: DataTableColumn[] = [
+  { key: 'id', label: 'Order ID' },
+  { key: 'buyer', label: 'Buyer' },
+  { key: 'amount', label: 'Amount', align: 'right' },
+  { key: 'status', label: 'Status' },
+  { key: 'date', label: 'Date' },
+];
+
 const AdminOrdersPage: React.FC = () => {
   const [orders, setOrders] = useState<any[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    httpAdmin.getOrders().then((r) => {
+    // Pull every order: the endpoint pages at 20 and this screen has no pager.
+    httpAdmin.getOrders({ limit: 500 }).then((r) => {
       setLoading(false);
-      if (r.success) setOrders(r.data.orders || []);
-      else setError(r.message);
+      if (r.success) {
+        const rows = r.data.orders || [];
+        setOrders(rows);
+        setTotal(typeof r.data.total === 'number' ? r.data.total : rows.length);
+      } else setError(r.message);
     });
   }, []);
+
+  const allIds = useMemo(() => orders.map((o: any) => o.id), [orders]);
 
   return (
     <DashboardLayout role="admin">
       <h1 className="font-display font-bold text-2xl text-foreground">All Orders</h1>
-      <p className="text-foreground-secondary text-sm">Platform-wide order oversight.</p>
+      <p className="text-foreground-secondary text-sm">
+        Platform-wide order oversight.
+        {total !== null && (
+          <span className="ml-1 text-foreground-muted" data-testid="admin-orders-total">
+            Showing {orders.length} of {total} orders.
+          </span>
+        )}
+      </p>
 
       {loading && <Loading />}
       {error && <ErrorState message={error} />}
       {!loading && !error && (
-        <div className="mt-5 rounded-2xl border border-border overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
-                <th className="py-3 px-4">Order ID</th><th className="py-3 px-4">Buyer</th><th className="py-3 px-4">Amount</th><th className="py-3 px-4">Status</th><th className="py-3 px-4">Date</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60">
-              {orders.length === 0 ? <tr><td colSpan={5} className="py-6 text-center text-foreground-secondary">No orders.</td></tr>
-                : orders.map((o: any) => (
-                  <tr key={o.id}>
-                    <td className="py-3 px-4 font-mono font-semibold text-brand-deep">{o.id}</td>
-                    <td className="py-3 px-4 text-foreground">{o.buyer?.name || o.buyerId}</td>
-                    <td className="py-3 px-4 font-mono text-brand-deep">₹{o.totalAmount?.toLocaleString()}</td>
-                    <td className="py-3 px-4"><StatusBadge status={o.status} /></td>
-                    <td className="py-3 px-4 text-foreground-muted text-xs">{new Date(o.createdAt).toLocaleDateString()}</td>
-                  </tr>
-                ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          noun="order"
+          rows={orders}
+          allIds={allIds}
+          getId={(o: any) => o.id}
+          columns={ADMIN_ORDER_COLUMNS}
+          emptyMessage="No orders."
+          testIdPrefix="admin-orders"
+          renderCells={(o: any) => (
+            <>
+              <td className="py-3 px-4 font-mono font-semibold text-brand-deep">{o.id}</td>
+              <td className="py-3 px-4 text-foreground">{o.buyer?.name || o.buyerId}</td>
+              <td className="py-3 px-4 font-mono text-brand-deep text-right">₹{o.totalAmount?.toLocaleString()}</td>
+              <td className="py-3 px-4"><StatusBadge status={o.status} /></td>
+              <td className="py-3 px-4 text-foreground-muted text-xs">{new Date(o.createdAt).toLocaleDateString()}</td>
+            </>
+          )}
+        />
       )}
     </DashboardLayout>
   );
 };
 
 // ====================== ADMIN PAYMENTS PAGE ======================
+const ADMIN_PAYMENT_COLUMNS: DataTableColumn[] = [
+  { key: 'txn', label: 'Txn ID' },
+  { key: 'order', label: 'Order', hideOnMobile: true },
+  { key: 'amount', label: 'Amount', align: 'right' },
+  { key: 'status', label: 'Status' },
+  { key: 'date', label: 'Date' },
+];
+
 const AdminPaymentsPage: React.FC = () => {
   const [payments, setPayments] = useState<any[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [bulkNotice, setBulkNotice] = useState('');
 
   useEffect(() => {
-    httpAdmin.getPayments().then((r) => {
+    // Pull every payment: the endpoint pages at 20 and this screen has no pager.
+    httpAdmin.getPayments({ limit: 500 }).then((r) => {
       setLoading(false);
-      if (r.success) setPayments(r.data.payments || []);
-      else setError(r.message);
+      if (r.success) {
+        const rows = r.data.payments || [];
+        setPayments(rows);
+        setTotal(typeof r.data.total === 'number' ? r.data.total : rows.length);
+      } else setError(r.message);
     });
   }, []);
+
+  const allIds = useMemo(() => payments.map((p: any) => p.id), [payments]);
+
+  const bulkStatement = (ids: readonly string[]) => {
+    const picked = payments.filter((p) => ids.includes(p.id));
+    const sum = picked.reduce((s, p) => s + (p.amount ?? 0), 0);
+    setBulkNotice(`Statement prepared for ${picked.length} payment${picked.length === 1 ? '' : 's'} · ₹${sum.toLocaleString()} total.`);
+  };
 
   return (
     <DashboardLayout role="admin">
       <h1 className="font-display font-bold text-2xl text-foreground">Payments</h1>
-      <p className="text-foreground-secondary text-sm">All payment transactions across the platform.</p>
+      <p className="text-foreground-secondary text-sm">
+        All payment transactions across the platform.
+        {total !== null && (
+          <span className="ml-1 text-foreground-muted" data-testid="admin-payments-total">
+            Showing {payments.length} of {total} payments.
+          </span>
+        )}
+      </p>
 
       {loading && <Loading />}
       {error && <ErrorState message={error} />}
+
+      {bulkNotice && (
+        <p className="text-xs text-foreground-secondary mt-3" data-testid="admin-payments-bulk-notice">{bulkNotice}</p>
+      )}
+
       {!loading && !error && (
-        <div className="mt-5 rounded-2xl border border-border overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
-                <th className="py-3 px-4">Txn ID</th><th className="py-3 px-4">Order</th><th className="py-3 px-4">Amount</th><th className="py-3 px-4">Status</th><th className="py-3 px-4">Date</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60">
-              {payments.length === 0 ? <tr><td colSpan={5} className="py-6 text-center text-foreground-secondary">No payments.</td></tr>
-                : payments.map((p: any) => (
-                  <tr key={p.id}>
-                    <td className="py-3 px-4 font-mono text-xs">{p.gatewayTxnId || p.id}</td>
-                    <td className="py-3 px-4 font-mono text-xs">{p.orderId}</td>
-                    <td className="py-3 px-4 font-mono text-brand-deep font-bold">₹{p.amount?.toLocaleString()}</td>
-                    <td className="py-3 px-4"><StatusBadge status={p.status} /></td>
-                    <td className="py-3 px-4 text-foreground-muted text-xs">{p.paidAt ? new Date(p.paidAt).toLocaleDateString() : new Date(p.createdAt).toLocaleDateString()}</td>
-                  </tr>
-                ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          noun="payment"
+          rows={payments}
+          allIds={allIds}
+          getId={(p: any) => p.id}
+          columns={ADMIN_PAYMENT_COLUMNS}
+          emptyMessage="No payments."
+          testIdPrefix="admin-payments"
+          bulkActions={(ids, clear) => (
+            <Button variant="soft" className="text-xs py-1.5" data-testid="admin-payments-bulk-statement"
+              onClick={() => { bulkStatement(ids as readonly string[]); clear(); }}>Generate statement</Button>
+          )}
+          renderCells={(p: any) => (
+            <>
+              <td className="py-3 px-4 font-mono text-xs">{p.gatewayTxnId || p.id}</td>
+              <td className="py-3 px-4 font-mono text-xs hidden md:table-cell">{p.orderId}</td>
+              <td className="py-3 px-4 font-mono text-brand-deep font-bold text-right">₹{p.amount?.toLocaleString()}</td>
+              <td className="py-3 px-4"><StatusBadge status={p.status} /></td>
+              <td className="py-3 px-4 text-foreground-muted text-xs">{p.paidAt ? new Date(p.paidAt).toLocaleDateString() : new Date(p.createdAt).toLocaleDateString()}</td>
+            </>
+          )}
+        />
+      )}
+    </DashboardLayout>
+  );
+};
+
+// ====================== ADMIN SETTLEMENTS PAGE ======================
+// Platform-side counterpart of /fpo/settlements: the FPO pays its members, the
+// platform supervises that flow and keeps a commission. One row per FPO, bucketed
+// from realised orders by the FPO owning the listing each order was raised on.
+const ADMIN_SETTLEMENT_COLUMNS: DataTableColumn[] = [
+  { key: 'fpo', label: 'FPO' },
+  { key: 'orders', label: 'Orders', align: 'right' },
+  { key: 'gross', label: 'Order Value', align: 'right' },
+  { key: 'commission', label: 'Commission', align: 'right' },
+  { key: 'net', label: 'Net to FPO', align: 'right' },
+  { key: 'status', label: 'Status' },
+  { key: 'period', label: 'Last Activity', hideOnMobile: true },
+];
+
+const AdminSettlementsPage: React.FC = () => {
+  const [settlements, setSettlements] = useState<any[]>([]);
+  const [meta, setMeta] = useState<{ total: number; totalCommission: number; totalNet: number; totalGMV: number } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [tab, setTab] = useState<'all' | 'pending' | 'settled'>('all');
+  const [bulkNotice, setBulkNotice] = useState('');
+  // Track which FPOs an admin has batched in this session. Neither the Order
+  // nor a Settlement table carries settlement state, so this is deliberately
+  // session-local until the ledger is persisted (see PLAN-admin-settlements.md §2).
+  const [settled, setSettled] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    httpAdmin.getSettlements().then((r) => {
+      setLoading(false);
+      if (r.success) {
+        const rows = r.data.settlements || [];
+        setSettlements(rows);
+        setMeta({
+          total: typeof r.data.total === 'number' ? r.data.total : rows.length,
+          totalGMV: r.data.totalGMV ?? 0,
+          totalCommission: r.data.totalCommission ?? 0,
+          totalNet: r.data.totalNet ?? 0,
+        });
+      } else setError(r.message);
+    });
+  }, []);
+
+  const rows = useMemo(
+    () => (tab === 'all' ? settlements : settlements.filter((s: any) =>
+      (tab === 'settled' ? settled.has(s.id) : !settled.has(s.id)))),
+    [settlements, tab, settled]
+  );
+
+  const allIds = useMemo(() => settlements.map((s: any) => s.id), [settlements]);
+
+  const bulkSettle = (ids: readonly string[]) => {
+    const picked = settlements.filter((s) => ids.includes(s.id));
+    const commission = picked.reduce((s, r: any) => s + (r.commission || 0), 0);
+    const net = picked.reduce((s, r: any) => s + (r.net || 0), 0);
+    setSettled((prev) => new Set([...prev, ...ids]));
+    setBulkNotice(
+      `Settlement batch prepared: ${picked.length} FPO${picked.length === 1 ? '' : 's'} · ₹${net.toLocaleString()} net payable · ₹${commission.toLocaleString()} platform commission.`,
+    );
+  };
+
+  const totalCommission = meta?.totalCommission ?? 0;
+  const totalNet = meta?.totalNet ?? 0;
+  const settledIds = settlements.filter((s: any) => settled.has(s.id));
+  const settledValue = settledIds.reduce((s, r: any) => s + (r.net || 0), 0);
+  const outstandingValue = totalNet - settledValue;
+
+  return (
+    <DashboardLayout role="admin">
+      <h1 className="font-display font-bold text-2xl text-foreground">Settlements</h1>
+      <p className="text-foreground-secondary text-sm">
+        Platform commission and net payouts owed to each FPO collective.
+        {meta && (
+          <span className="ml-1 text-foreground-muted" data-testid="admin-settlements-total">
+            Showing {rows.length} of {meta.total} FPOs with settled business.
+          </span>
+        )}
+      </p>
+
+      {loading && <Loading />}
+      {error && <ErrorState message={error} />}
+
+      {!loading && !error && (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-5">
+            <div className="rounded-2xl bg-white border border-border p-5">
+              <div className="text-2xl font-display font-extrabold text-brand-deep" data-testid="admin-settlements-commission">
+                ₹{totalCommission.toLocaleString()}
+              </div>
+              <div className="text-xs text-foreground-secondary mt-1">Platform Commission</div>
+            </div>
+            <div className="rounded-2xl bg-white border border-border p-5">
+              <div className="text-2xl font-display font-extrabold text-green-600" data-testid="admin-settlements-settled">
+                ₹{settledValue.toLocaleString()}
+              </div>
+              <div className="text-xs text-foreground-secondary mt-1">Settled This Session</div>
+            </div>
+            <div className="rounded-2xl bg-white border border-border p-5">
+              <div className="text-2xl font-display font-extrabold text-amber-600" data-testid="admin-settlements-outstanding">
+                ₹{outstandingValue.toLocaleString()}
+              </div>
+              <div className="text-xs text-foreground-secondary mt-1">Outstanding</div>
+            </div>
+          </div>
+
+          <div className="flex gap-2 mt-5">
+            {([['all', 'All FPOs'], ['pending', 'Pending'], ['settled', 'Settled']] as const).map(([t, label]) => (
+              <button key={t} onClick={() => setTab(t)}
+                data-testid={`admin-settlements-tab-${t}`}
+                className={`px-5 py-2.5 rounded-full text-sm font-semibold transition-colors ${tab === t ? 'bg-brand-deep text-white' : 'bg-white border border-border text-foreground hover:bg-background-secondary'}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {bulkNotice && (
+            <p className="text-xs text-foreground-secondary mt-3" data-testid="admin-settlements-bulk-notice">{bulkNotice}</p>
+          )}
+
+          <DataTable
+            noun="settlement"
+            rows={rows}
+            allIds={allIds}
+            getId={(s: any) => s.id}
+            columns={ADMIN_SETTLEMENT_COLUMNS}
+            emptyMessage="No settled FPO business yet. Delivered orders generate payouts."
+            testIdPrefix="admin-settlements"
+            bulkActions={(ids, clear) => (
+              <Button variant="soft" className="text-xs py-1.5" data-testid="admin-settlements-bulk-settle"
+                onClick={() => { bulkSettle(ids as readonly string[]); clear(); }}>Prepare settlement batch</Button>
+            )}
+            renderCells={(s: any) => (
+              <>
+                <td className="py-3 px-4">
+                  <div className="font-medium text-foreground">{s.name}</div>
+                  <div className="text-[11px] text-foreground-muted">{s.email}</div>
+                </td>
+                <td className="py-3 px-4 font-mono text-right">{s.orders ?? 0}</td>
+                <td className="py-3 px-4 font-mono text-right">₹{(s.gross ?? 0).toLocaleString()}</td>
+                <td className="py-3 px-4 font-mono text-right text-brand-deep">₹{(s.commission ?? 0).toLocaleString()}</td>
+                <td className="py-3 px-4 font-mono text-right font-semibold">₹{(s.net ?? 0).toLocaleString()}</td>
+                <td className="py-3 px-4">
+                  <StatusBadge status={settled.has(s.id) ? 'SETTLED' : (s.status || 'PENDING')} />
+                </td>
+                <td className="py-3 px-4 text-foreground-muted text-xs">{s.period ? new Date(s.period).toLocaleDateString() : '--'}</td>
+              </>
+            )}
+          />
+        </>
       )}
     </DashboardLayout>
   );
@@ -3382,6 +3870,9 @@ const BuyerTraceabilityPage: React.FC = () => {
 };
 
 // ====================== BUYER MARKET PRICES PAGE ======================
+// NOTE: this component is not routed — `BuyerPages.MarketPrices` points at
+// `BuyerLiveMandiPage`. It is kept only until the dead-code sweep removes it,
+// so no check-all work is invested here.
 const BuyerMarketPricesPage: React.FC = () => {
   const [commodity, setCommodity] = useState('Tomato');
   const [state, setState] = useState('All');
@@ -3433,6 +3924,8 @@ const BuyerMarketPricesPage: React.FC = () => {
     trendingDown: prices.filter((m) => m.change < 0).length,
     highDemand: prices.filter((m) => m.demand === 'high').length,
   }), [prices]);
+
+  const priceIds = useMemo(() => prices.map((m) => m.id), [prices]);
 
   return (
     <DashboardLayout role="buyer">
@@ -3570,9 +4063,17 @@ const FpoAnalyticsPage: React.FC = () => {
 };
 
 // ====================== FPO BUYERS PAGE ======================
+const FPO_BUYER_COLUMNS: DataTableColumn[] = [
+  { key: 'buyer', label: 'Buyer' },
+  { key: 'orders', label: 'Orders', align: 'right' },
+  { key: 'value', label: 'Total Value', align: 'right' },
+  { key: 'last', label: 'Last Order', hideOnMobile: true },
+];
+
 const FpoBuyersPage: React.FC = () => {
   const { version } = useSystem();
   const [error, setError] = useState('');
+  const [bulkNotice, setBulkNotice] = useState('');
 
   // Buyers the FPO actually trades with, derived from the shared order book so
   // a new buyer order shows up here without a reload.
@@ -3593,6 +4094,15 @@ const FpoBuyersPage: React.FC = () => {
     return [...map.values()].sort((a, b) => b.value - a.value);
   }, [orders]);
 
+  const buyerIds = useMemo(() => byBuyer.map((b) => b.buyerId), [byBuyer]);
+
+  const bulkBuyerDigest = (ids: readonly string[]) => {
+    const picked = byBuyer.filter((b) => ids.includes(b.buyerId));
+    const value = picked.reduce((s, b) => s + b.value, 0);
+    const count = picked.reduce((s, b) => s + b.orders, 0);
+    setBulkNotice(`Digest ready for ${picked.length} buyer${picked.length === 1 ? '' : 's'} · ${count} order${count === 1 ? '' : 's'} · ₹${value.toLocaleString()} lifetime value.`);
+  };
+
   return (
     <DashboardLayout role="fpo">
       <h1 className="font-display font-bold text-2xl text-foreground">Buyers</h1>
@@ -3600,26 +4110,31 @@ const FpoBuyersPage: React.FC = () => {
 
       {error && <ErrorState message={error} onRetry={() => setError('')} />}
 
-      <div className="mt-5 rounded-2xl border border-border overflow-hidden">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
-              <th className="py-3 px-4">Buyer</th><th className="py-3 px-4">Orders</th><th className="py-3 px-4">Total Value</th><th className="py-3 px-4">Last Order</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border/60">
-            {byBuyer.length === 0 ? <tr><td colSpan={4} className="py-6 text-center text-foreground-secondary">No buyers yet. Orders placed on your marketplace listings appear here.</td></tr>
-              : byBuyer.map((b) => (
-                <tr key={b.buyerId}>
-                  <td className="py-3 px-4 font-medium text-foreground">{b.name}</td>
-                  <td className="py-3 px-4 font-mono">{b.orders}</td>
-                  <td className="py-3 px-4 font-mono text-brand-deep font-semibold">₹{b.value.toLocaleString()}</td>
-                  <td className="py-3 px-4 text-foreground-muted text-xs">{new Date(b.lastOrder).toLocaleDateString()}</td>
-                </tr>
-              ))}
-          </tbody>
-        </table>
-      </div>
+      {bulkNotice && (
+        <p className="text-xs text-foreground-secondary mt-3" data-testid="fpo-buyers-bulk-notice">{bulkNotice}</p>
+      )}
+
+      <DataTable
+        noun="buyer"
+        rows={byBuyer}
+        allIds={buyerIds}
+        getId={(b) => b.buyerId}
+        columns={FPO_BUYER_COLUMNS}
+        emptyMessage="No buyers yet. Orders placed on your marketplace listings appear here."
+        testIdPrefix="fpo-buyers"
+        bulkActions={(ids, clear) => (
+          <Button variant="soft" className="text-xs py-1.5" data-testid="fpo-buyers-bulk-digest"
+            onClick={() => { bulkBuyerDigest(ids as readonly string[]); clear(); }}>Build buyer digest</Button>
+        )}
+        renderCells={(b) => (
+          <>
+            <td className="py-3 px-4 font-medium text-foreground">{b.name}</td>
+            <td className="py-3 px-4 font-mono text-right">{b.orders}</td>
+            <td className="py-3 px-4 font-mono text-brand-deep font-semibold text-right">₹{b.value.toLocaleString()}</td>
+            <td className="py-3 px-4 text-foreground-muted text-xs hidden md:table-cell">{new Date(b.lastOrder).toLocaleDateString()}</td>
+          </>
+        )}
+      />
 
       <Panel title="Recent Buyer Orders" className="mt-5">
         <div className="space-y-2">
@@ -3649,6 +4164,7 @@ const FpoLogisticsPage: React.FC = () => {
   const [error, setError] = useState('');
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [tab, setTab] = useState<'active' | 'delivered' | 'partners'>('active');
+  const [bulkNotice, setBulkNotice] = useState('');
 
   // Shipments are the FPO's real orders, read straight from the shared store so
   // this page tracks the same records as the FPO orders page. Tracking records
@@ -3679,6 +4195,24 @@ const FpoLogisticsPage: React.FC = () => {
 
   const activeShipments = orders.filter((o: any) => ['CONFIRMED', 'PROCESSING', 'PACKED', 'SHIPPED', 'IN_TRANSIT', 'OUT_FOR_DELIVERY'].includes(o.status));
   const deliveredOrders = orders.filter((o: any) => ['DELIVERED', 'COMPLETED'].includes(o.status));
+
+  // Selection covers the shipments the active tab is showing; `allIds` spans
+  // every shipment so switching tabs does not silently discard picks.
+  const activeShipmentIds = useMemo(() => activeShipments.map((o: any) => o.id), [activeShipments]);
+  const allShipmentIds = useMemo(() => orders.map((o: any) => o.id), [orders]);
+  const shipmentSelection = useSelection({ ids: activeShipmentIds, allIds: allShipmentIds });
+
+  const bulkAdvance = async (ids: readonly string[], status: 'SHIPPED' | 'DELIVERED') => {
+    const picked = activeShipments.filter((o: any) => ids.includes(o.id));
+    setBulkNotice(`Updating ${picked.length} shipment${picked.length === 1 ? '' : 's'}...`);
+    let ok = 0;
+    for (const o of picked) {
+      const res: any = await ds.updateOrderStatus(o.id, status);
+      if (!res || !res.error) ok += 1;
+    }
+    setBulkNotice(`${ok} of ${picked.length} shipment${picked.length === 1 ? '' : 's'} marked ${status}.`);
+  };
+
   const transportPartners = [
     { name: 'AgriFresh Transport', phone: '+91 98765 43210', vehicles: 12, rating: 4.7 },
     { name: 'Kisan Logistics', phone: '+91 87654 32109', vehicles: 8, rating: 4.3 },
@@ -3733,14 +4267,68 @@ const FpoLogisticsPage: React.FC = () => {
 
       {error && <ErrorState message={error} onRetry={() => setError('')} />}
 
+      {bulkNotice && (
+        <p className="text-xs text-foreground-secondary mt-3" data-testid="fpo-logistics-bulk-notice">{bulkNotice}</p>
+      )}
+
       {tab === 'active' && (
         <div className="mt-5 space-y-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <CheckAllCheckbox
+              summary={shipmentSelection.summary}
+              onToggleAll={shipmentSelection.toggleAll}
+              noun="shipments"
+              testId="fpo-logistics-check-all"
+            />
+            <span className="text-xs text-foreground-muted font-mono" data-testid="fpo-logistics-rowcount">
+              {activeShipments.length} of {orders.length} shipments shown
+            </span>
+          </div>
+
+          <CheckAllStatus
+            summary={shipmentSelection.summary}
+            selectedIds={shipmentSelection.selected}
+            idPrefix="fpo-logistics-check-all"
+          />
+
+          <CheckAllBar
+            summary={shipmentSelection.summary}
+            noun="shipment"
+            onClear={shipmentSelection.clear}
+            onInvert={shipmentSelection.invert}
+            idPrefix="fpo-logistics-check-all"
+            selectedIds={shipmentSelection.selected}
+            actions={(ids, clear) => (
+              <>
+                <Button variant="lime" className="text-xs py-1.5" data-testid="fpo-logistics-bulk-ship"
+                  onClick={async () => { await bulkAdvance(ids, 'SHIPPED'); clear(); }}>Mark shipped</Button>
+                <Button className="text-xs py-1.5" data-testid="fpo-logistics-bulk-deliver"
+                  onClick={async () => { await bulkAdvance(ids, 'DELIVERED'); clear(); }}>Mark delivered</Button>
+              </>
+            )}
+          />
+
           {activeShipments.length === 0 ? <Empty text="No active shipments." />
             : activeShipments.map((o: any) => {
               const timeline = getTimeline(o);
+              const checked = shipmentSelection.selectedSet.has(o.id);
               return (
-                <div key={o.id} className="rounded-2xl border border-border bg-white p-4">
-                  <div className="flex items-start justify-between">
+                <div
+                  key={o.id}
+                  className={`rounded-2xl border p-4 ${checked ? 'border-brand-fresh bg-brand-subtle/40' : 'border-border bg-white'}`}
+                  data-testid="fpo-logistics-card"
+                  data-row-id={o.id}
+                  data-checked={checked ? 'true' : 'false'}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="pt-0.5">
+                      <Checkbox
+                        checked={checked}
+                        onChange={() => shipmentSelection.toggle(o.id)}
+                        label={`Select shipment ${o.id}`}
+                        testId={`fpo-logistics-check-${o.id}`}
+                      />
+                    </div>
                     <div className="flex-1">
                       <div className="font-mono text-sm text-brand-deep font-semibold">{o.id}</div>
                       <div className="text-sm text-foreground mt-0.5">{o.items?.map((it: any) => `${it.quantity} KG ${it.produce?.cropName || ''}`).join(', ')}</div>
@@ -3836,12 +4424,20 @@ const FpoLogisticsPage: React.FC = () => {
 };
 
 // ====================== FPO PROCUREMENT PAGE ======================
+const FPO_PROCUREMENT_COLUMNS: DataTableColumn[] = [
+  { key: 'farmer', label: 'Farmer' },
+  { key: 'location', label: 'Location' },
+  { key: 'crops', label: 'Active Crops' },
+  { key: 'listings', label: 'Listings', align: 'right' },
+];
+
 const FpoProcurementPage: React.FC = () => {
   const { version } = useSystem();
   const [selectedFarmer, setSelectedFarmer] = useState<any>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [farmerCode, setFarmerCode] = useState('');
   const [notice, setNotice] = useState('');
+  const [bulkNotice, setBulkNotice] = useState('');
 
   const fpoId = getActorIds('FPO').fpoId;
 
@@ -3889,6 +4485,15 @@ const FpoProcurementPage: React.FC = () => {
     return [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
   }, [farmers]);
 
+  const farmerIds = useMemo(() => farmers.map((f: any) => f.id), [farmers]);
+
+  const bulkProcurementPlan = (ids: readonly string[]) => {
+    const picked = farmers.filter((f: any) => ids.includes(f.id));
+    const kg = picked.reduce((s: number, f: any) => s + f.produce.reduce((t: number, p: any) => t + (p.availableQuantity || 0), 0), 0);
+    const listings = picked.reduce((s: number, f: any) => s + f.produce.length, 0);
+    setBulkNotice(`Collection plan drafted for ${picked.length} farmer${picked.length === 1 ? '' : 's'} · ${listings} listing${listings === 1 ? '' : 's'} · ${kg.toLocaleString()} KG to collect.`);
+  };
+
   return (
     <DashboardLayout role="fpo">
       <div className="flex items-end justify-between">
@@ -3903,34 +4508,41 @@ const FpoProcurementPage: React.FC = () => {
       </Panel>
 
       {notice && <p className="text-xs text-foreground-secondary mt-2">{notice}</p>}
+      {bulkNotice && <p className="text-xs text-foreground-secondary mt-2" data-testid="fpo-procurement-bulk-notice">{bulkNotice}</p>}
 
-      <div className="mt-5 rounded-2xl border border-border overflow-hidden">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
-              <th className="py-3 px-4">Farmer</th><th className="py-3 px-4">Location</th><th className="py-3 px-4">Active Crops</th><th className="py-3 px-4">Listings</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border/60">
-            {farmers.length === 0 ? <tr><td colSpan={4} className="py-6 text-center text-foreground-secondary">No farmers in your network. Add farmers by their code.</td></tr>
-              : farmers.map((f: any) => (
-                <tr key={f.id} className="cursor-pointer hover:bg-background-secondary/40" onClick={() => setSelectedFarmer(f)}>
-                  <td className="py-3 px-4 font-medium text-foreground">{f.name} <span className="text-foreground-muted text-xs font-mono">({f.code})</span></td>
-                  <td className="py-3 px-4 text-foreground-secondary text-xs">{f.village}, {f.district}</td>
-                  <td className="py-3 px-4">
-                    <div className="flex flex-wrap gap-1">
-                      {f.produce.slice(0, 2).map((p: any) => (
-                        <span key={p.id} className="px-2 py-0.5 rounded-full bg-brand-fresh/15 text-brand-primary text-[10px] font-bold">{p.cropName}</span>
-                      ))}
-                      {f.produce.length === 0 && <span className="text-xs text-foreground-muted">No active listings</span>}
-                    </div>
-                  </td>
-                  <td className="py-3 px-4 font-mono">{f.produce.length}</td>
-                </tr>
-              ))}
-          </tbody>
-        </table>
-      </div>
+      <DataTable
+        noun="farmer"
+        rows={farmers}
+        allIds={farmerIds}
+        getId={(f: any) => f.id}
+        columns={FPO_PROCUREMENT_COLUMNS}
+        emptyMessage="No farmers in your network. Add farmers by their code."
+        testIdPrefix="fpo-procurement"
+        bulkActions={(ids, clear) => (
+          <Button variant="soft" className="text-xs py-1.5" data-testid="fpo-procurement-bulk-plan"
+            onClick={() => { bulkProcurementPlan(ids as readonly string[]); clear(); }}>Draft collection plan</Button>
+        )}
+        renderCells={(f: any) => (
+          <>
+            <td className="py-3 px-4 font-medium text-foreground">
+              <button type="button" className="hover:text-brand-primary hover:underline" onClick={() => setSelectedFarmer(f)}>
+                {f.name} <span className="text-foreground-muted text-xs font-mono">({f.code})</span>
+              </button>
+            </td>
+            <td className="py-3 px-4 text-foreground-secondary text-xs">{f.village}, {f.district}</td>
+            <td className="py-3 px-4">
+              <div className="flex flex-wrap gap-1">
+                {f.produce.slice(0, 2).map((p: any) => (
+                  <span key={p.id} className="px-2 py-0.5 rounded-full bg-brand-fresh/15 text-brand-primary text-[10px] font-bold">{p.cropName}</span>
+                ))}
+                {f.produce.length === 0 && <span className="text-xs text-foreground-muted">No active listings</span>}
+                {f.produce.length > 2 && <span className="text-[10px] text-foreground-muted">+{f.produce.length - 2}</span>}
+              </div>
+            </td>
+            <td className="py-3 px-4 font-mono text-right">{f.produce.length}</td>
+          </>
+        )}
+      />
 
       <Modal open={!!selectedFarmer} onClose={() => setSelectedFarmer(null)} title={selectedFarmer ? `${selectedFarmer.name} (${selectedFarmer.code})` : ''}>
         {selectedFarmer && (
@@ -3965,94 +4577,131 @@ const FpoProcurementPage: React.FC = () => {
 };
 
 // ====================== ADMIN FPOs PAGE ======================
+const ADMIN_FPO_COLUMNS: DataTableColumn[] = [
+  { key: 'name', label: 'Name' },
+  { key: 'email', label: 'Email', hideOnMobile: true },
+  { key: 'status', label: 'Status' },
+  { key: 'created', label: 'Created' },
+];
+
 const AdminFposPage: React.FC = () => {
   const [users, setUsers] = useState<any[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    httpAdmin.getUsers({ role: 'FPO' }).then((r) => {
+    // `limit` keeps the whole set visible; the endpoint pages at 20 otherwise.
+    httpAdmin.getUsers({ role: 'FPO', limit: 500 }).then((r) => {
       setLoading(false);
-      if (r.success) setUsers(r.data.users || []);
-      else setError(r.message);
+      if (r.success) {
+        const rows = r.data.users || [];
+        setUsers(rows);
+        setTotal(typeof r.data.total === 'number' ? r.data.total : rows.length);
+      } else setError(r.message);
     });
   }, []);
+
+  const allIds = useMemo(() => users.map((u: any) => u.id), [users]);
 
   return (
     <DashboardLayout role="admin">
       <h1 className="font-display font-bold text-2xl text-foreground">FPOs</h1>
-      <p className="text-foreground-secondary text-sm">All registered FPOs on the platform.</p>
+      <p className="text-foreground-secondary text-sm">
+        All registered FPOs on the platform.
+        {total !== null && (
+          <span className="ml-1 text-foreground-muted" data-testid="admin-fpos-total">
+            Showing {users.length} of {total} FPOs.
+          </span>
+        )}
+      </p>
 
       {loading && <Loading />}
       {error && <ErrorState message={error} />}
       {!loading && !error && (
-        <div className="mt-5 rounded-2xl border border-border overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
-                <th className="py-3 px-4">Name</th><th className="py-3 px-4">Email</th><th className="py-3 px-4">Status</th><th className="py-3 px-4">Created</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60">
-              {users.length === 0 ? <tr><td colSpan={4} className="py-6 text-center text-foreground-secondary">No FPOs registered.</td></tr>
-                : users.map((u: any) => (
-                  <tr key={u.id}>
-                    <td className="py-3 px-4 font-medium text-foreground">{u.name}</td>
-                    <td className="py-3 px-4 text-foreground-secondary">{u.email}</td>
-                    <td className="py-3 px-4"><StatusBadge status={u.status} /></td>
-                    <td className="py-3 px-4 text-foreground-muted text-xs">{new Date(u.createdAt).toLocaleDateString()}</td>
-                  </tr>
-                ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          noun="FPO"
+          plural="FPOs"
+          rows={users}
+          allIds={allIds}
+          getId={(u: any) => u.id}
+          columns={ADMIN_FPO_COLUMNS}
+          emptyMessage="No FPOs registered."
+          testIdPrefix="admin-fpos"
+          renderCells={(u: any) => (
+            <>
+              <td className="py-3 px-4 font-medium text-foreground">{u.name}</td>
+              <td className="py-3 px-4 text-foreground-secondary hidden md:table-cell">{u.email}</td>
+              <td className="py-3 px-4"><StatusBadge status={u.status} /></td>
+              <td className="py-3 px-4 text-foreground-muted text-xs">{new Date(u.createdAt).toLocaleDateString()}</td>
+            </>
+          )}
+        />
       )}
     </DashboardLayout>
   );
 };
 
 // ====================== ADMIN BUYERS PAGE ======================
+const ADMIN_BUYER_COLUMNS: DataTableColumn[] = [
+  { key: 'name', label: 'Name' },
+  { key: 'email', label: 'Email', hideOnMobile: true },
+  { key: 'status', label: 'Status' },
+  { key: 'created', label: 'Created' },
+];
+
 const AdminBuyersPage: React.FC = () => {
   const [users, setUsers] = useState<any[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    httpAdmin.getUsers({ role: 'BUYER' }).then((r) => {
+    // `limit` keeps the whole set visible; the endpoint pages at 20 otherwise.
+    httpAdmin.getUsers({ role: 'BUYER', limit: 500 }).then((r) => {
       setLoading(false);
-      if (r.success) setUsers(r.data.users || []);
-      else setError(r.message);
+      if (r.success) {
+        const rows = r.data.users || [];
+        setUsers(rows);
+        setTotal(typeof r.data.total === 'number' ? r.data.total : rows.length);
+      } else setError(r.message);
     });
   }, []);
+
+  const allIds = useMemo(() => users.map((u: any) => u.id), [users]);
 
   return (
     <DashboardLayout role="admin">
       <h1 className="font-display font-bold text-2xl text-foreground">Buyers</h1>
-      <p className="text-foreground-secondary text-sm">All registered buyers on the platform.</p>
+      <p className="text-foreground-secondary text-sm">
+        All registered buyers on the platform.
+        {total !== null && (
+          <span className="ml-1 text-foreground-muted" data-testid="admin-buyers-total">
+            Showing {users.length} of {total} buyers.
+          </span>
+        )}
+      </p>
 
       {loading && <Loading />}
       {error && <ErrorState message={error} />}
       {!loading && !error && (
-        <div className="mt-5 rounded-2xl border border-border overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
-                <th className="py-3 px-4">Name</th><th className="py-3 px-4">Email</th><th className="py-3 px-4">Status</th><th className="py-3 px-4">Created</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60">
-              {users.length === 0 ? <tr><td colSpan={4} className="py-6 text-center text-foreground-secondary">No buyers registered.</td></tr>
-                : users.map((u: any) => (
-                  <tr key={u.id}>
-                    <td className="py-3 px-4 font-medium text-foreground">{u.name}</td>
-                    <td className="py-3 px-4 text-foreground-secondary">{u.email}</td>
-                    <td className="py-3 px-4"><StatusBadge status={u.status} /></td>
-                    <td className="py-3 px-4 text-foreground-muted text-xs">{new Date(u.createdAt).toLocaleDateString()}</td>
-                  </tr>
-                ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          noun="buyer"
+          rows={users}
+          allIds={allIds}
+          getId={(u: any) => u.id}
+          columns={ADMIN_BUYER_COLUMNS}
+          emptyMessage="No buyers registered."
+          testIdPrefix="admin-buyers"
+          renderCells={(u: any) => (
+            <>
+              <td className="py-3 px-4 font-medium text-foreground">{u.name}</td>
+              <td className="py-3 px-4 text-foreground-secondary hidden md:table-cell">{u.email}</td>
+              <td className="py-3 px-4"><StatusBadge status={u.status} /></td>
+              <td className="py-3 px-4 text-foreground-muted text-xs">{new Date(u.createdAt).toLocaleDateString()}</td>
+            </>
+          )}
+        />
       )}
     </DashboardLayout>
   );
@@ -4749,7 +5398,8 @@ const FpoDashboardWrapper: React.FC = () => <DashboardLayout role="fpo"><FpoDash
 // The store-backed marketplace (BuyerMarketplacePage) is the routed one: it
 // lists live produce from the shared store and places real orders through
 // data-service, so purchases flow straight to the FPO / farmer order queues.
-const BuyerMarketplaceWrapper: React.FC = () => <DashboardLayout role="buyer"><BuyerMarketplacePage /></DashboardLayout>;
+// BuyerMarketplacePage already contains its own <DashboardLayout role="buyer">.
+const BuyerMarketplaceWrapper: React.FC = () => <BuyerMarketplacePage />;
 const BuyerRequirementsWrapper: React.FC = () => <DashboardLayout role="buyer"><BuyerRequirements /></DashboardLayout>;
 const BuyerOrdersWrapper: React.FC = () => <DashboardLayout role="buyer"><BuyerOrders /></DashboardLayout>;
 const BuyerPaymentsWrapper: React.FC = () => <DashboardLayout role="buyer"><BuyerPayments /></DashboardLayout>;
@@ -4809,6 +5459,7 @@ export const AdminPages = {
   Produce: AdminProducePage,
   Orders: AdminOrdersPage,
   Payments: AdminPaymentsPage,
+  Settlements: AdminSettlementsPage,
   Verification: AdminVerificationPage,
   Reports: AdminReportsPage,
   Schemes: () => <SchemesPage role="FARMER" />,

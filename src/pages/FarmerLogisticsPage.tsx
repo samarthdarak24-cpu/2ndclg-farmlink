@@ -1,6 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Truck, Package, Clock, TrendingDown, MapPin, Navigation, Phone, Star, ChevronRight, Loader2, AlertCircle, CheckCircle2, Route } from 'lucide-react';
 import { useToast, Modal } from '../components/dashboard/ui';
+import { CheckAllBar, CheckAllCheckbox, CheckAllStatus, Checkbox } from '../components/selection/CheckboxUI';
+import { useSelection } from '../components/selection/useSelection';
 import { 
   getLogisticsStats, 
   getActiveShipments, 
@@ -25,6 +27,24 @@ export const FarmerLogisticsPage: React.FC = () => {
   const [optimization, setOptimization] = useState<RouteOptimization | null>(null);
   const [optimizing, setOptimizing] = useState(false);
   const [historyFilter, setHistoryFilter] = useState<'all' | 'delivered' | 'delayed'>('all');
+
+  // Check-all over the delivery history. `orderId` is the natural key (rows were
+  // previously keyed by array index, which is unstable once a filter is applied).
+  const visibleHistory = useMemo(
+    () => deliveryHistory.filter(h => historyFilter === 'all' || h.status.toLowerCase() === historyFilter),
+    [deliveryHistory, historyFilter],
+  );
+  const historyIds = useMemo(() => visibleHistory.map(h => h.orderId), [visibleHistory]);
+  const allHistoryIds = useMemo(() => deliveryHistory.map(h => h.orderId), [deliveryHistory]);
+  const selection = useSelection({ ids: historyIds, allIds: allHistoryIds });
+  const [bulkNotice, setBulkNotice] = useState('');
+
+  const bulkExportHistory = () => {
+    const rows = deliveryHistory.filter(h => selection.selectedSet.has(h.orderId));
+    const total = rows.reduce((s, h) => s + h.cost, 0);
+    setBulkNotice(`Exported ${rows.length} deliver${rows.length === 1 ? 'y' : 'ies'} · ₹${total.toLocaleString()} freight`);
+    selection.clear();
+  };
 
   useEffect(() => {
     loadData();
@@ -262,31 +282,92 @@ export const FarmerLogisticsPage: React.FC = () => {
 
       {/* Delivery History */}
       <div className="bg-white rounded-2xl border border-border overflow-hidden">
-        <div className="p-5 border-b border-border flex items-center justify-between">
-          <div>
-            <h2 className="text-lg font-bold text-foreground">Delivery History</h2>
-            <p className="text-xs text-foreground-secondary mt-0.5">Past shipments and performance</p>
+        <div className="p-5 border-b border-border">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-lg font-bold text-foreground">Delivery History</h2>
+              <p className="text-xs text-foreground-secondary mt-0.5">Past shipments and performance</p>
+            </div>
+            <div className="flex gap-2">
+              {(['all', 'delivered', 'delayed'] as const).map((filter) => (
+                <button
+                  key={filter}
+                  onClick={() => setHistoryFilter(filter)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
+                    historyFilter === filter
+                      ? 'bg-brand-deep text-white'
+                      : 'bg-background text-foreground-secondary hover:bg-background-secondary'
+                  }`}
+                >
+                  {filter.charAt(0).toUpperCase() + filter.slice(1)}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="flex gap-2">
-            {(['all', 'delivered', 'delayed'] as const).map((filter) => (
-              <button
-                key={filter}
-                onClick={() => setHistoryFilter(filter)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
-                  historyFilter === filter
-                    ? 'bg-brand-deep text-white'
-                    : 'bg-background text-foreground-secondary hover:bg-background-secondary'
-                }`}
-              >
-                {filter.charAt(0).toUpperCase() + filter.slice(1)}
-              </button>
-            ))}
+
+          {/* Check-all toolbar */}
+          <div className="flex flex-wrap items-center gap-3 mt-3">
+            <CheckAllCheckbox
+              summary={selection.summary}
+              onToggleAll={selection.toggleAll}
+              noun="deliveries"
+              testId="deliveries-check-all"
+            />
+            <span className="text-xs text-foreground-muted font-mono" data-testid="deliveries-rowcount">
+              {visibleHistory.length} of {deliveryHistory.length} deliveries shown
+            </span>
           </div>
         </div>
+
+        <div className="px-5 pt-4 space-y-3">
+          <CheckAllStatus
+            summary={selection.summary}
+            selectedIds={selection.selected}
+            idPrefix="deliveries-check-all"
+          />
+
+          <CheckAllBar
+            summary={selection.summary}
+            noun="delivery"
+            plural="deliveries"
+            onClear={selection.clear}
+            onInvert={selection.invert}
+            idPrefix="deliveries-check-all"
+            actions={
+              <button
+                onClick={bulkExportHistory}
+                className="h-8 px-3 rounded-lg bg-brand-deep text-white text-xs font-medium hover:bg-brand-primary"
+                data-testid="deliveries-bulk-export"
+              >
+                Export selected
+              </button>
+            }
+          />
+
+          {bulkNotice && (
+            <div
+              className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800"
+              data-testid="deliveries-bulk-notice"
+            >
+              {bulkNotice}
+            </div>
+          )}
+        </div>
+
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead className="bg-background text-xs text-foreground-secondary">
               <tr>
+                <th className="px-5 py-3 w-10">
+                  <Checkbox
+                    checked={selection.summary.all}
+                    indeterminate={selection.summary.some}
+                    onChange={selection.toggleAll}
+                    label={selection.summary.all ? 'Deselect all deliveries' : 'Select all deliveries'}
+                    size="md"
+                    testId="deliveries-head-checkbox"
+                  />
+                </th>
                 <th className="px-5 py-3 text-left font-medium">Order ID</th>
                 <th className="px-5 py-3 text-left font-medium">Produce</th>
                 <th className="px-5 py-3 text-left font-medium">Destination</th>
@@ -297,10 +378,30 @@ export const FarmerLogisticsPage: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {deliveryHistory
-                .filter(h => historyFilter === 'all' || h.status.toLowerCase() === historyFilter)
-                .map((delivery, idx) => (
-                <tr key={idx} className="hover:bg-background/50 transition-colors">
+              {visibleHistory.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="px-5 py-8 text-center text-sm text-foreground-muted">
+                    No deliveries match this filter.
+                  </td>
+                </tr>
+              ) : visibleHistory.map((delivery) => (
+                <tr
+                  key={delivery.orderId}
+                  className={`hover:bg-background/50 transition-colors ${
+                    selection.selectedSet.has(delivery.orderId) ? 'bg-brand-subtle/60' : ''
+                  }`}
+                  data-testid="delivery-row"
+                  data-row-id={delivery.orderId}
+                  data-checked={selection.selectedSet.has(delivery.orderId) ? 'true' : 'false'}
+                >
+                  <td className="px-5 py-3">
+                    <Checkbox
+                      checked={selection.selectedSet.has(delivery.orderId)}
+                      onChange={() => selection.toggle(delivery.orderId)}
+                      label={`Select delivery ${delivery.orderId}`}
+                      testId={`delivery-check-${delivery.orderId}`}
+                    />
+                  </td>
                   <td className="px-5 py-3 text-sm font-medium text-foreground">{delivery.orderId}</td>
                   <td className="px-5 py-3 text-sm text-foreground-secondary">{delivery.produceType}</td>
                   <td className="px-5 py-3 text-sm text-foreground-secondary">{delivery.destination}</td>

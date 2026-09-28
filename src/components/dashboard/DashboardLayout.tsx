@@ -5,7 +5,7 @@ import {
   BadgeDollarSign, CreditCard, Landmark, MessageSquare, Settings, Users,
   Layers, Boxes, Truck, BarChart3, Bell, Search, LogOut, ChevronRight,
   Shield, TrendingDown, MapPin, CheckCircle, BellOff, X, User, Phone, Save, Edit3, Loader2, Mail,
-  Plus, ListOrdered, Brain, Tractor, ShieldCheck, ScrollText,
+  Plus, ListOrdered, Brain, Tractor, ShieldCheck, ScrollText, Banknote,
 } from 'lucide-react';
 import Logo from '../Logo';
 import { useSystem } from '../../system/SystemContext';
@@ -64,6 +64,7 @@ const navByRole: Record<string, { label: string; icon: React.ElementType; to: st
     { label: 'Produce', icon: Package, to: '/admin/produce' },
     { label: 'Orders', icon: FileText, to: '/admin/orders' },
     { label: 'Payments', icon: CreditCard, to: '/admin/payments' },
+    { label: 'Settlements', icon: Banknote, to: '/admin/settlements' },
     { label: 'Verification', icon: BadgeDollarSign, to: '/admin/verification' },
     { label: 'Reports', icon: BarChart3, to: '/admin/reports' },
     { label: 'Schemes', icon: Landmark, to: '/admin/schemes' },

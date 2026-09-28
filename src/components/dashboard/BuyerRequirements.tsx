@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useCallback } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Plus, X, Check, Clock, TrendingUp, ChevronRight, MessageSquare,
@@ -7,7 +7,10 @@ import {
 import { db, emit, nextId } from '../../system/store';
 import { useSystem } from '../../system/SystemContext';
 import { useBuyerRequirements, type RfqRow, type OfferRow } from './buyerLive';
-import { BUYER_ID } from './buyerLive';
+import { currentBuyerId } from './buyerLive';
+import {
+  CheckAllBar, CheckAllCheckbox, CheckAllStatus, Checkbox, useSelection,
+} from '../selection';
 
 const EASE = [0.16, 1, 0.3, 1] as [number, number, number, number];
 
@@ -70,6 +73,26 @@ const BuyerRequirements: React.FC = () => {
     return { open, total: offersWithState.length, pending, accepted, avg };
   }, [rfqs, offersWithState]);
 
+  // Check-all selection over the published RFQs. Every RFQ is selectable so a
+  // buyer can pause, close or re-broadcast a batch in one action.
+  const rfqIds = useMemo(() => rfqs.map((r) => r.id), [rfqs]);
+  const {
+    selected: selectedIds,
+    selectedSet,
+    summary,
+    toggle: toggleOne,
+    toggleAll,
+    clear: clearSelection,
+    invert: invertSelection,
+  } = useSelection({ ids: rfqIds });
+
+  const handleRfqCheck = useCallback(
+    (id: string, next: boolean) => {
+      if (next !== selectedSet.has(id)) toggleOne(id);
+    },
+    [selectedSet, toggleOne],
+  );
+
   const notify = (text: string) => {
     setToast({ id: Date.now(), text });
     window.setTimeout(() => setToast(null), 2600);
@@ -83,7 +106,7 @@ const BuyerRequirements: React.FC = () => {
     const id = nextId('RFQ');
     db.requirements.push({
       id,
-      buyerId: BUYER_ID,
+      buyerId: currentBuyerId(),
       buyerName: 'FreshRoots',
       buyerLocation: formData.deliveryLocation || 'Mumbai APMC',
       crop: formData.crop,
@@ -168,6 +191,42 @@ const BuyerRequirements: React.FC = () => {
               {rfqs.length} published · {stats.open} open for quotation
             </p>
           </div>
+          <CheckAllCheckbox
+            summary={summary}
+            onToggleAll={toggleAll}
+            noun="requirements"
+            testId="requirements-check-all"
+          />
+        </div>
+
+        {/* Check-all selection state: raw tri-state, counts and live ids. */}
+        <div className="px-5 pt-4">
+          <CheckAllStatus
+            summary={summary}
+            selectedIds={selectedIds}
+            idPrefix="requirements-check-all"
+            testId="requirements-check-all-status"
+          />
+        </div>
+
+        <div className="px-5 pt-3">
+          <CheckAllBar
+            summary={summary}
+            noun="requirement"
+            onClear={clearSelection}
+            onInvert={invertSelection}
+            idPrefix="requirements-check-all"
+            testId="requirements-check-all-bar"
+            actions={
+              <button
+                onClick={() => { notify(`Closing ${summary.count} requirement(s)`); clearSelection(); }}
+                className="h-8 rounded-lg bg-brand-deep px-3 text-xs font-medium text-white hover:bg-brand-primary"
+                data-testid="requirements-bulk-close"
+              >
+                Close selected
+              </button>
+            }
+          />
         </div>
 
         <div className="divide-y divide-border/50">
@@ -180,16 +239,29 @@ const BuyerRequirements: React.FC = () => {
               </p>
             </div>
           ) : (
-            rfqs.map((rfq, i) => (
+            rfqs.map((rfq, i) => {
+              const checked = selectedSet.has(rfq.id);
+              return (
               <motion.div
                 key={rfq.id}
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: Math.min(i, 8) * 0.04, duration: 0.4, ease: EASE }}
-                className="px-5 py-4 hover:bg-background-secondary/60 transition-colors"
+                className={`px-5 py-4 transition-colors ${checked ? 'bg-brand-subtle/60' : 'hover:bg-background-secondary/60'}`}
+                data-testid="requirement-row"
+                data-row-id={rfq.id}
+                data-checked={checked ? 'true' : 'false'}
               >
                 <div className="flex items-start justify-between gap-4">
-                  <div className="min-w-0">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <Checkbox
+                      checked={checked}
+                      onChange={(next) => handleRfqCheck(rfq.id, next)}
+                      label={`Select requirement ${rfq.id}`}
+                      testId={`requirement-check-${rfq.id}`}
+                      className="mt-0.5"
+                    />
+                    <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <h4 className="text-sm font-semibold text-foreground">
                         {rfq.crop} <span className="text-foreground-secondary font-normal">— {rfq.variety}</span>
@@ -251,8 +323,10 @@ const BuyerRequirements: React.FC = () => {
                     View Offers <ChevronRight className="w-3 h-3" />
                   </button>
                 </div>
+                </div>
               </motion.div>
-            ))
+              );
+            })
           )}
         </div>
       </motion.section>

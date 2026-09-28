@@ -1,4 +1,5 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
+import { toast } from './ui';
 import {
   Brain, TrendingUp, TrendingDown, AlertTriangle, Clock, Target,
   ChevronRight, IndianRupee, Star, Zap, Calendar, ArrowUpRight,
@@ -10,6 +11,7 @@ import {
 import { db } from '../../system/store';
 import { useSystem } from '../../system/SystemContext';
 import { getActorIds } from '../../system/session';
+import { httpAI } from '../../system/http';
 import type { AIInsight } from './buyerData';
 
 const INSIGHT_ICONS: Record<string, React.ReactNode> = {
@@ -30,23 +32,11 @@ const INSIGHT_COLORS: Record<string, { bg: string; border: string; iconBg: strin
   TIMING: { bg: 'bg-sky-50', border: 'border-sky-200', iconBg: 'bg-sky-100', iconText: 'text-sky-600' },
 };
 
-const PRICE_FORECAST_DATA = [
-  { day: 'Sep 1', tomato: 2750, onion: 2050, wheat: 2520, pomegranate: 6900 },
-  { day: 'Sep 5', tomato: 2820, onion: 2020, wheat: 2540, pomegranate: 6950 },
-  { day: 'Sep 10', tomato: 2950, onion: 1980, wheat: 2560, pomegranate: 7000 },
-  { day: 'Sep 15', tomato: 3050, onion: 2050, wheat: 2580, pomegranate: 7100 },
-  { day: 'Sep 20', tomato: 3100, onion: 2100, wheat: 2600, pomegranate: 7050 },
-  { day: 'Sep 25', tomato: 3080, onion: 2150, wheat: 2590, pomegranate: 6980 },
-  { day: 'Sep 30', tomato: 3000, onion: 2200, wheat: 2570, pomegranate: 6900 },
-];
+// Chart series colours, indexed to the crops the buyer actually sources.
+const SERIES_COLORS = ['#3F6B3F', '#f97316', '#f59e0b', '#8b5cf6'];
 
-const DEMAND_FORECAST = [
-  { month: 'Aug', actual: 22.4, predicted: null },
-  { month: 'Sep', actual: null, predicted: 26.8 },
-  { month: 'Oct', actual: null, predicted: 28.2 },
-  { month: 'Nov', actual: null, predicted: 31.5 },
-  { month: 'Dec', actual: null, predicted: 29.8 },
-];
+/** Price/demand series are fetched live (see the effect in the component) —
+ *  they used to be hardcoded arrays, which silently diverged from the market. */
 
 const BuyerAiInsights: React.FC = () => {
   const { version } = useSystem();
@@ -69,6 +59,62 @@ const BuyerAiInsights: React.FC = () => {
       actionLabel: i % 2 === 0 ? 'Explore Suppliers' : 'View Forecast',
     })) as AIInsight[];
   }, [version]);
+
+  // Crops the buyer actually sources — drives which series get forecast.
+  const crops = useMemo(() => {
+    const counts = new Map<string, number>();
+    db.produce.forEach((p) => counts.set(p.cropName, (counts.get(p.cropName) ?? 0) + 1));
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([c]) => c);
+  }, [version]);
+  const cropKey = crops.join('|');
+
+  const [priceSeries, setPriceSeries] = useState<Record<string, any>[]>([]);
+  const [demandSeries, setDemandSeries] = useState<{ crop: string; actual: number | null; predicted: number | null }[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (crops.length === 0) { setPriceSeries([]); setDemandSeries([]); return; }
+
+    (async () => {
+      try {
+        const [prices, demands] = await Promise.all([
+          Promise.all(crops.map((c) => httpAI.pricePrediction({ cropName: c, region: 'Nashik' }))),
+          Promise.all(crops.map((c) => httpAI.demandForecast({ cropName: c, region: 'Nashik' }))),
+        ]);
+        if (cancelled) return;
+
+        // One row per history index; the API returns the same number of points
+        // per crop, and their dates are all "today", so index is the x-axis.
+        const histories = prices.map((p, i) => ({
+          key: crops[i].toLowerCase(),
+          points: (((p?.data ?? p)?.priceHistory ?? []) as { date: string; price: number }[]),
+        }));
+        const len = Math.max(0, ...histories.map((h) => h.points.length));
+        const rows: Record<string, any>[] = [];
+        for (let i = 0; i < len; i += 1) {
+          const row: Record<string, any> = { day: histories[0]?.points[i]?.date ?? `T${i + 1}` };
+          histories.forEach((h) => { if (h.points[i]) row[h.key] = h.points[i].price; });
+          rows.push(row);
+        }
+        setPriceSeries(rows);
+
+        setDemandSeries(demands.map((r, i) => {
+          const d = r?.data ?? r ?? {};
+          return {
+            crop: crops[i],
+            actual: Number(d.currentDemand ?? 0) || null,
+            predicted: Number(d.predictedDemand ?? 0) || null,
+          };
+        }));
+      } catch {
+        // Leave the charts empty rather than falling back to stale fixtures.
+        if (!cancelled) { setPriceSeries([]); setDemandSeries([]); }
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [cropKey]);
+
   const [activeTab, setActiveTab] = useState<'all' | 'forecast' | 'opportunities' | 'alerts'>('all');
 
   const filteredInsights = activeTab === 'all' ? insights :
@@ -114,25 +160,37 @@ const BuyerAiInsights: React.FC = () => {
             <h3 className="text-base font-semibold text-[#18221C]">Price Forecast (Next 30 Days)</h3>
             <p className="text-xs text-[#687268]">AI-predicted crop prices based on market trends</p>
           </div>
-          <div className="flex gap-3 text-[10px]">
-            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#3F6B3F]" /> Tomato</span>
-            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-orange-500" /> Onion</span>
-            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-500" /> Wheat</span>
-            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-violet-500" /> Pomegranate</span>
+          <div className="flex gap-3 text-[10px] flex-wrap">
+            {crops.map((c, i) => (
+              <span key={c} className="flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full" style={{ background: SERIES_COLORS[i % SERIES_COLORS.length] }} /> {c}
+              </span>
+            ))}
           </div>
         </div>
         <div className="h-56">
+          {priceSeries.length === 0 ? (
+            <div className="h-full flex items-center justify-center text-xs text-[#8A938A]">No forecast data available.</div>
+          ) : (
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={PRICE_FORECAST_DATA}>
+            <AreaChart data={priceSeries}>
               <XAxis dataKey="day" tick={{ fontSize: 10, fill: '#8A938A' }} axisLine={false} tickLine={false} />
               <YAxis tick={{ fontSize: 10, fill: '#8A938A' }} axisLine={false} tickLine={false} tickFormatter={(v) => `₹${(v / 1000).toFixed(1)}k`} />
               <Tooltip formatter={(value: number) => `₹${value.toLocaleString()}`} />
-              <Area type="monotone" dataKey="tomato" stroke="#3F6B3F" strokeWidth={2} fill="none" />
-              <Area type="monotone" dataKey="onion" stroke="#f97316" strokeWidth={2} fill="none" />
-              <Area type="monotone" dataKey="wheat" stroke="#f59e0b" strokeWidth={1.5} fill="none" strokeDasharray="4 4" />
-              <Area type="monotone" dataKey="pomegranate" stroke="#8b5cf6" strokeWidth={1.5} fill="none" strokeDasharray="4 4" />
+              {crops.map((c, i) => (
+                <Area
+                  key={c}
+                  type="monotone"
+                  dataKey={c.toLowerCase()}
+                  stroke={SERIES_COLORS[i % SERIES_COLORS.length]}
+                  strokeWidth={i < 2 ? 2 : 1.5}
+                  fill="none"
+                  strokeDasharray={i < 2 ? undefined : '4 4'}
+                />
+              ))}
             </AreaChart>
           </ResponsiveContainer>
+          )}
         </div>
       </div>
 
@@ -140,11 +198,14 @@ const BuyerAiInsights: React.FC = () => {
       <div className="rounded-2xl border border-[rgba(30,50,30,0.12)] bg-white p-5">
         <h3 className="text-base font-semibold text-[#18221C] mb-4">Procurement Demand Forecast</h3>
         <div className="h-40">
+          {demandSeries.length === 0 ? (
+            <div className="h-full flex items-center justify-center text-xs text-[#8A938A]">No demand forecast available.</div>
+          ) : (
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={DEMAND_FORECAST}>
-              <XAxis dataKey="month" tick={{ fontSize: 10, fill: '#8A938A' }} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fontSize: 10, fill: '#8A938A' }} axisLine={false} tickLine={false} tickFormatter={(v) => `${v}T`} />
-              <Tooltip formatter={(value: number) => `${value}T`} />
+            <AreaChart data={demandSeries}>
+              <XAxis dataKey="crop" tick={{ fontSize: 10, fill: '#8A938A' }} axisLine={false} tickLine={false} />
+              <YAxis tick={{ fontSize: 10, fill: '#8A938A' }} axisLine={false} tickLine={false} />
+              <Tooltip formatter={(value: number) => `${value}`} />
               <Area type="monotone" dataKey="actual" stroke="#3F6B3F" strokeWidth={2} fill="url(#demandGrad)" />
               <Area type="monotone" dataKey="predicted" stroke="#8b5cf6" strokeWidth={2} fill="none" strokeDasharray="4 4" />
               <defs>
@@ -155,9 +216,10 @@ const BuyerAiInsights: React.FC = () => {
               </defs>
             </AreaChart>
           </ResponsiveContainer>
+          )}
         </div>
         <div className="flex gap-4 justify-center text-[10px] mt-2">
-          <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#3F6B3F]" /> Actual</span>
+          <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#3F6B3F]" /> Current</span>
           <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-violet-500" /> Predicted</span>
         </div>
       </div>
@@ -269,7 +331,7 @@ const BuyerAiInsights: React.FC = () => {
               </div>
 
               {selectedInsight.actionable && (
-                <button onClick={() => { alert(`Taking action on: ${selectedInsight.title}`); setSelectedInsight(null); }}
+                <button onClick={() => { toast.success(`Taking action on: ${selectedInsight.title}`); setSelectedInsight(null); }}
                   className="w-full h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] flex items-center justify-center gap-2">
                   <Zap className="w-4 h-4" /> Take Action
                 </button>

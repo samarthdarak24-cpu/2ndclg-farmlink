@@ -10,7 +10,7 @@
 import './dom-env.mjs';
 import { createServer } from 'vite';
 
-const vite = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
+const vite = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom', logLevel: 'error' });
 const load = (p) => vite.ssrLoadModule(p);
 
 let checks = 0;
@@ -37,7 +37,7 @@ const { getActorIds } = session;
 const { decorateOrder, fpoOrderScope } = relations;
 
 // Wait for the Dexie-backed store to hydrate from IndexedDB.
-await store.ready?.catch?.(() => {});
+await (store.whenReady || store.ready)?.catch?.(() => {});
 for (let i = 0; i < 20 && db.users.length === 0; i += 1) {
   await new Promise((r) => setTimeout(r, 50));
 }

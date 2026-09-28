@@ -1,4 +1,5 @@
 import React, { useLayoutEffect, useMemo, useRef } from 'react';
+import { toast } from './ui';
 import gsap from 'gsap';
 import {
   MapPin, CloudSun, ChevronRight, Calendar, ArrowUpRight, Upload,
@@ -92,19 +93,33 @@ const FpoDashboard: React.FC = () => {
         .slice(-4)
         .reverse()
         .map((o) => ({
-          id: o.id,
+          id: o.orderNumber || o.id,
           buyer: resolveUserName(o.buyerId),
           amount: o.totalAmount,
           status: fpoStatusLabel(o.status),
         })),
     [version, sessionFpoId]
   );
-  const marketSnapshot = [
-    { crop: 'Tomato', price: 2780, change: 4.2, unit: 'q' },
-    { crop: 'Onion', price: 2350, change: 2.1, unit: 'q' },
-    { crop: 'Wheat', price: 2520, change: -0.8, unit: 'q' },
-    { crop: 'Pomegranate', price: 7200, change: 5.4, unit: 'q' },
-  ];
+  // Live mandi snapshot: newest price per crop, with the change measured
+  // against that crop's previous quote. This used to be a hardcoded four-row
+  // array, so the panel never moved no matter what the market did.
+  const marketSnapshot = useMemo(() => {
+    const byCrop = new Map<string, { price: number; date: string; prev?: number }>();
+    for (const m of db.marketPrices) {
+      if (!m.crop || !m.price) continue;
+      const cur = byCrop.get(m.crop);
+      const d = String(m.date ?? '');
+      if (!cur) { byCrop.set(m.crop, { price: m.price, date: d }); continue; }
+      if (d > cur.date) byCrop.set(m.crop, { price: m.price, date: d, prev: cur.price });
+      else if (cur.prev === undefined && d < cur.date) cur.prev = m.price;
+    }
+    return [...byCrop.entries()].slice(0, 4).map(([crop, v]) => ({
+      crop,
+      price: v.price,
+      change: v.prev ? ((v.price - v.prev) / v.prev) * 100 : 0,
+      unit: 'q',
+    }));
+  }, [version]);
 
   return (
     <div ref={rootRef} className="[perspective:1000px]">
@@ -115,10 +130,10 @@ const FpoDashboard: React.FC = () => {
           <p className="text-foreground-secondary text-sm">Aggregate member produce, track batches and move stock efficiently.</p>
         </div>
         <div className="flex items-center gap-3 an-fade">
-          <button onClick={() => alert('Date range picker opened')} className="flex items-center gap-2 px-4 py-2.5 bg-white border border-border rounded-lg text-sm font-medium text-foreground hover:bg-background-secondary transition-colors shadow-sm">
+          <button onClick={() => toast.success('Date range picker opened')} className="flex items-center gap-2 px-4 py-2.5 bg-white border border-border rounded-lg text-sm font-medium text-foreground hover:bg-background-secondary transition-colors shadow-sm">
             <Calendar className="w-4 h-4 text-foreground-muted" /> This Month <ChevronRight className="w-3.5 h-3.5 rotate-90" />
           </button>
-          <button onClick={() => alert('Exporting FPO dashboard report...')} className="flex items-center gap-2 px-4 py-2.5 bg-brand-deep text-white rounded-lg text-sm font-medium hover:bg-brand-primary transition-colors shadow-sm">
+          <button onClick={() => toast.success('Exporting FPO dashboard report...')} className="flex items-center gap-2 px-4 py-2.5 bg-brand-deep text-white rounded-lg text-sm font-medium hover:bg-brand-primary transition-colors shadow-sm">
             <Upload className="w-4 h-4" /> Export <ArrowUpRight className="w-3 h-3 opacity-80" />
           </button>
         </div>
@@ -161,7 +176,7 @@ const FpoDashboard: React.FC = () => {
             <div className="an-fade bg-white rounded-2xl p-5 border border-border/70 shadow-card">
               <div className="flex justify-between items-center mb-4">
                 <h3 className="font-bold text-foreground">Aggregation Overview</h3>
-                <button onClick={() => alert('Viewing yearly aggregation')} className="text-xs font-medium text-foreground-secondary bg-background-secondary px-2 py-1 rounded border border-border flex items-center gap-1">
+                <button onClick={() => toast.success('Viewing yearly aggregation')} className="text-xs font-medium text-foreground-secondary bg-background-secondary px-2 py-1 rounded border border-border flex items-center gap-1">
                   Yearly <ChevronRight className="w-3 h-3 rotate-90" />
                 </button>
               </div>
@@ -194,10 +209,10 @@ const FpoDashboard: React.FC = () => {
             <div className="flex justify-between items-center mb-4">
               <h3 className="font-bold text-foreground">Monthly Aggregation Trend</h3>
               <div className="flex gap-2">
-                <button onClick={() => alert('Showing collected data')} className="text-xs font-medium text-foreground-secondary bg-background-secondary px-3 py-1.5 rounded-lg border border-border flex items-center gap-2">
+                <button onClick={() => toast.success('Showing collected data')} className="text-xs font-medium text-foreground-secondary bg-background-secondary px-3 py-1.5 rounded-lg border border-border flex items-center gap-2">
                   Collected <ChevronRight className="w-3 h-3 opacity-70 rotate-90" />
                 </button>
-                <button onClick={() => alert('Showing 2026 data')} className="text-xs font-medium text-foreground-secondary bg-background-secondary px-3 py-1.5 rounded-lg border border-border flex items-center gap-2">
+                <button onClick={() => toast.success('Showing 2026 data')} className="text-xs font-medium text-foreground-secondary bg-background-secondary px-3 py-1.5 rounded-lg border border-border flex items-center gap-2">
                   2026 <ChevronRight className="w-3 h-3 opacity-70 rotate-90" />
                 </button>
               </div>
@@ -256,10 +271,10 @@ const FpoDashboard: React.FC = () => {
             <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent" />
             <div className="absolute inset-x-3 bottom-3 bg-white/95 backdrop-blur rounded-xl p-4 shadow-lg">
               <div className="flex justify-between items-center mb-3">
-                <button onClick={() => alert('Viewing Nashik Collection Center details')} className="font-bold text-foreground flex items-center gap-2 hover:underline">
+                <button onClick={() => toast.success('Viewing Nashik Collection Center details')} className="font-bold text-foreground flex items-center gap-2 hover:underline">
                   Nashik Collection Center <ChevronRight className="w-4 h-4 opacity-70" />
                 </button>
-                <button onClick={() => alert('More details')} className="text-xs font-medium text-brand-deep bg-background-secondary px-2.5 py-1 rounded-md hover:bg-brand-deep hover:text-white transition-colors">
+                <button onClick={() => toast.success('More details')} className="text-xs font-medium text-brand-deep bg-background-secondary px-2.5 py-1 rounded-md hover:bg-brand-deep hover:text-white transition-colors">
                   More Details <ChevronRight className="w-3 h-3 inline ml-0.5" />
                 </button>
               </div>
@@ -324,19 +339,19 @@ const FpoDashboard: React.FC = () => {
         <div className="an-fade bg-white rounded-2xl p-5 border border-border/70 shadow-card">
           <h3 className="font-bold text-foreground mb-3">Quick Actions</h3>
           <div className="grid grid-cols-2 gap-2">
-            <button onClick={() => alert('Opening Add Collection form...')} className="flex items-center gap-2.5 p-3 rounded-xl border border-border/60 hover:border-[#3F6B3F] hover:bg-[#EEF3E8] transition-colors">
+            <button onClick={() => toast.success('Opening Add Collection form...')} className="flex items-center gap-2.5 p-3 rounded-xl border border-border/60 hover:border-[#3F6B3F] hover:bg-[#EEF3E8] transition-colors">
               <div className="w-9 h-9 rounded-lg bg-[#EEF3E8] flex items-center justify-center text-[#3F6B3F]"><Plus className="w-4 h-4" /></div>
               <span className="text-sm font-medium text-[#18221C]">Add Collection</span>
             </button>
-            <button onClick={() => alert('Opening Create Listing form...')} className="flex items-center gap-2.5 p-3 rounded-xl border border-border/60 hover:border-[#3F6B3F] hover:bg-[#EEF3E8] transition-colors">
+            <button onClick={() => toast.success('Opening Create Listing form...')} className="flex items-center gap-2.5 p-3 rounded-xl border border-border/60 hover:border-[#3F6B3F] hover:bg-[#EEF3E8] transition-colors">
               <div className="w-9 h-9 rounded-lg bg-[#EEF3E8] flex items-center justify-center text-[#3F6B3F]"><ShoppingCart className="w-4 h-4" /></div>
               <span className="text-sm font-medium text-[#18221C]">Create Listing</span>
             </button>
-            <button onClick={() => alert('Navigating to Orders...')} className="flex items-center gap-2.5 p-3 rounded-xl border border-border/60 hover:border-[#3F6B3F] hover:bg-[#EEF3E8] transition-colors">
+            <button onClick={() => toast.success('Navigating to Orders...')} className="flex items-center gap-2.5 p-3 rounded-xl border border-border/60 hover:border-[#3F6B3F] hover:bg-[#EEF3E8] transition-colors">
               <div className="w-9 h-9 rounded-lg bg-[#EEF3E8] flex items-center justify-center text-[#3F6B3F]"><ClipboardList className="w-4 h-4" /></div>
               <span className="text-sm font-medium text-[#18221C]">View Orders</span>
             </button>
-            <button onClick={() => alert('Opening Contact Buyer...')} className="flex items-center gap-2.5 p-3 rounded-xl border border-border/60 hover:border-[#3F6B3F] hover:bg-[#EEF3E8] transition-colors">
+            <button onClick={() => toast.success('Opening Contact Buyer...')} className="flex items-center gap-2.5 p-3 rounded-xl border border-border/60 hover:border-[#3F6B3F] hover:bg-[#EEF3E8] transition-colors">
               <div className="w-9 h-9 rounded-lg bg-[#EEF3E8] flex items-center justify-center text-[#3F6B3F]"><Users className="w-4 h-4" /></div>
               <span className="text-sm font-medium text-[#18221C]">Contact Buyer</span>
             </button>
@@ -368,7 +383,7 @@ const FpoDashboard: React.FC = () => {
             <h3 className="font-bold text-foreground">AI Insight</h3>
           </div>
           <p className="text-sm text-[#18221C] mb-3">{insights[0]?.message ?? 'No AI insight available right now.'}</p>
-          <button onClick={() => alert('Viewing demand forecast...')} className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700">
+          <button onClick={() => toast.success('Viewing demand forecast...')} className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700">
             {insights[0]?.action ?? 'Review lot'}
           </button>
         </div>
@@ -380,7 +395,7 @@ const FpoDashboard: React.FC = () => {
         <div className="an-fade bg-white rounded-2xl p-5 border border-border/70 shadow-card">
           <div className="flex items-center justify-between mb-3">
             <h3 className="font-bold text-foreground">Recent Buyer Orders</h3>
-            <button onClick={() => alert('Viewing all orders...')} className="text-xs text-[#3F6B3F] font-medium hover:underline">View All</button>
+            <button onClick={() => toast.success('Viewing all orders...')} className="text-xs text-[#3F6B3F] font-medium hover:underline">View All</button>
           </div>
           <div className="space-y-2">
             {recentOrders.map((o) => (

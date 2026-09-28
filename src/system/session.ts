@@ -87,11 +87,23 @@ export function getActorIds(role?: Exclude<Role, 'ADMIN'>): ActorIds {
   const farmer = db.farmers.find((f) => f.userId === user.id);
   const fpo = db.fpos.find((f) => f.userId === user.id);
 
+  // `fpoId` must be a *user* id, not the row's display id.
+  //
+  // Every FPO-scoped structure keys off users.id: ProduceListing.fpoId,
+  // Order.sellerId for FPO sales, db.fpoFarmers rows written by backend-sync,
+  // and the `fpoId` the FPO module matches on. But backend-sync stores the
+  // FPO's *code* (e.g. "FPO-7wfpl9td") in `db.fpos.id` and keeps the real
+  // user id in `userId`. Returning `fpo.id` therefore matched none of them, so
+  // /fpo/settlements, /fpo/procurement and /fpo/aggregation all filtered their
+  // (correctly loaded) data down to zero rows. Prefer the user id; fall back to
+  // `id` so a purely offline fixture, where the two are the same, still works.
+  const fpoId = fpo ? (fpo.userId || fpo.id) : '';
+
   return {
     userId: user.id,
     role: user.role,
     farmerId: farmer?.id ?? '',
-    fpoId: fpo?.id ?? '',
+    fpoId,
     buyerId: user.role === 'BUYER' ? user.id : '',
     name: user.name,
   };

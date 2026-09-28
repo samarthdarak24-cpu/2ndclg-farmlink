@@ -1,13 +1,14 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import {
-  Search, Filter, Package, AlertTriangle, TrendingUp, TrendingDown,
-  ArrowUpDown, MapPin, Calendar, Eye, ChevronRight, X, Layers,
-  Warehouse, ThermometerSun,
+  AlertTriangle, TrendingUp, ArrowUpDown, ChevronRight, X, Layers,
+  Warehouse, FileDown, Trash2, Package,
 } from 'lucide-react';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
 } from 'recharts';
 import { useFpoInventory, useFpoInventoryMovement, type InventoryRow } from './fpoLive';
+import { toast } from './ui';
+import { CheckAllPanel, type Id } from '../selection';
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string }> = {
   'In Stock': { label: 'In Stock', color: 'text-emerald-700', bg: 'bg-emerald-50 border-emerald-200' },
@@ -16,29 +17,90 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string }
   'In Transit': { label: 'In Transit', color: 'text-violet-700', bg: 'bg-violet-50 border-violet-200' },
 };
 
+const BulkActions: React.FC<{
+  selected: Id[];
+  rows: InventoryRow[];
+  allSelected: boolean;
+  onDone: () => void;
+}> = ({ selected, rows, allSelected, onDone }) => {
+  const tonnes = rows
+    .filter((r) => selected.includes(r.id))
+    .reduce((s, r) => s + r.available, 0);
+
+  return (
+    <>
+      <span className="text-xs text-foreground-secondary mr-1" data-testid="bulk-summary">
+        {tonnes > 0 ? `${(tonnes / 1000).toFixed(1)} T available in this pick` : 'Nothing available'}
+        {allSelected ? ' · whole page' : ''}
+      </span>
+      <button
+        onClick={() => { toast.success(`Reserving ${selected.length} batch(es)`); onDone(); }}
+        className="h-8 px-3 rounded-lg bg-brand-deep text-white text-xs font-medium hover:bg-brand-primary flex items-center gap-1"
+        data-testid="bulk-reserve"
+      >
+        Reserve
+      </button>
+      <button
+        onClick={() => { toast.success(`Exporting ${selected.length} batch(es)`); onDone(); }}
+        className="h-8 px-3 rounded-lg border border-border bg-white text-xs font-medium text-foreground hover:border-brand-fresh flex items-center gap-1"
+        data-testid="bulk-export"
+      >
+        <FileDown className="w-3 h-3" /> Export
+      </button>
+      <button
+        onClick={() => { toast.success(`Writing off ${selected.length} batch(es)`); onDone(); }}
+        className="h-8 px-3 rounded-lg border border-red-200 bg-white text-xs font-medium text-red-700 hover:border-red-400 flex items-center gap-1"
+        data-testid="bulk-writeoff"
+      >
+        <Trash2 className="w-3 h-3" /> Write off
+      </button>
+    </>
+  );
+};
+
 const FpoInventory: React.FC = () => {
-  const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [selectedItem, setSelectedItem] = useState<InventoryRow | null>(null);
+
+  // The live selection, mirrored out of CheckAllPanel so the bulk actions and
+  // the summary line can read it too.
+  const [selectedIds, setSelectedIds] = useState<Id[]>([]);
+  const [allOnPageSelected, setAllOnPageSelected] = useState(false);
+  // Bumped to tell the panel to drop its own selection after a bulk action.
+  // Without this the panel keeps the rows checked and re-notifies the parent,
+  // so the selection visibly survives the action that consumed it.
+  const [clearSignal, setClearSignal] = useState(0);
 
   // Stock on hand and reserved quantities come from the shared store, so they
   // move the moment a buyer places an order.
   const items = useFpoInventory();
   const movement = useFpoInventoryMovement();
 
+  // Stable id list — passing a fresh array each render would restart the
+  // selection effect on every paint.
+  const allIds = useMemo(() => items.map((i) => i.id), [items]);
+
   const filteredInventory = useMemo(() => {
     let result = items;
     if (statusFilter !== 'All') result = result.filter(i => i.status === statusFilter);
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      result = result.filter(i =>
-        i.crop.toLowerCase().includes(q) ||
-        i.batchNo.toLowerCase().includes(q) ||
-        i.storageLocation.toLowerCase().includes(q)
-      );
-    }
     return result;
-  }, [items, searchQuery, statusFilter]);
+  }, [items, statusFilter]);
+
+  const handleSelectionChange = useCallback(
+    (ids: Id[], summary: { all: boolean }) => {
+      setSelectedIds(ids);
+      setAllOnPageSelected(summary.all);
+    },
+    [],
+  );
+
+  // Clear both the mirrored copy and the panel's own state, otherwise the
+  // panel immediately re-reports the stale selection back to us.
+  const clearSelection = useCallback(() => {
+    setSelectedIds([]);
+    setAllOnPageSelected(false);
+    setClearSignal((n) => n + 1);
+  }, []);
 
   const stats = useMemo(() => ({
     totalStock: items.reduce((s, i) => s + i.totalStock, 0),
@@ -65,10 +127,10 @@ const FpoInventory: React.FC = () => {
           <p className="text-sm text-foreground-secondary mt-1">Track stock levels, batches, and storage locations</p>
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={() => alert('Opening add stock form...')} className="px-4 py-2.5 bg-white border border-border rounded-lg text-sm font-medium text-foreground hover:bg-background-secondary transition-colors shadow-sm">
+          <button onClick={() => toast.success('Opening add stock form...')} className="px-4 py-2.5 bg-white border border-border rounded-lg text-sm font-medium text-foreground hover:bg-background-secondary transition-colors shadow-sm">
             + Add Stock
           </button>
-          <button onClick={() => alert('Generating inventory report...')} className="px-4 py-2.5 bg-brand-deep text-white rounded-lg text-sm font-medium hover:bg-brand-primary transition-colors shadow-sm">
+          <button onClick={() => toast.success('Generating inventory report...')} className="px-4 py-2.5 bg-brand-deep text-white rounded-lg text-sm font-medium hover:bg-brand-primary transition-colors shadow-sm">
             Export Report
           </button>
         </div>
@@ -140,20 +202,11 @@ const FpoInventory: React.FC = () => {
 
       {/* Search & Filter */}
       <div className="flex flex-col sm:flex-row gap-3">
-        <div className="relative flex-1">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-foreground-muted" />
-          <input
-            type="text"
-            placeholder="Search by crop, batch, or location..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full h-10 pl-10 pr-4 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
-          />
-        </div>
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
           className="h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+          aria-label="Filter by status"
         >
           <option value="All">All Status</option>
           <option value="In Stock">In Stock</option>
@@ -161,67 +214,80 @@ const FpoInventory: React.FC = () => {
           <option value="Reserved">Reserved</option>
           <option value="In Transit">In Transit</option>
         </select>
-        <button onClick={() => alert('Sort options')} className="h-10 px-4 rounded-xl border border-border bg-white text-sm font-medium text-foreground flex items-center gap-2 hover:border-brand-fresh">
+        <button onClick={() => toast.success('Sort options')} className="h-10 px-4 rounded-xl border border-border bg-white text-sm font-medium text-foreground flex items-center gap-2 hover:border-brand-fresh">
           <ArrowUpDown className="w-4 h-4" /> Sort
         </button>
       </div>
 
-      {/* Inventory Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {filteredInventory.length === 0 ? (
-          <div className="col-span-full text-center py-12 text-sm text-foreground-muted">
-            <Package className="w-8 h-8 mx-auto mb-2 opacity-30" />
-            <p>No inventory items found.</p>
-          </div>
-        ) : filteredInventory.map((item) => (
-          <div key={item.id} className="bg-white rounded-2xl border border-border/70 shadow-card p-5 hover:shadow-lg transition-shadow">
-            <div className="flex items-start justify-between mb-3">
-              <div>
-                <h3 className="font-semibold text-foreground">{item.crop}</h3>
-                <p className="text-xs text-foreground-secondary">{item.variety} · {item.batchNo}</p>
+      {/* Inventory list with check-all selection.
+          Selecting here drives the bulk actions below, and the state readout
+          prints the live counts + ids so the behaviour can be verified on
+          screen without devtools. */}
+      <CheckAllPanel<InventoryRow>
+        title="Inventory"
+        subtitle="Select batches to reserve, list or write off in bulk"
+        noun="batch"
+        plural="batches"
+        items={filteredInventory}
+        allIds={allIds}
+        getId={(item) => item.id}
+        searchText={(item) => `${item.crop} ${item.variety} ${item.batchNo} ${item.storageLocation} ${item.status}`}
+        columns={[
+          { key: 'crop', label: 'Crop / Batch', className: 'flex-1' },
+          { key: 'stock', label: 'Stock', className: 'w-40' },
+          { key: 'store', label: 'Storage', className: 'w-40 hidden lg:block' },
+          { key: 'status', label: 'Status', className: 'w-24' },
+          { key: 'actions', label: '', className: 'w-16' },
+        ]}
+        bulkActions={
+          <BulkActions
+            selected={selectedIds}
+            rows={filteredInventory}
+            allSelected={allOnPageSelected}
+            onDone={clearSelection}
+          />
+        }
+        onSelectionChange={handleSelectionChange}
+        clearSignal={clearSignal}
+        renderCells={(item) => (
+          <>
+            <div className="flex-1 min-w-0">
+              <div className="text-sm font-semibold text-foreground truncate">{item.crop}</div>
+              <div className="text-xs text-foreground-secondary truncate">
+                {item.variety} · {item.batchNo}
               </div>
+            </div>
+            <div className="w-40 shrink-0">
+              <div className="flex justify-between text-[11px] text-foreground-secondary mb-1">
+                <span>{(item.available / 1000).toFixed(1)} T avail</span>
+                <span>{(item.totalStock / 1000).toFixed(1)} T</span>
+              </div>
+              <div className="h-1.5 bg-[#EEF3E8] rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-brand-deep rounded-full"
+                  style={{ width: `${item.totalStock === 0 ? 0 : (item.available / item.totalStock) * 100}%` }}
+                />
+              </div>
+            </div>
+            <div className="w-40 shrink-0 hidden lg:block text-xs text-foreground-secondary truncate">
+              <Warehouse className="w-3.5 h-3.5 inline mr-1" />
+              {item.storageLocation}
+            </div>
+            <div className="w-24 shrink-0">
               <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full border ${STATUS_CONFIG[item.status].bg} ${STATUS_CONFIG[item.status].color}`}>
                 {item.status}
               </span>
             </div>
-
-            {/* Stock Bar */}
-            <div className="mb-3">
-              <div className="flex justify-between text-xs text-foreground-secondary mb-1">
-                <span>Available: {(item.available / 1000).toFixed(1)} T</span>
-                <span>Total: {(item.totalStock / 1000).toFixed(1)} T</span>
-              </div>
-              <div className="h-2 bg-[#EEF3E8] rounded-full overflow-hidden">
-                <div className="h-full bg-brand-deep rounded-full" style={{ width: `${(item.available / item.totalStock) * 100}%` }} />
-              </div>
-            </div>
-
-            {/* Details */}
-            <div className="space-y-2 mb-4">
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-foreground-secondary flex items-center gap-1"><Warehouse className="w-3.5 h-3.5" /> Storage</span>
-                <span className="font-medium text-foreground">{item.storageLocation}</span>
-              </div>
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-foreground-secondary flex items-center gap-1"><ThermometerSun className="w-3.5 h-3.5" /> Type</span>
-                <span className="font-medium text-foreground">{item.storageType}</span>
-              </div>
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-foreground-secondary flex items-center gap-1"><Calendar className="w-3.5 h-3.5" /> Expiry</span>
-                <span className="font-medium text-foreground">{item.expiryDate}</span>
-              </div>
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-foreground-secondary flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> Quality</span>
-                <span className="font-medium text-brand-deep">{item.quality}</span>
-              </div>
-            </div>
-
-            <button onClick={() => setSelectedItem(item)} className="w-full h-9 rounded-lg border border-border text-sm font-medium text-foreground hover:border-brand-fresh flex items-center justify-center gap-1">
-              View Details <ChevronRight className="w-3 h-3" />
+            <button
+              onClick={() => setSelectedItem(item)}
+              aria-label={`View details for ${item.crop} ${item.batchNo}`}
+              className="w-16 shrink-0 h-8 rounded-lg border border-border text-xs font-medium text-foreground hover:border-brand-fresh flex items-center justify-center gap-1"
+            >
+              View <ChevronRight className="w-3 h-3" />
             </button>
-          </div>
-        ))}
-      </div>
+          </>
+        )}
+      />
 
       {/* Crop-wise Summary */}
       <div className="bg-white rounded-2xl p-5 border border-border/70 shadow-card">
@@ -278,8 +344,8 @@ const FpoInventory: React.FC = () => {
                 </div>
               </div>
               <div className="flex gap-2">
-                <button onClick={() => { alert('Reserve stock form opened'); setSelectedItem(null); }} className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground hover:border-brand-fresh">Reserve Stock</button>
-                <button onClick={() => { alert('Creating listing...'); setSelectedItem(null); }} className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary">Create Listing</button>
+                <button onClick={() => { toast.success('Reserve stock form opened'); setSelectedItem(null); }} className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground hover:border-brand-fresh">Reserve Stock</button>
+                <button onClick={() => { toast.success('Creating listing...'); setSelectedItem(null); }} className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary">Create Listing</button>
               </div>
             </div>
           </div>

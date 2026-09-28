@@ -1,9 +1,12 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Eye, X, CheckCircle, AlertCircle, XCircle, Award, ShieldCheck,
   ChevronRight, FileText, AlertTriangle, RefreshCw,
 } from 'lucide-react';
 import { useBuyerQuality, type QualityRow } from './buyerLive';
+import { toast } from './ui';
+import { CheckAllBar, CheckAllCheckbox, CheckAllStatus, Checkbox } from '../selection/CheckboxUI';
+import { useSelection } from '../selection/useSelection';
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string; icon: React.ReactNode }> = {
   PENDING: { label: 'Pending Review', color: 'text-amber-700', bg: 'bg-amber-50 border-amber-200', icon: <AlertCircle className="w-4 h-4 text-amber-600" /> },
@@ -32,20 +35,17 @@ const BuyerQuality: React.FC = () => {
 
   const handleApprove = (id: string) => {
     setStatus(id, 'APPROVED');
-    alert('Quality approved! Payment will be released from escrow.');
+    toast.success('Quality approved! Payment will be released from escrow.');
   };
 
   const handleReject = (id: string) => {
     setStatus(id, 'REJECTED');
-    alert('Quality rejected. Dispute has been raised with the supplier.');
+    toast.error('Quality rejected. Dispute has been raised with the supplier.');
   };
 
   const handleDispute = (id: string) => {
-    const reason = prompt('Please describe the quality issue:');
-    if (reason) {
-      setStatus(id, 'DISPUTED');
-      alert(`Dispute raised: "${reason}". QC team will review within 24 hours.`);
-    }
+    setStatus(id, 'DISPUTED');
+    toast.info('Dispute raised. QC team will review within 24 hours.');
   };
 
   const stats = {
@@ -57,6 +57,29 @@ const BuyerQuality: React.FC = () => {
       : 0,
   };
 
+  // Check-all over the certificate list. There is no server-side filter on this
+  // screen, so `ids` doubles as the known set — no separate `allIds` needed.
+  const verificationIds = useMemo(() => verifications.map((v) => v.id), [verifications]);
+  const selection = useSelection({ ids: verificationIds });
+
+  const selectedVerifications = useMemo(
+    () => verifications.filter((v) => selection.selectedSet.has(v.id)),
+    [verifications, selection.selectedSet],
+  );
+
+  // Bulk review: applies the same decision to every picked certificate and
+  // clears the selection, so the counter can never drift from the cards.
+  const bulkReview = (status: QualityRow['status'], message: string) => {
+    const n = selectedVerifications.length;
+    setReviewState((prev) => {
+      const next = { ...prev };
+      for (const v of selectedVerifications) next[v.id] = status;
+      return next;
+    });
+    toast.success(`${n} ${n === 1 ? 'certificate' : 'certificates'} — ${message}`);
+    selection.clear();
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -65,7 +88,7 @@ const BuyerQuality: React.FC = () => {
           <h2 className="text-lg font-semibold text-[#18221C]">Quality Verification</h2>
           <p className="text-xs text-[#687268]">Review AI quality assessments and batch certifications</p>
         </div>
-        <button onClick={() => alert('Refreshing quality data...')} className="h-10 px-4 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center gap-2">
+        <button onClick={() => toast.info('Refreshing quality data...')} className="h-10 px-4 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center gap-2">
           <RefreshCw className="w-4 h-4" /> Refresh
         </button>
       </div>
@@ -90,6 +113,51 @@ const BuyerQuality: React.FC = () => {
         </div>
       </div>
 
+      {/* Check-all toolbar */}
+      <div className="flex flex-wrap items-center gap-3">
+        <CheckAllCheckbox
+          summary={selection.summary}
+          onToggleAll={selection.toggleAll}
+          noun="certificates"
+          testId="buyer-quality-check-all"
+        />
+        <span className="text-xs text-[#8A938A] font-mono" data-testid="buyer-quality-rowcount">
+          {verifications.length} certificates
+        </span>
+      </div>
+
+      <CheckAllStatus
+        summary={selection.summary}
+        selectedIds={selection.selected}
+        idPrefix="buyer-quality-check-all"
+      />
+
+      <CheckAllBar
+        summary={selection.summary}
+        noun="certificate"
+        onClear={selection.clear}
+        onInvert={selection.invert}
+        idPrefix="buyer-quality-check-all"
+        actions={
+          <>
+            <button
+              onClick={() => bulkReview('APPROVED', 'approved. Payment will be released from escrow.')}
+              className="h-8 px-3 rounded-lg bg-brand-deep text-white text-xs font-medium hover:bg-[#2d5a3d]"
+              data-testid="buyer-quality-bulk-approve"
+            >
+              Approve selected
+            </button>
+            <button
+              onClick={() => bulkReview('DISPUTED', 'flagged for QC review.')}
+              className="h-8 px-3 rounded-lg border border-violet-200 bg-white text-xs font-medium text-violet-600 hover:bg-violet-50"
+              data-testid="buyer-quality-bulk-dispute"
+            >
+              Raise dispute
+            </button>
+          </>
+        }
+      />
+
       {/* Quality Verifications */}
       <div className="space-y-3">
         {verifications.length === 0 && (
@@ -101,9 +169,26 @@ const BuyerQuality: React.FC = () => {
           </div>
         )}
         {verifications.map((qv) => (
-          <div key={qv.id} className="rounded-xl border border-[rgba(30,50,30,0.12)] bg-white p-4">
+          <div
+            key={qv.id}
+            data-testid="buyer-quality-row"
+            data-row-id={qv.id}
+            data-checked={selection.selectedSet.has(qv.id) ? 'true' : 'false'}
+            className={`rounded-xl border bg-white p-4 ${
+              selection.selectedSet.has(qv.id) ? 'border-brand-deep ring-1 ring-brand-deep/30' : 'border-[rgba(30,50,30,0.12)]'
+            }`}
+          >
             <div className="flex items-start justify-between mb-3">
               <div className="flex items-start gap-3">
+                <div className="pt-0.5">
+                  <Checkbox
+                    checked={selection.selectedSet.has(qv.id)}
+                    onChange={() => selection.toggle(qv.id)}
+                    label={`Select ${qv.crop} certificate ${qv.batchId}`}
+                    size="md"
+                    testId={`buyer-quality-check-${qv.id}`}
+                  />
+                </div>
                 <div className="w-10 h-10 rounded-lg bg-[#EEF3E8] grid place-items-center">
                   {STATUS_CONFIG[qv.status]?.icon}
                 </div>
@@ -223,7 +308,7 @@ const BuyerQuality: React.FC = () => {
 
               <div className="flex gap-2">
                 {selectedQv.certificateUrl && (
-                  <button onClick={() => alert(`Downloading certificate: ${selectedQv.certificateUrl}`)} className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center justify-center gap-2">
+                  <button onClick={() => toast.info(`Downloading certificate: ${selectedQv.certificateUrl}`)} className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center justify-center gap-2">
                     <FileText className="w-4 h-4" /> View Certificate
                   </button>
                 )}

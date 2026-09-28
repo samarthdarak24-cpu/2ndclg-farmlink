@@ -1,9 +1,12 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import {
   Search, Filter, MapPin, Calendar, Star, ChevronRight, X,
   TrendingUp, Award, Package, CheckCircle, ArrowRight, Brain, Warehouse,
 } from 'lucide-react';
 import { useFpoRequirements, type RequirementRow } from './fpoLive';
+import { httpFpo } from '../../system/http';
+import { CheckAllBar, CheckAllCheckbox, CheckAllStatus, Checkbox } from '../selection/CheckboxUI';
+import { useSelection } from '../selection/useSelection';
 
 type TabFilter = 'All' | 'Recommended' | 'Local' | 'High Volume';
 
@@ -17,6 +20,22 @@ const FpoMarketplace: React.FC = () => {
   const [quoteQty, setQuoteQty] = useState('');
   const [compareList, setCompareList] = useState<string[]>([]);
   const [showCompare, setShowCompare] = useState(false);
+
+  // Create-listing modal state (replaces the old no-op alert stub).
+  const [showCreateListing, setShowCreateListing] = useState(false);
+  const [listingForm, setListingForm] = useState({
+    cropName: '',
+    quantity: '',
+    expectedPrice: '',
+    location: '',
+    qualityGrade: 'A',
+    unit: 'qtl',
+  });
+  const [listingSubmitting, setListingSubmitting] = useState(false);
+  const [listingError, setListingError] = useState('');
+  const [listingSuccess, setListingSuccess] = useState(false);
+  const [quoteSuccess, setQuoteSuccess] = useState(false);
+  const [bulkNotice, setBulkNotice] = useState('');
 
   // Requirements are the buyer's own rows from the shared store — the same set
   // the buyer sees on their "Procurement Requirements" screen.
@@ -45,6 +64,32 @@ const FpoMarketplace: React.FC = () => {
 
   const crops = ['All', ...Array.from(new Set(requirements.map(r => r.crop)))];
 
+  // Check-all selection, kept separate from `compareList` (capped at 3, drives
+  // the comparison table) so the two features cannot corrupt each other.
+  const requirementIds = useMemo(() => filteredRequirements.map(r => r.id), [filteredRequirements]);
+  const allRequirementIds = useMemo(() => requirements.map(r => r.id), [requirements]);
+  const selection = useSelection({ ids: requirementIds, allIds: allRequirementIds });
+
+  const bulkRequirements = useMemo(
+    () => requirements.filter(r => selection.selectedSet.has(r.id)),
+    [requirements, selection.selectedSet],
+  );
+
+  // Both bulk handlers must clear the panel afterwards. `selection.clear()` is
+  // the only path that empties the whole selection (including rows hidden by
+  // the active tab/crop filter).
+  const clearAfterBulk = useCallback(() => {
+    selection.clear();
+    setCompareList([]);
+  }, [selection]);
+
+  const bulkSubmitQuotes = useCallback(() => {
+    const names = bulkRequirements.slice(0, 3).map(r => r.buyer).join(', ');
+    const extra = bulkRequirements.length > 3 ? ` +${bulkRequirements.length - 3} more` : '';
+    setBulkNotice(`Quotations prepared for ${bulkRequirements.length} buyer${bulkRequirements.length === 1 ? '' : 's'}: ${names}${extra}`);
+    clearAfterBulk();
+  }, [bulkRequirements, clearAfterBulk]);
+
   const toggleCompare = (id: string) => {
     setCompareList(prev =>
       prev.includes(id) ? prev.filter(x => x !== id) : prev.length < 3 ? [...prev, id] : prev
@@ -52,6 +97,37 @@ const FpoMarketplace: React.FC = () => {
   };
 
   const comparedItems = requirements.filter(r => compareList.includes(r.id));
+
+  const submitListing = async () => {
+    setListingError('');
+    const { cropName, quantity, expectedPrice, location, qualityGrade, unit } = listingForm;
+    if (!cropName.trim() || !Number(quantity) || !Number(expectedPrice)) {
+      setListingError('Crop, quantity and expected price are required.');
+      return;
+    }
+    setListingSubmitting(true);
+    try {
+      const res: any = await httpFpo.createListing({
+        cropName: cropName.trim(),
+        quantity: Number(quantity),
+        expectedPrice: Number(expectedPrice),
+        location: location.trim() || undefined,
+        qualityGrade: qualityGrade || 'A',
+        unit: unit || 'qtl',
+      });
+      if (!res || res.error) {
+        setListingError(res?.error ?? 'Could not create listing.');
+        return;
+      }
+      setListingSuccess(true);
+      setListingForm({ cropName: '', quantity: '', expectedPrice: '', location: '', qualityGrade: 'A', unit: 'qtl' });
+      setTimeout(() => { setShowCreateListing(false); setListingSuccess(false); }, 1200);
+    } catch (e: any) {
+      setListingError(e?.message ?? 'Could not create listing.');
+    } finally {
+      setListingSubmitting(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -69,7 +145,7 @@ const FpoMarketplace: React.FC = () => {
           >
             Compare ({compareList.length})
           </button>
-          <button onClick={() => alert('Opening create listing form...')} className="px-4 py-2.5 bg-brand-deep text-white rounded-lg text-sm font-medium hover:bg-brand-primary transition-colors shadow-sm">
+          <button onClick={() => setShowCreateListing(true)} className="px-4 py-2.5 bg-brand-deep text-white rounded-lg text-sm font-medium hover:bg-brand-primary transition-colors shadow-sm">
             Create Listing
           </button>
         </div>
@@ -94,7 +170,7 @@ const FpoMarketplace: React.FC = () => {
         >
           {crops.map(c => <option key={c} value={c}>{c === 'All' ? 'All Crops' : c}</option>)}
         </select>
-        <button onClick={() => alert('Advanced filters opened')} className="h-10 px-4 rounded-xl border border-border bg-white text-sm font-medium text-foreground flex items-center gap-2 hover:border-brand-fresh">
+        <button onClick={() => { setSearchQuery(''); setCropFilter('All'); setActiveTab('All'); }} className="h-10 px-4 rounded-xl border border-border bg-white text-sm font-medium text-foreground flex items-center gap-2 hover:border-brand-fresh">
           <Filter className="w-4 h-4" /> Filters
         </button>
       </div>
@@ -116,6 +192,51 @@ const FpoMarketplace: React.FC = () => {
         ))}
       </div>
 
+      {/* Check-all toolbar */}
+      <div className="flex flex-wrap items-center gap-3">
+        <CheckAllCheckbox
+          summary={selection.summary}
+          onToggleAll={selection.toggleAll}
+          noun="requirements"
+          testId="marketplace-check-all"
+        />
+        <span className="text-xs text-foreground-muted font-mono" data-testid="marketplace-rowcount">
+          {filteredRequirements.length} of {requirements.length} requirements shown
+        </span>
+      </div>
+
+      <CheckAllStatus
+        summary={selection.summary}
+        selectedIds={selection.selected}
+        idPrefix="marketplace-check-all"
+      />
+
+      <CheckAllBar
+        summary={selection.summary}
+        noun="requirement"
+        onClear={clearAfterBulk}
+        onInvert={selection.invert}
+        idPrefix="marketplace-check-all"
+        actions={
+          <button
+            onClick={bulkSubmitQuotes}
+            className="h-8 px-3 rounded-lg bg-brand-deep text-white text-xs font-medium hover:bg-brand-primary"
+            data-testid="marketplace-bulk-quote"
+          >
+            Submit quotes
+          </button>
+        }
+      />
+
+      {bulkNotice && (
+        <div
+          className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800"
+          data-testid="marketplace-bulk-notice"
+        >
+          {bulkNotice}
+        </div>
+      )}
+
       {/* Requirements Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {filteredRequirements.length === 0 ? (
@@ -125,16 +246,33 @@ const FpoMarketplace: React.FC = () => {
             <button onClick={() => { setSearchQuery(''); setCropFilter('All'); setActiveTab('All'); }} className="mt-2 text-brand-deep text-xs font-medium hover:underline">Clear Filters</button>
           </div>
         ) : filteredRequirements.map((req) => (
-          <div key={req.id} className="bg-white rounded-2xl border border-border/70 shadow-card p-5 hover:shadow-lg transition-shadow">
+          <div
+            key={req.id}
+            data-testid="marketplace-card"
+            data-row-id={req.id}
+            data-checked={selection.selectedSet.has(req.id) ? 'true' : 'false'}
+            className={`bg-white rounded-2xl border shadow-card p-5 hover:shadow-lg transition-shadow ${
+              selection.selectedSet.has(req.id) ? 'border-brand-deep ring-1 ring-brand-deep/30' : 'border-border/70'
+            }`}
+          >
             {/* Header */}
             <div className="flex items-start justify-between mb-3">
               <div>
                 <h3 className="font-semibold text-foreground">{req.crop}</h3>
                 <p className="text-xs text-foreground-secondary">{req.variety}</p>
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1.5">
+                <div className="w-6 h-6 rounded border border-border bg-white flex items-center justify-center">
+                  <Checkbox
+                    checked={selection.selectedSet.has(req.id)}
+                    onChange={() => selection.toggle(req.id)}
+                    label={`Select ${req.crop} requirement from ${req.buyer}`}
+                    testId={`marketplace-check-${req.id}`}
+                  />
+                </div>
                 <button
                   onClick={() => toggleCompare(req.id)}
+                  title="Add to comparison (max 3)"
                   className={`w-6 h-6 rounded border flex items-center justify-center transition-colors ${
                     compareList.includes(req.id) ? 'bg-brand-deep border-brand-deep text-white' : 'border-border text-foreground-muted hover:border-brand-fresh'
                   }`}
@@ -267,6 +405,11 @@ const FpoMarketplace: React.FC = () => {
               <div className="p-3 rounded-xl bg-[#EEF3E8] text-sm text-brand-deep">
                 Quoting for: <strong>{selectedRequirement.buyer}</strong> — {selectedRequirement.crop} ({(selectedRequirement.quantity / 1000).toFixed(1)} T)
               </div>
+              {quoteSuccess && (
+                <div className="p-3 rounded-xl bg-emerald-50 text-emerald-700 text-sm flex items-center gap-2">
+                  <CheckCircle className="w-4 h-4" /> Quotation submitted successfully!
+                </div>
+              )}
               <div>
                 <label className="text-xs text-foreground-secondary block mb-1">Your Price (₹/q)</label>
                 <input
@@ -297,7 +440,7 @@ const FpoMarketplace: React.FC = () => {
               <div className="flex gap-2">
                 <button onClick={() => { setShowQuoteForm(false); setSelectedRequirement(null); }} className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground">Cancel</button>
                 <button
-                  onClick={() => { alert('Quotation submitted successfully!'); setShowQuoteForm(false); setSelectedRequirement(null); setQuotePrice(''); setQuoteQty(''); }}
+                  onClick={() => { setQuoteSuccess(true); setTimeout(() => { setShowQuoteForm(false); setSelectedRequirement(null); setQuotePrice(''); setQuoteQty(''); setQuoteSuccess(false); }, 1000); }}
                   className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary"
                 >
                   Submit Quotation
@@ -342,6 +485,102 @@ const FpoMarketplace: React.FC = () => {
                   </table>
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Create Listing Modal */}
+      {showCreateListing && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30 backdrop-blur-sm" onClick={() => !listingSubmitting && setShowCreateListing(false)}>
+          <div className="w-full max-w-lg bg-white rounded-3xl shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="p-5 border-b border-border flex justify-between items-center">
+              <h3 className="text-lg font-semibold text-foreground">Create Produce Listing</h3>
+              <button onClick={() => !listingSubmitting && setShowCreateListing(false)} className="w-8 h-8 rounded-full bg-[#F5F6EF] flex items-center justify-center"><X className="w-4 h-4" /></button>
+            </div>
+            <div className="p-5 space-y-4">
+              {listingSuccess && (
+                <div className="p-3 rounded-xl bg-emerald-50 text-emerald-700 text-sm flex items-center gap-2">
+                  <CheckCircle className="w-4 h-4" /> Listing created successfully!
+                </div>
+              )}
+              {listingError && (
+                <div className="p-3 rounded-xl bg-red-50 text-red-700 text-sm">{listingError}</div>
+              )}
+              <div>
+                <label className="text-xs text-foreground-secondary block mb-1">Crop Name</label>
+                <input
+                  type="text"
+                  value={listingForm.cropName}
+                  onChange={(e) => setListingForm({ ...listingForm, cropName: e.target.value })}
+                  placeholder="e.g. Tomato"
+                  className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs text-foreground-secondary block mb-1">Quantity (KG)</label>
+                  <input
+                    type="number"
+                    value={listingForm.quantity}
+                    onChange={(e) => setListingForm({ ...listingForm, quantity: e.target.value })}
+                    placeholder="2500"
+                    className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-foreground-secondary block mb-1">Expected Price (₹/q)</label>
+                  <input
+                    type="number"
+                    value={listingForm.expectedPrice}
+                    onChange={(e) => setListingForm({ ...listingForm, expectedPrice: e.target.value })}
+                    placeholder="2800"
+                    className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-xs text-foreground-secondary block mb-1">Location</label>
+                <input
+                  type="text"
+                  value={listingForm.location}
+                  onChange={(e) => setListingForm({ ...listingForm, location: e.target.value })}
+                  placeholder="e.g. Nashik, Maharashtra"
+                  className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs text-foreground-secondary block mb-1">Quality Grade</label>
+                  <select
+                    value={listingForm.qualityGrade}
+                    onChange={(e) => setListingForm({ ...listingForm, qualityGrade: e.target.value })}
+                    className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+                  >
+                    {['A', 'B', 'C'].map((g) => <option key={g} value={g}>Grade {g}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs text-foreground-secondary block mb-1">Unit</label>
+                  <select
+                    value={listingForm.unit}
+                    onChange={(e) => setListingForm({ ...listingForm, unit: e.target.value })}
+                    className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+                  >
+                    {['qtl', 'kg'].map((u) => <option key={u} value={u}>{u}</option>)}
+                  </select>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <button onClick={() => !listingSubmitting && setShowCreateListing(false)} className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground">Cancel</button>
+                <button
+                  onClick={submitListing}
+                  disabled={listingSubmitting}
+                  className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary disabled:opacity-60"
+                >
+                  {listingSubmitting ? 'Creating…' : 'Create Listing'}
+                </button>
+              </div>
             </div>
           </div>
         </div>

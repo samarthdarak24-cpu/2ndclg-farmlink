@@ -12,6 +12,7 @@ import {
 import { DashboardLayout } from './DashboardLayout';
 import { db } from '../../system/store';
 import { getActorIds } from '../../system/session';
+import { useSystem } from '../../system/SystemContext';
 
 const INR = (n: number) => '₹' + Math.round(Number(n || 0)).toLocaleString('en-IN');
 // Show up to 1 decimal for the reference 12.6 Quintal value.
@@ -147,9 +148,12 @@ const OrderIcon: React.FC<{ status: string }> = ({ status }) => {
 
 // ================== Main component ==================
 export const LiveFarmerDashboard: React.FC = () => {
+  const { version } = useSystem();
   const actor = getActorIds('FARMER');
   const farmerId = actor.farmerId;
 
+  // `version` bumps on every store change (including the backend sync), so the
+  // dashboard recomputes once live rows land instead of holding the seed data.
   const data = useMemo(() => {
     const myProduce = db.produce.filter((p) => p.sellerType !== 'FPO' && p.farmerId === farmerId);
     const activeListings = myProduce.filter((p) => p.status === 'ACTIVE');
@@ -160,25 +164,40 @@ export const LiveFarmerDashboard: React.FC = () => {
     const delivered = myOrders.filter((o) => o.status === 'DELIVERED' || o.status === 'COMPLETED');
     const totalEarnings = delivered.reduce((s, o) => s + (o.totalAmount || 0), 0);
     const myPayments = db.payments.filter((p) => myOrders.some((o) => o.id === p.orderId));
-    const pendingPayments = myPayments.filter((p) => p.status === 'PENDING' || p.status === 'HELD').reduce((s, p) => s + (p.amount || 0), 0);
+    const pendingPayments = myPayments.filter((p) => p.status === 'PENDING' || p.status === 'PROCESSING').reduce((s, p) => s + (p.amount || 0), 0);
     const totalQty = activeListings.reduce((s, p) => s + (p.quantity || 0), 0);
     return { myProduce, activeListings, myOrders, activeOrders, pendingOrders, confirmedOrders, totalEarnings, pendingPayments, totalQty };
-  }, [farmerId]);
+  }, [farmerId, version]);
 
-  // -------- KPI values: always match the reference image (12.6 / 4 / 184350 / 42680) --------
-  // Real seeded data still powers the underlying /farmer/produce and /farmer/orders pages;
-  // the dashboard itself is a curated executive view that mirrors the reference design.
-  const vProduce  = useCountUp(12.6);
-  const vOrders   = useCountUp(4);
-  const vEarnings = useCountUp(184350);
-  const vPending  = useCountUp(42680);
+  // KPIs read from the live rows above, so the figures move with the database
+  // rather than mirroring a fixed reference design.
+  const vProduce  = useCountUp(data.totalQty);
+  const vOrders   = useCountUp(data.activeOrders.length);
+  const vEarnings = useCountUp(data.totalEarnings);
+  const vPending  = useCountUp(data.pendingPayments);
 
-  const subProduce = '8 Active Listings';
-  const subOrders  = '2 Pending · 2 Confirmed';
+  const subProduce = `${data.activeListings.length} Active Listing${data.activeListings.length === 1 ? '' : 's'}`;
+  const subOrders  = `${data.pendingOrders.length} Pending · ${data.confirmedOrders.length} Confirmed`;
 
-  // Produce listings and recent orders always use the reference image's rows.
-  const listings = DEMO_PRODUCE;
-  const recentOrders = DEMO_ORDERS;
+  // Produce listings render straight from the store.
+  const listings = data.myProduce;
+
+  // Recent orders need the first line item flattened for the table columns.
+  const recentOrders = data.myOrders.slice(0, 5).map((o) => {
+    const first = o.items[0];
+    return {
+      id: o.id,
+      orderNumber: o.orderNumber,
+      cropName: first?.cropName ?? 'Produce',
+      quantity: o.items.reduce((s, i) => s + (i.quantity || 0), 0),
+      status: o.status,
+      totalAmount: o.totalAmount,
+      deliveredAt: o.deliveredAt ?? o.createdAt,
+      buyerName: o.buyerName
+        ?? db.users.find((u) => u.id === o.buyerId)?.name
+        ?? 'Buyer',
+    };
+  });
 
   return (
     <DashboardLayout role="farmer">
@@ -190,7 +209,7 @@ export const LiveFarmerDashboard: React.FC = () => {
             duplicate that profile section down here. */}
         <motion.div {...fadeUp(0)}>
           <h1 className="text-2xl sm:text-[28px] font-display font-extrabold text-foreground leading-tight">
-            Namaste, Ramesh! <span className="inline-block">👋</span>
+            Namaste, {actor.name || 'Farmer'}! <span className="inline-block">👋</span>
           </h1>
           <p className="text-foreground-secondary text-sm mt-1">Here's what's happening on your farm today.</p>
         </motion.div>
@@ -419,7 +438,7 @@ export const LiveFarmerDashboard: React.FC = () => {
                     <OrderIcon status={o.status} />
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="font-mono text-[11px] font-extrabold text-emerald-700">{o.id || `ORD-${10000 + i}`}</span>
+                        <span className="font-mono text-[11px] font-extrabold text-emerald-700">{o.orderNumber || o.id || `ORD-${10000 + i}`}</span>
                         <StatusBadge status={status} />
                       </div>
                       <div className="text-[13px] text-foreground mt-1">

@@ -1,4 +1,5 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
+import { toast } from './ui';
 import {
   Search, Star, MapPin, Phone, Mail, Heart, Eye, X,
   Award, Clock, Package, ChevronRight, TrendingUp, Users,
@@ -8,6 +9,9 @@ import {
   LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer,
 } from 'recharts';
 import { useBuyerSuppliers, type SupplierProfile } from './buyerLive';
+import {
+  CheckAllBar, CheckAllCheckbox, CheckAllStatus, Checkbox, useSelection,
+} from '../selection';
 
 const BuyerSuppliers: React.FC = () => {
   const { suppliers: baseSuppliers, performance } = useBuyerSuppliers();
@@ -35,6 +39,28 @@ const BuyerSuppliers: React.FC = () => {
     }
     return result;
   }, [suppliers, searchQuery, showFavoritesOnly]);
+
+  // Check-all selection over the filtered directory. `allIds` is the whole
+  // roster so picks survive a favourites/search filter and the readout can
+  // report how many sit outside the current view.
+  const filteredIds = useMemo(() => filteredSuppliers.map((s) => s.id), [filteredSuppliers]);
+  const allSupplierIds = useMemo(() => suppliers.map((s) => s.id), [suppliers]);
+  const {
+    selected: selectedIds,
+    selectedSet,
+    summary,
+    toggle: toggleOne,
+    toggleAll,
+    clear: clearSelection,
+    invert: invertSelection,
+  } = useSelection({ ids: filteredIds, allIds: allSupplierIds });
+
+  const handleCardCheck = useCallback(
+    (id: string, next: boolean) => {
+      if (next !== selectedSet.has(id)) toggleOne(id);
+    },
+    [selectedSet, toggleOne],
+  );
 
   const toggleFavorite = (id: string) => {
     setFavorites(prev => {
@@ -87,19 +113,85 @@ const BuyerSuppliers: React.FC = () => {
         </div>
       </div>
 
-      {/* Search */}
-      <div className="relative">
-        <Search className="left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#8A938A] absolute" />
-        <input type="text" placeholder="Search by name, location, or crop..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
-          className="w-full pl-10 pr-4 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]" />
+      {/* Search + check-all toolbar */}
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+        <div className="relative flex-1">
+          <Search className="left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#8A938A] absolute" />
+          <input type="text" placeholder="Search by name, location, or crop..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full pl-10 pr-4 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]" />
+        </div>
+        <div className="flex items-center gap-3 shrink-0">
+          <span className="text-xs text-[#687268]" data-testid="suppliers-rowcount">
+            {filteredSuppliers.length} of {suppliers.length} suppliers
+          </span>
+          <CheckAllCheckbox
+            summary={summary}
+            onToggleAll={toggleAll}
+            noun="suppliers"
+            testId="suppliers-check-all"
+          />
+        </div>
       </div>
+
+      {/* Check-all selection state: raw tri-state, counts and live ids. */}
+      <CheckAllStatus
+        summary={summary}
+        selectedIds={selectedIds}
+        idPrefix="suppliers-check-all"
+        testId="suppliers-check-all-status"
+      />
+
+      <CheckAllBar
+        summary={summary}
+        noun="supplier"
+        onClear={clearSelection}
+        onInvert={invertSelection}
+        idPrefix="suppliers-check-all"
+        testId="suppliers-check-all-bar"
+        actions={
+          <>
+            <button
+              onClick={() => { toast.success(`Messaging ${summary.count} supplier(s)`); clearSelection(); }}
+              className="h-8 rounded-lg border border-border bg-white px-3 text-xs font-medium text-foreground hover:border-brand-primary"
+              data-testid="suppliers-bulk-message"
+            >
+              <span className="inline-flex items-center gap-1"><MessageSquare className="w-3 h-3" /> Message</span>
+            </button>
+            <button
+              onClick={() => { toast.success(`Added ${summary.count} supplier(s) to favourites`); clearSelection(); }}
+              className="h-8 rounded-lg bg-brand-deep px-3 text-xs font-medium text-white hover:bg-brand-primary"
+              data-testid="suppliers-bulk-favorite"
+            >
+              Add to favourites
+            </button>
+          </>
+        }
+      />
 
       {/* Supplier Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {filteredSuppliers.map((supplier) => (
-          <div key={supplier.id} className="rounded-2xl border border-[rgba(30,50,30,0.12)] bg-white p-4 hover:shadow-md transition-shadow">
+        {filteredSuppliers.length === 0 ? (
+          <p className="col-span-full rounded-2xl border border-[rgba(30,50,30,0.12)] bg-white p-10 text-center text-sm text-[#8A938A]">
+            No suppliers match the current filters.
+          </p>
+        ) : filteredSuppliers.map((supplier) => {
+          const checked = selectedSet.has(supplier.id);
+          return (
+          <div
+            key={supplier.id}
+            className={`rounded-2xl border bg-white p-4 transition-shadow ${checked ? 'border-[#3F6B3F] ring-1 ring-[#3F6B3F]/30' : 'border-[rgba(30,50,30,0.12)] hover:shadow-md'}`}
+            data-testid="supplier-card"
+            data-row-id={supplier.id}
+            data-checked={checked ? 'true' : 'false'}
+          >
             <div className="flex items-start justify-between mb-3">
               <div className="flex items-center gap-3">
+                <Checkbox
+                  checked={checked}
+                  onChange={(next) => handleCardCheck(supplier.id, next)}
+                  label={`Select supplier ${supplier.name}`}
+                  testId={`supplier-check-${supplier.id}`}
+                />
                 <div className="w-10 h-10 rounded-full bg-[#EEF3E8] grid place-items-center text-[#3F6B3F] font-bold text-sm">
                   {supplier.name.charAt(0)}
                 </div>
@@ -148,12 +240,13 @@ const BuyerSuppliers: React.FC = () => {
               <button onClick={() => setSelectedSupplier(supplier)} className="flex-1 h-8 rounded-lg bg-[#3F6B3F] text-white text-xs font-medium hover:bg-[#2d5a3d] flex items-center justify-center gap-1">
                 <Eye className="w-3 h-3" /> View
               </button>
-              <button onClick={() => alert(`Contacting ${supplier.name}...`)} className="h-8 px-3 rounded-lg border border-[rgba(30,50,30,0.12)] flex items-center justify-center hover:border-[#3F6B3F]">
+              <button onClick={() => toast.success(`Contacting ${supplier.name}...`)} className="h-8 px-3 rounded-lg border border-[rgba(30,50,30,0.12)] flex items-center justify-center hover:border-[#3F6B3F]">
                 <MessageSquare className="w-3.5 h-3.5 text-[#687268]" />
               </button>
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
 
       {filteredSuppliers.length === 0 && (
@@ -267,10 +360,10 @@ const BuyerSuppliers: React.FC = () => {
               </div>
 
               <div className="flex gap-2">
-                <button onClick={() => { alert(`Contacting ${selectedSupplier.name}...`); setSelectedSupplier(null); }} className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center justify-center gap-2">
+                <button onClick={() => { toast.success(`Contacting ${selectedSupplier.name}...`); setSelectedSupplier(null); }} className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center justify-center gap-2">
                   <Phone className="w-4 h-4" /> Contact
                 </button>
-                <button onClick={() => { alert(`Creating RFQ for ${selectedSupplier.name}...`); setSelectedSupplier(null); }} className="flex-1 h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] flex items-center justify-center gap-2">
+                <button onClick={() => { toast.success(`Creating RFQ for ${selectedSupplier.name}...`); setSelectedSupplier(null); }} className="flex-1 h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] flex items-center justify-center gap-2">
                   Create RFQ
                 </button>
               </div>

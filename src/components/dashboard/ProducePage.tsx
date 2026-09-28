@@ -11,7 +11,11 @@ import { ErrorState } from '../ui/ErrorState';
 import { db } from '../../system/store';
 import { useSystem } from '../../system/SystemContext';
 import { getActorIds } from '../../system/session';
+import { httpFarmer } from '../../system/http';
+import { syncNow } from '../../system/backend-sync';
 import type { ProduceListing } from '../../system/types';
+import { CheckAllBar, CheckAllCheckbox, CheckAllStatus, Checkbox } from '../selection/CheckboxUI';
+import { useSelection } from '../selection/useSelection';
 
 import {
   CROP_IMAGES,
@@ -113,6 +117,16 @@ export const ProducePage: React.FC = () => {
   const [showDetail, setShowDetail] = useState(false);
   const [showAddProduce, setShowAddProduce] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
+  const [savingProduce, setSavingProduce] = useState(false);
+  const [produceFormError, setProduceFormError] = useState('');
+  const [produceForm, setProduceForm] = useState({
+    cropName: 'Tomato',
+    quantity: '',
+    harvestDate: '',
+    qualityGrade: 'A',
+    expectedPrice: '',
+    location: '',
+  });
 
   // Load produce from the store, scoped to the current farmer.
   const produce = useMemo(() => {
@@ -196,8 +210,71 @@ export const ProducePage: React.FC = () => {
     return result;
   }, [produce, statusFilter, searchQuery, sortBy]);
 
+  // Check-all selection. Scoped to the *filtered* rows so "select all" means
+  // "everything I can currently see", while `allIds` keeps picks alive across
+  // filter changes (that is how a search can be cleared without losing picks).
+  const produceIds = useMemo(() => filteredProduce.map((p) => p.id), [filteredProduce]);
+  const allProduceIds = useMemo(() => produce.map((p) => p.id), [produce]);
+  const selection = useSelection({ ids: produceIds, allIds: allProduceIds });
+
+  const bulkProduce = useMemo(
+    () => produce.filter((p) => selection.selectedSet.has(p.id)),
+    [produce, selection.selectedSet],
+  );
+
+  const [bulkNotice, setBulkNotice] = useState('');
+
+  const clearProduceSelection = () => selection.clear();
+
+  const bulkListSelected = () => {
+    setBulkNotice(`Listing ${bulkProduce.length} crop${bulkProduce.length === 1 ? '' : 's'} on the marketplace…`);
+    clearProduceSelection();
+  };
+
+  const bulkRemoveSelected = () => {
+    const ids = new Set(selection.selected);
+    for (let i = db.produce.length - 1; i >= 0; i -= 1) {
+      if (ids.has(db.produce[i].id)) db.produce.splice(i, 1);
+    }
+    setBulkNotice(`Removed ${ids.size} crop${ids.size === 1 ? '' : 's'} from your inventory.`);
+    clearProduceSelection();
+    if (selectedProduce && ids.has(selectedProduce.id)) closeDetail();
+  };
+
   const openDetail = (p: Produce) => { setSelectedProduce(p); setShowDetail(true); };
   const closeDetail = () => { setShowDetail(false); setSelectedProduce(null); };
+
+  const saveProduce = async (status: 'DRAFT' | 'ACTIVE') => {
+    const quantity = Number(produceForm.quantity);
+    const expectedPrice = Number(produceForm.expectedPrice);
+    if (!produceForm.cropName || quantity <= 0 || expectedPrice <= 0) {
+      setProduceFormError('Enter a crop, quantity greater than zero, and expected price greater than zero.');
+      return;
+    }
+
+    setSavingProduce(true);
+    setProduceFormError('');
+    const response = await httpFarmer.createProduce({
+      cropName: produceForm.cropName,
+      quantity,
+      expectedPrice,
+      qualityGrade: produceForm.qualityGrade,
+      harvestDate: produceForm.harvestDate || undefined,
+      location: produceForm.location,
+      unit: 'kg',
+      status,
+    });
+    if (!response.success) {
+      setProduceFormError(response.message ?? 'Could not save produce.');
+      setSavingProduce(false);
+      return;
+    }
+
+    await syncNow();
+    setProduceForm({ cropName: 'Tomato', quantity: '', harvestDate: '', qualityGrade: 'A', expectedPrice: '', location: '' });
+    setSavingProduce(false);
+    setShowAddProduce(false);
+  };
 
   const handleDelete = (id: string) => {
     const idx = db.produce.findIndex((p) => p.id === id);
@@ -205,6 +282,43 @@ export const ProducePage: React.FC = () => {
     setDeleteConfirm(null);
     if (selectedProduce?.id === id) closeDetail();
   };
+
+  // Rendered in EVERY branch below.
+  //
+  // This used to live only in the main return. A farmer with no produce hits the
+  // `produce.length === 0` early return, so the empty-state "Add Produce" button
+  // flipped state that nothing rendered — a brand-new farmer could never add
+  // their first crop.
+  const addProduceModal = showAddProduce ? (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30 backdrop-blur-sm" onClick={() => setShowAddProduce(false)}>
+      <div className="w-full max-w-lg bg-white rounded-3xl shadow-2xl max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between p-5 border-b border-[rgba(30,50,30,0.08)]">
+          <h3 className="text-base font-semibold text-[#18221C]">Add Produce</h3>
+          <button onClick={() => setShowAddProduce(false)} className="w-8 h-8 rounded-full bg-[#F5F6EF] flex items-center justify-center"><X className="w-4 h-4" /></button>
+        </div>
+        <div className="p-5 space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div><label className="text-xs text-[#687268] block mb-1">Crop</label><select value={produceForm.cropName} onChange={(e) => setProduceForm({ ...produceForm, cropName: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]"><option>Tomato</option><option>Onion</option><option>Wheat</option><option>Pomegranate</option><option>Potato</option><option>Soybean</option><option>Cotton</option><option>Grapes</option></select></div>
+            <div><label className="text-xs text-[#687268] block mb-1">Location</label><input value={produceForm.location} onChange={(e) => setProduceForm({ ...produceForm, location: e.target.value })} placeholder="e.g. Nashik" className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]" /></div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div><label className="text-xs text-[#687268] block mb-1">Total Quantity (kg)</label><input type="number" min="1" value={produceForm.quantity} onChange={(e) => setProduceForm({ ...produceForm, quantity: e.target.value })} placeholder="2500" className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]" /></div>
+            <div><label className="text-xs text-[#687268] block mb-1">Harvest Date</label><input type="date" value={produceForm.harvestDate} onChange={(e) => setProduceForm({ ...produceForm, harvestDate: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]" /></div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div><label className="text-xs text-[#687268] block mb-1">Quality Grade</label><select value={produceForm.qualityGrade} onChange={(e) => setProduceForm({ ...produceForm, qualityGrade: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]"><option>A</option><option>B</option><option>C</option></select></div>
+            <div><label className="text-xs text-[#687268] block mb-1">Expected Price (₹/q)</label><input type="number" min="1" value={produceForm.expectedPrice} onChange={(e) => setProduceForm({ ...produceForm, expectedPrice: e.target.value })} placeholder="2800" className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]" /></div>
+          </div>
+          <div className="rounded-xl bg-[#EEF3E8] p-3 text-xs text-[#3F6B3F] flex items-center gap-2"><BarChart3 className="w-4 h-4 shrink-0" /> AI suggested price: ₹2,750–₹2,850/q based on current Nashik mandi rates.</div>
+          {produceFormError && <p className="text-sm text-red-600">{produceFormError}</p>}
+          <div className="flex gap-2">
+            <button disabled={savingProduce} onClick={() => saveProduce('DRAFT')} className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C] disabled:opacity-50">{savingProduce ? 'Saving...' : 'Save Draft'}</button>
+            <button disabled={savingProduce} onClick={() => saveProduce('ACTIVE')} className="flex-1 h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] disabled:opacity-50">{savingProduce ? 'Saving...' : 'Publish Produce'}</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  ) : null;
 
   if (loading) {
     return (
@@ -225,14 +339,17 @@ export const ProducePage: React.FC = () => {
 
   if (produce.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center py-16 gap-3">
-        <Sprout className="w-10 h-10 text-[#8A938A] opacity-30" />
-        <p className="text-[#687268] text-sm font-medium">No produce added yet</p>
-        <p className="text-[#8A938A] text-xs text-center max-w-xs">Add your crops to start managing inventory and selling to buyers.</p>
-        <button onClick={() => setShowAddProduce(true)} className="mt-2 h-10 px-5 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] flex items-center gap-2">
-          <Plus className="w-4 h-4" /> Add Produce
-        </button>
-      </div>
+      <>
+        <div className="flex flex-col items-center justify-center py-16 gap-3">
+          <Sprout className="w-10 h-10 text-[#8A938A] opacity-30" />
+          <p className="text-[#687268] text-sm font-medium">No produce added yet</p>
+          <p className="text-[#8A938A] text-xs text-center max-w-xs">Add your crops to start managing inventory and selling to buyers.</p>
+          <button onClick={() => setShowAddProduce(true)} className="mt-2 h-10 px-5 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] flex items-center gap-2">
+            <Plus className="w-4 h-4" /> Add Produce
+          </button>
+        </div>
+        {addProduceModal}
+      </>
     );
   }
 
@@ -319,6 +436,60 @@ export const ProducePage: React.FC = () => {
         })}
       </div>
 
+      {/* Check-all toolbar */}
+      <div className="flex flex-wrap items-center gap-3">
+        <CheckAllCheckbox
+          summary={selection.summary}
+          onToggleAll={selection.toggleAll}
+          noun="crops"
+          testId="produce-check-all"
+        />
+        <span className="text-xs text-[#8A938A] font-mono" data-testid="produce-rowcount">
+          {filteredProduce.length} of {produce.length} crops shown
+        </span>
+      </div>
+
+      <CheckAllStatus
+        summary={selection.summary}
+        selectedIds={selection.selected}
+        idPrefix="produce-check-all"
+      />
+
+      <CheckAllBar
+        summary={selection.summary}
+        noun="crop"
+        onClear={clearProduceSelection}
+        onInvert={selection.invert}
+        idPrefix="produce-check-all"
+        actions={
+          <>
+            <button
+              onClick={bulkListSelected}
+              className="h-8 px-3 rounded-lg border border-border bg-white text-xs font-medium text-foreground hover:border-brand-fresh"
+              data-testid="produce-bulk-list"
+            >
+              List on marketplace
+            </button>
+            <button
+              onClick={bulkRemoveSelected}
+              className="h-8 px-3 rounded-lg border border-red-200 bg-white text-xs font-medium text-red-600 hover:border-red-400"
+              data-testid="produce-bulk-remove"
+            >
+              Remove
+            </button>
+          </>
+        }
+      />
+
+      {bulkNotice && (
+        <div
+          className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800"
+          data-testid="produce-bulk-notice"
+        >
+          {bulkNotice}
+        </div>
+      )}
+
       {/* 2. Produce Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {filteredProduce.length === 0 ? (
@@ -328,15 +499,33 @@ export const ProducePage: React.FC = () => {
             <button onClick={() => { setSearchQuery(''); setStatusFilter('ALL'); }} className="mt-2 text-[#3F6B3F] text-xs font-medium hover:underline">Clear Filters</button>
           </div>
         ) : filteredProduce.map((p) => (
-          <div key={p.id} className="rounded-2xl border border-[rgba(30,50,30,0.12)] bg-white overflow-hidden hover:shadow-md transition-shadow group">
+          <div
+            key={p.id}
+            data-testid="produce-card"
+            data-row-id={p.id}
+            data-checked={selection.selectedSet.has(p.id) ? 'true' : 'false'}
+            className={`rounded-2xl border bg-white overflow-hidden hover:shadow-md transition-shadow group ${
+              selection.selectedSet.has(p.id) ? 'border-brand-deep ring-1 ring-brand-deep/30' : 'border-[rgba(30,50,30,0.12)]'
+            }`}
+          >
             <div className="h-36 bg-[#EEF3E8] relative overflow-hidden">
-              <img src={p.image} alt={p.crop} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+              {p.image
+                ? <img src={p.image} alt={p.crop} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                : <div className="w-full h-full grid place-items-center"><Leaf className="w-8 h-8 text-[#8A938A] opacity-40" /></div>}
               <div className="absolute top-2 left-2">
                 <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full border ${STATUS_CONFIG[p.status].bg} ${STATUS_CONFIG[p.status].color}`}>
                   {STATUS_CONFIG[p.status].label}
                 </span>
               </div>
-              <div className="absolute top-2 right-2">
+              <div className="absolute top-2 right-2 flex items-center gap-1.5">
+                <div className="w-6 h-6 rounded-full bg-white/95 flex items-center justify-center">
+                  <Checkbox
+                    checked={selection.selectedSet.has(p.id)}
+                    onChange={() => selection.toggle(p.id)}
+                    label={`Select ${p.crop} ${p.variety}`}
+                    testId={`produce-check-${p.id}`}
+                  />
+                </div>
                 <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full bg-white/90 border border-[rgba(30,50,30,0.1)] ${LISTING_CONFIG[p.listingStatus].color} flex items-center gap-1`}>
                   {LISTING_CONFIG[p.listingStatus].icon} {LISTING_CONFIG[p.listingStatus].label}
                 </span>
@@ -427,7 +616,9 @@ export const ProducePage: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30 backdrop-blur-sm" onClick={closeDetail}>
           <div className="w-full max-w-lg bg-white rounded-3xl shadow-2xl max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
             <div className="h-44 bg-[#EEF3E8] relative overflow-hidden">
-              <img src={selectedProduce.image} alt={selectedProduce.crop} className="w-full h-full object-cover" />
+              {selectedProduce.image
+                ? <img src={selectedProduce.image} alt={selectedProduce.crop} className="w-full h-full object-cover" />
+                : <div className="w-full h-full grid place-items-center"><Leaf className="w-10 h-10 text-[#8A938A] opacity-40" /></div>}
               <button onClick={closeDetail} className="absolute top-3 right-3 w-8 h-8 rounded-full bg-white/90 flex items-center justify-center"><X className="w-4 h-4" /></button>
               <div className="absolute bottom-3 left-3"><span className={`text-xs font-medium px-2.5 py-1 rounded-full border ${STATUS_CONFIG[selectedProduce.status].bg} ${STATUS_CONFIG[selectedProduce.status].color}`}>{STATUS_CONFIG[selectedProduce.status].label}</span></div>
             </div>
@@ -473,36 +664,7 @@ export const ProducePage: React.FC = () => {
       )}
 
       {/* 4. Add Produce Modal */}
-      {showAddProduce && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30 backdrop-blur-sm" onClick={() => setShowAddProduce(false)}>
-          <div className="w-full max-w-lg bg-white rounded-3xl shadow-2xl max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between p-5 border-b border-[rgba(30,50,30,0.08)]">
-              <h3 className="text-base font-semibold text-[#18221C]">Add Produce</h3>
-              <button onClick={() => setShowAddProduce(false)} className="w-8 h-8 rounded-full bg-[#F5F6EF] flex items-center justify-center"><X className="w-4 h-4" /></button>
-            </div>
-            <div className="p-5 space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div><label className="text-xs text-[#687268] block mb-1">Crop</label><select className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]"><option>Tomato</option><option>Onion</option><option>Wheat</option><option>Pomegranate</option><option>Potato</option><option>Soybean</option><option>Cotton</option><option>Grapes</option></select></div>
-                <div><label className="text-xs text-[#687268] block mb-1">Variety</label><input placeholder="e.g. Hybrid Roma" className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]" /></div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div><label className="text-xs text-[#687268] block mb-1">Total Quantity (kg)</label><input type="number" placeholder="2500" className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]" /></div>
-                <div><label className="text-xs text-[#687268] block mb-1">Harvest Date</label><input type="date" className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]" /></div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div><label className="text-xs text-[#687268] block mb-1">Quality Grade</label><select className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]"><option>A</option><option>B</option><option>C</option></select></div>
-                <div><label className="text-xs text-[#687268] block mb-1">Expected Price (₹/q)</label><input type="number" placeholder="2800" className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]" /></div>
-              </div>
-              <div className="rounded-xl bg-[#EEF3E8] p-3 text-xs text-[#3F6B3F] flex items-center gap-2"><BarChart3 className="w-4 h-4 shrink-0" /> AI suggested price: ₹2,750–₹2,850/q based on current Nashik mandi rates.</div>
-              <div><label className="text-xs text-[#687268] block mb-1">Listing</label><div className="flex gap-2"><button className="flex-1 h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium">List on Marketplace</button><button className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C]">Keep Private</button></div></div>
-              <div className="flex gap-2">
-                <button onClick={() => setShowAddProduce(false)} className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C]">Save Draft</button>
-                <button onClick={() => setShowAddProduce(false)} className="flex-1 h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d]">Publish Produce</button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {addProduceModal}
     </div>
   );
 };

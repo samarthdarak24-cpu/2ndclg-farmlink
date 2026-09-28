@@ -46,6 +46,12 @@ pip-install.log
 introspect.txt
 introspect2.txt
 
+# Environment files — may hold API keys (SARVAM_API_KEY, GEMINI_API_KEY, ...).
+# The .env.example templates stay tracked; real .env files never should be.
+.env
+.env.*
+!.env.example
+
 # Large media files
 *.mp4
 *.mov

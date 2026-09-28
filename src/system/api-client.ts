@@ -1,7 +1,14 @@
 // Frontend API Service Layer
 // Connects to KisanNexus backend API
 
-const API_BASE = 'http://localhost:3001/api';
+// Configurable via VITE_API_BASE for deployments where the API lives on another
+// origin. Defaults to the relative '/api', which the Vite dev server proxies to
+// the Express API (see vite.config.ts / API_PROXY_TARGET).
+//
+// This used to default to the absolute 'http://localhost:3001/api', which
+// bypassed the proxy entirely — so login hit whatever else owned port 3001
+// while the rest of the app went through the proxy, and the two disagreed.
+const API_BASE = import.meta.env.VITE_API_BASE || '/api';
 
 // Get auth token from localStorage
 function getToken(): string | null {

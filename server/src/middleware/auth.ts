@@ -63,6 +63,31 @@ export async function optionalAuth(req: Request, res: Response, next: NextFuncti
 // Alias for backwards compatibility
 export { authMiddleware as authenticate };
 
+/**
+ * Role gate. Must run AFTER authMiddleware, which is what populates
+ * `req.userRole`. Checks the DB user on every request so a role change takes
+ * effect immediately rather than being trusted from the token.
+ *
+ *   router.use(authMiddleware);
+ *   router.use(requireRole('ADMIN'));
+ *   router.use(requireRole('FPO', 'FARMER'));  // any of these roles
+ */
+export function requireRole(...roles: string[]) {
+  const allowed = roles.map((r) => r.toUpperCase());
+  return function roleGuard(req: Request, res: Response, next: NextFunction) {
+    if (!req.userId) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    const role = (req.userRole || '').toUpperCase();
+    if (!allowed.includes(role)) {
+      return res.status(403).json({
+        error: `Access denied. Requires role: ${allowed.join(' or ')}`,
+      });
+    }
+    next();
+  };
+}
+
 // Convenience type for handlers that read `req.userId` / `req.userRole`
 // (declared globally on Express.Request above).
 export type AuthRequest = Request;

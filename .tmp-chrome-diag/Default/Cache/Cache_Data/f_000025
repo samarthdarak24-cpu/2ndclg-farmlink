@@ -1,0 +1,273 @@
+import { createHotContext as __vite__createHotContext } from "/@vite/client";import.meta.hot = __vite__createHotContext("/src/components/sections/TraceabilitySection.tsx");const React = __vite__cjsImport0_react;const _jsxDEV = __vite__cjsImport5_react_jsxDevRuntime["jsxDEV"];import __vite__cjsImport0_react from "/node_modules/.vite/deps/react.js?v=36e07ec8";
+import { QrCode, ArrowUpRight } from "/node_modules/.vite/deps/lucide-react.js?v=36e07ec8";
+import { Link } from "/node_modules/.vite/deps/react-router-dom.js?v=36e07ec8";
+import { Reveal } from "/src/components/ui/Reveal.tsx";
+import { SectionLabel } from "/src/components/ui/SectionHeading.tsx";
+var _jsxFileName = "C:/Users/darak/Downloads/farmlink/src/components/sections/TraceabilitySection.tsx";
+import __vite__cjsImport5_react_jsxDevRuntime from "/node_modules/.vite/deps/react_jsx-dev-runtime.js?v=36e07ec8";
+const QRMock = () => /* @__PURE__ */ _jsxDEV("div", {
+	className: "relative w-44 h-44 rounded-2xl bg-white p-3 overflow-hidden",
+	children: [/* @__PURE__ */ _jsxDEV("svg", {
+		viewBox: "0 0 100 100",
+		className: "w-full h-full",
+		children: [
+			/* @__PURE__ */ _jsxDEV("rect", {
+				width: "100",
+				height: "100",
+				fill: "#fff"
+			}, void 0, false, {
+				fileName: _jsxFileName,
+				lineNumber: 11,
+				columnNumber: 7
+			}, this),
+			Array.from({ length: 100 }).map((_, i) => {
+				const x = i % 10 * 10;
+				const y = Math.floor(i / 10) * 10;
+				const on = (x * 7 + y * 13 + i * 3) % 5 < 2 || x === 0 && y === 0;
+				return on ? /* @__PURE__ */ _jsxDEV("rect", {
+					x,
+					y,
+					width: "10",
+					height: "10",
+					fill: "#25382D"
+				}, i, false, {
+					fileName: _jsxFileName,
+					lineNumber: 16,
+					columnNumber: 21
+				}, this) : null;
+			}),
+			[
+				[0, 0],
+				[70, 0],
+				[0, 70]
+			].map(([x, y], i) => /* @__PURE__ */ _jsxDEV("g", { children: [/* @__PURE__ */ _jsxDEV("rect", {
+				x,
+				y,
+				width: "30",
+				height: "30",
+				fill: "none",
+				stroke: "#25382D",
+				strokeWidth: "6"
+			}, void 0, false, {
+				fileName: _jsxFileName,
+				lineNumber: 21,
+				columnNumber: 11
+			}, this), /* @__PURE__ */ _jsxDEV("rect", {
+				x: x + 8,
+				y: y + 8,
+				width: "14",
+				height: "14",
+				fill: "#25382D"
+			}, void 0, false, {
+				fileName: _jsxFileName,
+				lineNumber: 22,
+				columnNumber: 11
+			}, this)] }, i, true, {
+				fileName: _jsxFileName,
+				lineNumber: 20,
+				columnNumber: 9
+			}, this))
+		]
+	}, void 0, true, {
+		fileName: _jsxFileName,
+		lineNumber: 10,
+		columnNumber: 5
+	}, this), /* @__PURE__ */ _jsxDEV("div", { className: "absolute inset-x-3 top-3 h-0.5 bg-brand-fresh shadow-[0_0_12px_#9CCB45] animate-scan" }, void 0, false, {
+		fileName: _jsxFileName,
+		lineNumber: 26,
+		columnNumber: 5
+	}, this)]
+}, void 0, true, {
+	fileName: _jsxFileName,
+	lineNumber: 9,
+	columnNumber: 3
+}, this);
+_c = QRMock;
+const details = [
+	["ORIGIN", "Nashik, Maharashtra"],
+	["SUPPLIER", "Verified FPO"],
+	["HARVEST", "12 Aug 2026"],
+	["QUALITY", "Grade A"],
+	["SCORE", "91/100"],
+	["DELIVERY", "Nashik → Pune"]
+];
+export const TraceabilitySection = () => /* @__PURE__ */ _jsxDEV("section", {
+	className: "py-24 sm:py-32 bg-brand-dark text-white relative overflow-hidden",
+	children: [
+		/* @__PURE__ */ _jsxDEV("div", { className: "absolute inset-0 editorial-grid-dark opacity-20" }, void 0, false, {
+			fileName: _jsxFileName,
+			lineNumber: 41,
+			columnNumber: 5
+		}, this),
+		/* @__PURE__ */ _jsxDEV("div", { className: "absolute -top-20 -left-20 w-96 h-96 bg-brand-fresh/10 rounded-full blur-3xl" }, void 0, false, {
+			fileName: _jsxFileName,
+			lineNumber: 42,
+			columnNumber: 5
+		}, this),
+		/* @__PURE__ */ _jsxDEV("div", {
+			className: "max-w-[1320px] mx-auto px-5 sm:px-8 relative",
+			children: /* @__PURE__ */ _jsxDEV("div", {
+				className: "grid lg:grid-cols-2 gap-12 items-center",
+				children: [/* @__PURE__ */ _jsxDEV(Reveal, { children: [
+					/* @__PURE__ */ _jsxDEV(SectionLabel, {
+						light: true,
+						className: "mb-4",
+						children: "Traceability"
+					}, void 0, false, {
+						fileName: _jsxFileName,
+						lineNumber: 46,
+						columnNumber: 11
+					}, this),
+					/* @__PURE__ */ _jsxDEV("h2", {
+						className: "font-display font-extrabold tracking-tight text-white leading-[1.05] text-[2.4rem] sm:text-[3.25rem] lg:text-[3.5rem]",
+						children: "Know where your food comes from."
+					}, void 0, false, {
+						fileName: _jsxFileName,
+						lineNumber: 47,
+						columnNumber: 11
+					}, this),
+					/* @__PURE__ */ _jsxDEV("p", {
+						className: "mt-5 text-white/70 text-base sm:text-lg max-w-md leading-relaxed",
+						children: "Every KisanNexus batch carries an immutable digital passport — origin, quality assays and cold-chain telemetry, verifiable in seconds."
+					}, void 0, false, {
+						fileName: _jsxFileName,
+						lineNumber: 50,
+						columnNumber: 11
+					}, this),
+					/* @__PURE__ */ _jsxDEV(Link, {
+						to: "/traceability",
+						className: "mt-8 inline-flex items-center gap-2 px-6 py-3.5 rounded-full bg-brand-fresh text-brand-dark font-semibold hover:bg-white transition-all",
+						children: ["Explore Traceability ", /* @__PURE__ */ _jsxDEV(ArrowUpRight, { className: "w-4 h-4" }, void 0, false, {
+							fileName: _jsxFileName,
+							lineNumber: 57,
+							columnNumber: 34
+						}, this)]
+					}, void 0, true, {
+						fileName: _jsxFileName,
+						lineNumber: 53,
+						columnNumber: 11
+					}, this)
+				] }, void 0, true, {
+					fileName: _jsxFileName,
+					lineNumber: 45,
+					columnNumber: 9
+				}, this), /* @__PURE__ */ _jsxDEV(Reveal, {
+					delay: .15,
+					children: /* @__PURE__ */ _jsxDEV("div", {
+						className: "glass-dark rounded-[2rem] p-7 sm:p-10 flex flex-col sm:flex-row gap-8 items-center",
+						children: [/* @__PURE__ */ _jsxDEV("div", {
+							className: "shrink-0",
+							children: [/* @__PURE__ */ _jsxDEV("div", {
+								className: "text-[10px] font-mono uppercase tracking-wider text-brand-fresh mb-3",
+								children: "Scan Batch"
+							}, void 0, false, {
+								fileName: _jsxFileName,
+								lineNumber: 64,
+								columnNumber: 15
+							}, this), /* @__PURE__ */ _jsxDEV(QRMock, {}, void 0, false, {
+								fileName: _jsxFileName,
+								lineNumber: 65,
+								columnNumber: 15
+							}, this)]
+						}, void 0, true, {
+							fileName: _jsxFileName,
+							lineNumber: 63,
+							columnNumber: 13
+						}, this), /* @__PURE__ */ _jsxDEV("div", {
+							className: "flex-1 w-full",
+							children: [/* @__PURE__ */ _jsxDEV("div", {
+								className: "inline-flex items-center gap-2 px-3 py-1 rounded-full bg-brand-fresh/15 text-brand-fresh text-[11px] font-mono font-bold mb-4",
+								children: [/* @__PURE__ */ _jsxDEV(QrCode, { className: "w-3.5 h-3.5" }, void 0, false, {
+									fileName: _jsxFileName,
+									lineNumber: 69,
+									columnNumber: 17
+								}, this), " KNX-TMT-2026-00124"]
+							}, void 0, true, {
+								fileName: _jsxFileName,
+								lineNumber: 68,
+								columnNumber: 15
+							}, this), /* @__PURE__ */ _jsxDEV("div", {
+								className: "grid grid-cols-2 gap-y-4 gap-x-4",
+								children: details.map(([k, v]) => /* @__PURE__ */ _jsxDEV("div", { children: [/* @__PURE__ */ _jsxDEV("div", {
+									className: "text-[10px] font-mono uppercase tracking-wider text-white/45",
+									children: k
+								}, void 0, false, {
+									fileName: _jsxFileName,
+									lineNumber: 74,
+									columnNumber: 21
+								}, this), /* @__PURE__ */ _jsxDEV("div", {
+									className: "text-sm font-semibold text-white",
+									children: v
+								}, void 0, false, {
+									fileName: _jsxFileName,
+									lineNumber: 75,
+									columnNumber: 21
+								}, this)] }, k, true, {
+									fileName: _jsxFileName,
+									lineNumber: 73,
+									columnNumber: 19
+								}, this))
+							}, void 0, false, {
+								fileName: _jsxFileName,
+								lineNumber: 71,
+								columnNumber: 15
+							}, this)]
+						}, void 0, true, {
+							fileName: _jsxFileName,
+							lineNumber: 67,
+							columnNumber: 13
+						}, this)]
+					}, void 0, true, {
+						fileName: _jsxFileName,
+						lineNumber: 62,
+						columnNumber: 11
+					}, this)
+				}, void 0, false, {
+					fileName: _jsxFileName,
+					lineNumber: 61,
+					columnNumber: 9
+				}, this)]
+			}, void 0, true, {
+				fileName: _jsxFileName,
+				lineNumber: 44,
+				columnNumber: 7
+			}, this)
+		}, void 0, false, {
+			fileName: _jsxFileName,
+			lineNumber: 43,
+			columnNumber: 5
+		}, this)
+	]
+}, void 0, true, {
+	fileName: _jsxFileName,
+	lineNumber: 40,
+	columnNumber: 3
+}, this);
+_c2 = TraceabilitySection;
+var _c, _c2;
+$RefreshReg$(_c, "QRMock");
+$RefreshReg$(_c2, "TraceabilitySection");
+import * as RefreshRuntime from "/@react-refresh";
+const inWebWorker = typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope;
+import * as __vite_react_currentExports from "/src/components/sections/TraceabilitySection.tsx";
+if (import.meta.hot && !inWebWorker) {
+  if (!window.$RefreshReg$) {
+    throw new Error(
+      "@vitejs/plugin-react can't detect preamble. Something is wrong."
+    );
+  }
+
+  const currentExports = __vite_react_currentExports;
+  queueMicrotask(() => {
+    RefreshRuntime.registerExportsForReactRefresh("C:/Users/darak/Downloads/farmlink/src/components/sections/TraceabilitySection.tsx", currentExports);
+    import.meta.hot.accept((nextExports) => {
+      if (!nextExports) return;
+      const invalidateMessage = RefreshRuntime.validateRefreshBoundaryAndEnqueueUpdate("C:/Users/darak/Downloads/farmlink/src/components/sections/TraceabilitySection.tsx", currentExports, nextExports);
+      if (invalidateMessage) import.meta.hot.invalidate(invalidateMessage);
+    });
+  });
+}
+function $RefreshReg$(type, id) { return RefreshRuntime.register(type, "C:/Users/darak/Downloads/farmlink/src/components/sections/TraceabilitySection.tsx" + ' ' + id); }
+function $RefreshSig$() { return RefreshRuntime.createSignatureFunctionForTransform(); }
+
+//# sourceMappingURL=data:application/json;base64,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VTtrQkFDWixRQUFRLEtBQUssQ0FBQyxHQUFHLE9BQ2hCLHdCQUFDLE9BQUQsYUFDRSx3QkFBQyxPQUFEO1NBQUssV0FBVTttQkFBZ0U7UUFBTzs7OztrQkFDdEYsd0JBQUMsT0FBRDtTQUFLLFdBQVU7bUJBQW9DO1FBQU87Ozs7Z0JBQ3ZELEtBSEs7Ozs7ZUFHTCxDQUNOO09BQ0U7Ozs7ZUFDRjs7Ozs7Y0FDRjs7Ozs7O0lBQ0M7Ozs7WUFDTDs7Ozs7O0VBQ0Y7Ozs7O0NBQ0UiLCJuYW1lcyI6W10sInNvdXJjZXMiOlsiVHJhY2VhYmlsaXR5U2VjdGlvbi50c3giXSwidmVyc2lvbiI6Mywic291cmNlc0NvbnRlbnQiOlsiaW1wb3J0IFJlYWN0IGZyb20gJ3JlYWN0JztcclxuaW1wb3J0IHsgbW90aW9uIH0gZnJvbSAnZnJhbWVyLW1vdGlvbic7XHJcbmltcG9ydCB7IFFyQ29kZSwgQXJyb3dVcFJpZ2h0IH0gZnJvbSAnbHVjaWRlLXJlYWN0JztcclxuaW1wb3J0IHsgTGluayB9IGZyb20gJ3JlYWN0LXJvdXRlci1kb20nO1xyXG5pbXBvcnQgeyBSZXZlYWwgfSBmcm9tICcuLi91aS9SZXZlYWwnO1xyXG5pbXBvcnQgeyBTZWN0aW9uTGFiZWwgfSBmcm9tICcuLi91aS9TZWN0aW9uSGVhZGluZyc7XHJcblxyXG5jb25zdCBRUk1vY2s6IFJlYWN0LkZDID0gKCkgPT4gKFxyXG4gIDxkaXYgY2xhc3NOYW1lPVwicmVsYXRpdmUgdy00NCBoLTQ0IHJvdW5kZWQtMnhsIGJnLXdoaXRlIHAtMyBvdmVyZmxvdy1oaWRkZW5cIj5cclxuICAgIDxzdmcgdmlld0JveD1cIjAgMCAxMDAgMTAwXCIgY2xhc3NOYW1lPVwidy1mdWxsIGgtZnVsbFwiPlxyXG4gICAgICA8cmVjdCB3aWR0aD1cIjEwMFwiIGhlaWdodD1cIjEwMFwiIGZpbGw9XCIjZmZmXCIgLz5cclxuICAgICAge0FycmF5LmZyb20oeyBsZW5ndGg6IDEwMCB9KS5tYXAoKF8sIGkpID0+IHtcclxuICAgICAgICBjb25zdCB4ID0gKGkgJSAxMCkgKiAxMDtcclxuICAgICAgICBjb25zdCB5ID0gTWF0aC5mbG9vcihpIC8gMTApICogMTA7XHJcbiAgICAgICAgY29uc3Qgb24gPSAoeCAqIDcgKyB5ICogMTMgKyBpICogMykgJSA1IDwgMiB8fCAoeCA9PT0gMCAmJiB5ID09PSAwKTtcclxuICAgICAgICByZXR1cm4gb24gPyA8cmVjdCBrZXk9e2l9IHg9e3h9IHk9e3l9IHdpZHRoPVwiMTBcIiBoZWlnaHQ9XCIxMFwiIGZpbGw9XCIjMjUzODJEXCIgLz4gOiBudWxsO1xyXG4gICAgICB9KX1cclxuICAgICAgey8qIGNvcm5lciBtYXJrZXJzICovfVxyXG4gICAgICB7W1swLCAwXSwgWzcwLCAwXSwgWzAsIDcwXV0ubWFwKChbeCwgeV0sIGkpID0+IChcclxuICAgICAgICA8ZyBrZXk9e2l9PlxyXG4gICAgICAgICAgPHJlY3QgeD17eH0geT17eX0gd2lkdGg9XCIzMFwiIGhlaWdodD1cIjMwXCIgZmlsbD1cIm5vbmVcIiBzdHJva2U9XCIjMjUzODJEXCIgc3Ryb2tlV2lkdGg9XCI2XCIgLz5cclxuICAgICAgICAgIDxyZWN0IHg9e3ggKyA4fSB5PXt5ICsgOH0gd2lkdGg9XCIxNFwiIGhlaWdodD1cIjE0XCIgZmlsbD1cIiMyNTM4MkRcIiAvPlxyXG4gICAgICAgIDwvZz5cclxuICAgICAgKSl9XHJcbiAgICA8L3N2Zz5cclxuICAgIDxkaXYgY2xhc3NOYW1lPVwiYWJzb2x1dGUgaW5zZXQteC0zIHRvcC0zIGgtMC41IGJnLWJyYW5kLWZyZXNoIHNoYWRvdy1bMF8wXzEycHhfIzlDQ0I0NV0gYW5pbWF0ZS1zY2FuXCIgLz5cclxuICA8L2Rpdj5cclxuKTtcclxuXHJcbmNvbnN0IGRldGFpbHMgPSBbXHJcbiAgWydPUklHSU4nLCAnTmFzaGlrLCBNYWhhcmFzaHRyYSddLFxyXG4gIFsnU1VQUExJRVInLCAnVmVyaWZpZWQgRlBPJ10sXHJcbiAgWydIQVJWRVNUJywgJzEyIEF1ZyAyMDI2J10sXHJcbiAgWydRVUFMSVRZJywgJ0dyYWRlIEEnXSxcclxuICBbJ1NDT1JFJywgJzkxLzEwMCddLFxyXG4gIFsnREVMSVZFUlknLCAnTmFzaGlrIOKGkiBQdW5lJ10sXHJcbl07XHJcblxyXG5leHBvcnQgY29uc3QgVHJhY2VhYmlsaXR5U2VjdGlvbjogUmVhY3QuRkMgPSAoKSA9PiAoXHJcbiAgPHNlY3Rpb24gY2xhc3NOYW1lPVwicHktMjQgc206cHktMzIgYmctYnJhbmQtZGFyayB0ZXh0LXdoaXRlIHJlbGF0aXZlIG92ZXJmbG93LWhpZGRlblwiPlxyXG4gICAgPGRpdiBjbGFzc05hbWU9XCJhYnNvbHV0ZSBpbnNldC0wIGVkaXRvcmlhbC1ncmlkLWRhcmsgb3BhY2l0eS0yMFwiIC8+XHJcbiAgICA8ZGl2IGNsYXNzTmFtZT1cImFic29sdXRlIC10b3AtMjAgLWxlZnQtMjAgdy05NiBoLTk2IGJnLWJyYW5kLWZyZXNoLzEwIHJvdW5kZWQtZnVsbCBibHVyLTN4bFwiIC8+XHJcbiAgICA8ZGl2IGNsYXNzTmFtZT1cIm1heC13LVsxMzIwcHhdIG14LWF1dG8gcHgtNSBzbTpweC04IHJlbGF0aXZlXCI+XHJcbiAgICAgIDxkaXYgY2xhc3NOYW1lPVwiZ3JpZCBsZzpncmlkLWNvbHMtMiBnYXAtMTIgaXRlbXMtY2VudGVyXCI+XHJcbiAgICAgICAgPFJldmVhbD5cclxuICAgICAgICAgIDxTZWN0aW9uTGFiZWwgbGlnaHQgY2xhc3NOYW1lPVwibWItNFwiPlRyYWNlYWJpbGl0eTwvU2VjdGlvbkxhYmVsPlxyXG4gICAgICAgICAgPGgyIGNsYXNzTmFtZT1cImZvbnQtZGlzcGxheSBmb250LWV4dHJhYm9sZCB0cmFja2luZy10aWdodCB0ZXh0LXdoaXRlIGxlYWRpbmctWzEuMDVdIHRleHQtWzIuNHJlbV0gc206dGV4dC1bMy4yNXJlbV0gbGc6dGV4dC1bMy41cmVtXVwiPlxyXG4gICAgICAgICAgICBLbm93IHdoZXJlIHlvdXIgZm9vZCBjb21lcyBmcm9tLlxyXG4gICAgICAgICAgPC9oMj5cclxuICAgICAgICAgIDxwIGNsYXNzTmFtZT1cIm10LTUgdGV4dC13aGl0ZS83MCB0ZXh0LWJhc2Ugc206dGV4dC1sZyBtYXgtdy1tZCBsZWFkaW5nLXJlbGF4ZWRcIj5cclxuICAgICAgICAgICAgRXZlcnkgS2lzYW5OZXh1cyBiYXRjaCBjYXJyaWVzIGFuIGltbXV0YWJsZSBkaWdpdGFsIHBhc3Nwb3J0IOKAlCBvcmlnaW4sIHF1YWxpdHkgYXNzYXlzIGFuZCBjb2xkLWNoYWluIHRlbGVtZXRyeSwgdmVyaWZpYWJsZSBpbiBzZWNvbmRzLlxyXG4gICAgICAgICAgPC9wPlxyXG4gICAgICAgICAgPExpbmtcclxuICAgICAgICAgICAgdG89XCIvdHJhY2VhYmlsaXR5XCJcclxuICAgICAgICAgICAgY2xhc3NOYW1lPVwibXQtOCBpbmxpbmUtZmxleCBpdGVtcy1jZW50ZXIgZ2FwLTIgcHgtNiBweS0zLjUgcm91bmRlZC1mdWxsIGJnLWJyYW5kLWZyZXNoIHRleHQtYnJhbmQtZGFyayBmb250LXNlbWlib2xkIGhvdmVyOmJnLXdoaXRlIHRyYW5zaXRpb24tYWxsXCJcclxuICAgICAgICAgID5cclxuICAgICAgICAgICAgRXhwbG9yZSBUcmFjZWFiaWxpdHkgPEFycm93VXBSaWdodCBjbGFzc05hbWU9XCJ3LTQgaC00XCIgLz5cclxuICAgICAgICAgIDwvTGluaz5cclxuICAgICAgICA8L1JldmVhbD5cclxuXHJcbiAgICAgICAgPFJldmVhbCBkZWxheT17MC4xNX0+XHJcbiAgICAgICAgICA8ZGl2IGNsYXNzTmFtZT1cImdsYXNzLWRhcmsgcm91bmRlZC1bMnJlbV0gcC03IHNtOnAtMTAgZmxleCBmbGV4LWNvbCBzbTpmbGV4LXJvdyBnYXAtOCBpdGVtcy1jZW50ZXJcIj5cclxuICAgICAgICAgICAgPGRpdiBjbGFzc05hbWU9XCJzaHJpbmstMFwiPlxyXG4gICAgICAgICAgICAgIDxkaXYgY2xhc3NOYW1lPVwidGV4dC1bMTBweF0gZm9udC1tb25vIHVwcGVyY2FzZSB0cmFja2luZy13aWRlciB0ZXh0LWJyYW5kLWZyZXNoIG1iLTNcIj5TY2FuIEJhdGNoPC9kaXY+XHJcbiAgICAgICAgICAgICAgPFFSTW9jayAvPlxyXG4gICAgICAgICAgICA8L2Rpdj5cclxuICAgICAgICAgICAgPGRpdiBjbGFzc05hbWU9XCJmbGV4LTEgdy1mdWxsXCI+XHJcbiAgICAgICAgICAgICAgPGRpdiBjbGFzc05hbWU9XCJpbmxpbmUtZmxleCBpdGVtcy1jZW50ZXIgZ2FwLTIgcHgtMyBweS0xIHJvdW5kZWQtZnVsbCBiZy1icmFuZC1mcmVzaC8xNSB0ZXh0LWJyYW5kLWZyZXNoIHRleHQtWzExcHhdIGZvbnQtbW9ubyBmb250LWJvbGQgbWItNFwiPlxyXG4gICAgICAgICAgICAgICAgPFFyQ29kZSBjbGFzc05hbWU9XCJ3LTMuNSBoLTMuNVwiIC8+IEtOWC1UTVQtMjAyNi0wMDEyNFxyXG4gICAgICAgICAgICAgIDwvZGl2PlxyXG4gICAgICAgICAgICAgIDxkaXYgY2xhc3NOYW1lPVwiZ3JpZCBncmlkLWNvbHMtMiBnYXAteS00IGdhcC14LTRcIj5cclxuICAgICAgICAgICAgICAgIHtkZXRhaWxzLm1hcCgoW2ssIHZdKSA9PiAoXHJcbiAgICAgICAgICAgICAgICAgIDxkaXYga2V5PXtrfT5cclxuICAgICAgICAgICAgICAgICAgICA8ZGl2IGNsYXNzTmFtZT1cInRleHQtWzEwcHhdIGZvbnQtbW9ubyB1cHBlcmNhc2UgdHJhY2tpbmctd2lkZXIgdGV4dC13aGl0ZS80NVwiPntrfTwvZGl2PlxyXG4gICAgICAgICAgICAgICAgICAgIDxkaXYgY2xhc3NOYW1lPVwidGV4dC1zbSBmb250LXNlbWlib2xkIHRleHQtd2hpdGVcIj57dn08L2Rpdj5cclxuICAgICAgICAgICAgICAgICAgPC9kaXY+XHJcbiAgICAgICAgICAgICAgICApKX1cclxuICAgICAgICAgICAgICA8L2Rpdj5cclxuICAgICAgICAgICAgPC9kaXY+XHJcbiAgICAgICAgICA8L2Rpdj5cclxuICAgICAgICA8L1JldmVhbD5cclxuICAgICAgPC9kaXY+XHJcbiAgICA8L2Rpdj5cclxuICA8L3NlY3Rpb24+XHJcbik7XHJcbiJdfQ==

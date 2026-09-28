@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { toast } from './ui';
 import {
   Search, X, CheckCircle, MapPin, Calendar, ShieldCheck,
   ChevronRight, FileText, QrCode, Package, Truck, Sprout,
@@ -26,7 +27,7 @@ const BuyerTraceability: React.FC = () => {
     if (found) {
       setSelectedRecord(found);
     } else if (searchedBatch.trim()) {
-      alert(`Batch ID "${searchedBatch}" not found. Please verify the batch ID and try again.`);
+      toast.error(`Batch ID "${searchedBatch}" not found. Please verify the batch ID and try again.`);
     }
   };
 
@@ -195,7 +196,7 @@ const BuyerTraceability: React.FC = () => {
                 </div>
               </div>
 
-              <button onClick={() => alert(`Downloading traceability certificate for ${selectedRecord.batchId}...`)}
+              <button onClick={() => toast.success(`Downloading traceability certificate for ${selectedRecord.batchId}...`)}
                 className="w-full h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] flex items-center justify-center gap-2">
                 <FileText className="w-4 h-4" /> Download Certificate
               </button>

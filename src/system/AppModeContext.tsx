@@ -11,17 +11,23 @@ interface AppModeContextType {
 }
 
 const AppModeContext = createContext<AppModeContextType>({
-  mode: 'demo',
+  mode: 'live',
   setMode: () => {},
   toggleMode: () => {},
-  isLive: false,
-  isDemo: true,
+  isLive: true,
+  isDemo: false,
 });
 
 export function AppModeProvider({ children }: { children: React.ReactNode }) {
   const [mode, setMode] = useState<AppMode>(() => {
     const stored = localStorage.getItem('kisanexus_mode');
-    return (stored as AppMode) || 'demo';
+    // Default to 'live'. The backend is the source of truth: in demo mode every
+    // mutation (place order, pay, ship) was written to the local Dexie store
+    // only, and the next syncFromBackend() call replaced that table with the
+    // server's rows — so orders looked like they succeeded and then silently
+    // vanished, and never reached the farmer/FPO side at all.
+    // 'demo' stays available as an explicit offline sandbox via the toggle.
+    return stored === 'demo' ? 'demo' : 'live';
   });
 
   useEffect(() => {

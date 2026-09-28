@@ -16,10 +16,26 @@
 import { useMemo } from 'react';
 import { db } from '../../system/store';
 import { useSystem } from '../../system/SystemContext';
+import { getActorIds } from '../../system/session';
 import type { AppNotification, OrderItem } from '../../system/types';
 
-/** Demo buyer account seeded in store.ts. */
+/**
+ * Legacy demo buyer id, seeded in store.ts. Kept only as a fallback for the
+ * pre-sync / offline case — the live backend keys a buyer's rows by the signed-in
+ * user id, so filtering on this constant returns nothing once sync has run.
+ */
 export const BUYER_ID = 'U-B001';
+
+/**
+ * The signed-in buyer's user id.
+ *
+ * `backend-sync` writes synced orders/payments/requirements with
+ * `buyerId = <user id>` (see `buyerKeyForUI`), so every buyer-scoped lookup must
+ * resolve the id from the session rather than assume the seeded demo id.
+ */
+export function currentBuyerId(): string {
+  return getActorIds('BUYER').buyerId || BUYER_ID;
+}
 
 /* ------------------------------ status styling ------------------------------ */
 
@@ -50,16 +66,27 @@ const TRANSIT_STATUSES = new Set(['PROCESSING', 'READY_FOR_PICKUP', 'SHIPPED']);
 
 export interface BuyerOrderRow {
   id: string;
+  /** Human-readable backend reference (KNX-…); falls back to `id`. */
+  orderNumber?: string;
   crop: string;
+  /** Crop variety from the backend's joined Crop row, when present. */
+  variety?: string;
   quantity: number;
   sellerId: string;
   sellerName: string;
   sellerType: 'FARMER' | 'FPO';
   status: string;
+  subtotal?: number;
+  transportCost?: number;
   totalAmount: number;
+  /** Settlement state reported by the backend, kept beside the status. */
+  paymentStatus?: string;
   createdAt: string;
   deliveryLocation: string;
+  /** Buyer's requested delivery date (distinct from the shipment ETA). */
+  deliveryDate?: string;
   eta: string;
+  notes?: string;
 }
 
 export interface SupplierRow {
@@ -162,9 +189,9 @@ export function useBuyerData(): BuyerData {
     const cropOf = (item: OrderItem) =>
       item.cropName ?? produceById.get(item.produceId)?.cropName ?? 'Produce';
 
-    const orders = db.orders.filter((o) => o.buyerId === BUYER_ID);
+    const orders = db.orders.filter((o) => o.buyerId === currentBuyerId());
     const orderIds = new Set(orders.map((o) => o.id));
-    const payments = db.payments.filter((p) => p.buyerId === BUYER_ID);
+    const payments = db.payments.filter((p) => p.buyerId === currentBuyerId());
 
     /* ------------------------------- rows --------------------------------- */
 
@@ -174,15 +201,25 @@ export function useBuyerData(): BuyerData {
       const shipment = db.shipments.find((s) => s.orderId === o.id);
       return {
         id: o.id,
+        orderNumber: o.orderNumber,
         crop: first ? cropOf(first) : 'Produce',
+        // These fields were being discarded at this hop even though the store
+        // now carries them from the backend — which is why the table showed
+        // blank delivery dates and no settlement state.
+        variety: first?.cropVariety,
         quantity: qty,
         sellerId: o.sellerId,
         sellerName: sellerName(o.sellerId, o.sellerType),
         sellerType: o.sellerType,
         status: o.status,
+        subtotal: o.subtotal,
+        transportCost: o.transportCost,
         totalAmount: o.totalAmount,
+        paymentStatus: o.paymentStatus,
         createdAt: o.createdAt,
         deliveryLocation: o.deliveryLocation,
+        deliveryDate: o.deliveryDate,
+        notes: o.notes,
         eta: shipment?.estimatedDelivery ?? o.deliveredAt ?? '',
       };
     });
@@ -333,10 +370,10 @@ export function useBuyerData(): BuyerData {
 
     /* --------------------------- notifications ---------------------------- */
 
-    const notifications = db.notifications.filter((n) => n.userId === BUYER_ID);
+    const notifications = db.notifications.filter((n) => n.userId === currentBuyerId());
 
     return {
-      buyerName: db.users.find((u) => u.id === BUYER_ID)?.name ?? 'Buyer',
+      buyerName: db.users.find((u) => u.id === currentBuyerId())?.name ?? 'Buyer',
       stats,
       trend,
       spendByCrop,
@@ -392,7 +429,7 @@ export function useBuyerSuppliers(): {
   const { version } = useSystem();
 
   return useMemo(() => {
-    const orders = db.orders.filter((o) => o.buyerId === BUYER_ID);
+    const orders = db.orders.filter((o) => o.buyerId === currentBuyerId());
     const traded = new Set(orders.map((o) => o.sellerId));
 
     // Sellers the buyer can actually buy from right now.
@@ -523,6 +560,8 @@ export const ORDER_FLOW = [
 
 export interface OrderDetail {
   id: string;
+  /** Human-readable backend reference (KNX-…); falls back to `id`. */
+  orderNumber?: string;
   crop: string;
   variety: string;
   quantity: number;
@@ -536,10 +575,16 @@ export interface OrderDetail {
   quality: string;
   orderedAt: string;
   deliveryDate: string;
+  /** Shipment ETA from the logistics row; distinct from the promised date. */
+  eta?: string;
   deliveryLocation: string;
   status: string;
   trackingId: string;
   paymentStatus: string;
+  /** Freight charged by the backend on top of the goods subtotal. */
+  transportCost?: number;
+  subtotal?: number;
+  notes?: string;
   timeline: { status: string; timestamp: string; note: string }[];
 }
 
@@ -553,22 +598,33 @@ export function useBuyerOrders(): OrderDetail[] {
   return useMemo(() => {
     const produceById = new Map(db.produce.map((p) => [p.id, p]));
     const paymentsByOrder = new Map(
-      db.payments.filter((p) => p.buyerId === BUYER_ID).map((p) => [p.orderId, p]),
+      db.payments.filter((p) => p.buyerId === currentBuyerId()).map((p) => [p.orderId, p]),
     );
 
     return db.orders
-      .filter((o) => o.buyerId === BUYER_ID)
+      .filter((o) => o.buyerId === currentBuyerId())
       .map((o) => {
         const first = o.items[0];
         const listing = first ? produceById.get(first.produceId) : undefined;
         const shipment = db.shipments.find((s) => s.orderId === o.id);
         const payment = paymentsByOrder.get(o.id);
         const quality = db.quality.find((q) => q.produceId === first?.produceId);
+        // Variety, in priority order: the per-item value the backend stores on
+        // the order line, then the listed produce, then the crop master, then a
+        // recorded quality inspection. It must never fall back to the crop
+        // *name* — that made the column read "TomatoTomato".
+        const crop = first ? db.crops.find((c) => c.id === first.cropId) : undefined;
+        const variety = first?.cropVariety
+          || listing?.variety
+          || crop?.variety
+          || quality?.variety
+          || '';
 
         return {
           id: o.id,
+          orderNumber: o.orderNumber,
           crop: first?.cropName ?? listing?.cropName ?? 'Produce',
-          variety: quality?.variety ?? listing?.cropName ?? '—',
+          variety,
           quantity: o.items.reduce((s, i) => s + (i.quantity ?? 0), 0),
           unit: listing?.unit ?? 'KG',
           pricePerUnit: first?.price ?? listing?.expectedPrice ?? 0,
@@ -579,11 +635,17 @@ export function useBuyerOrders(): OrderDetail[] {
           sellerType: o.sellerType,
           quality: listing?.qualityGrade ?? quality?.grade ?? '—',
           orderedAt: o.createdAt,
-          deliveryDate: shipment?.estimatedDelivery ?? o.deliveredAt ?? '',
+          // The *promised* date comes from the order row; the carrier ETA comes
+          // from the shipment. Keep them separate so the UI can prefer either.
+          deliveryDate: o.deliveryDate ?? shipment?.estimatedDelivery ?? o.deliveredAt ?? '',
+          eta: shipment?.estimatedDelivery ?? '',
           deliveryLocation: o.deliveryLocation,
           status: o.status,
           trackingId: shipment?.id ?? '',
-          paymentStatus: payment?.status ?? 'PENDING',
+          paymentStatus: o.paymentStatus ?? payment?.status ?? 'PENDING',
+          subtotal: o.subtotal,
+          transportCost: o.transportCost,
+          notes: o.notes,
           timeline: db.orderHistory
             .filter((h) => h.orderId === o.id)
             .sort((a, b) => a.timestamp.localeCompare(b.timestamp))
@@ -623,7 +685,7 @@ export function useBuyerPayments(): PaymentRow[] {
     const orderById = new Map(db.orders.map((o) => [o.id, o]));
 
     return db.payments
-      .filter((p) => p.buyerId === BUYER_ID)
+      .filter((p) => p.buyerId === currentBuyerId())
       .map((p) => {
         const order = orderById.get(p.orderId);
         const first = order?.items[0];
@@ -694,7 +756,7 @@ export function useBuyerQuality(): QualityRow[] {
 
   return useMemo(() => {
     const produceById = new Map(db.produce.map((p) => [p.id, p]));
-    const ordered = db.orders.filter((o) => o.buyerId === BUYER_ID);
+    const ordered = db.orders.filter((o) => o.buyerId === currentBuyerId());
     const sellerOf = new Map(ordered.map((o) => [o.items[0]?.produceId, o]));
 
     return db.quality
@@ -755,7 +817,7 @@ export function useBuyerTrace(): TraceRecord[] {
   return useMemo(() => {
     const produceById = new Map(db.produce.map((p) => [p.id, p]));
     const qualityById = new Map(db.quality.map((q) => [q.produceId, q]));
-    const orderIds = new Set(db.orders.filter((o) => o.buyerId === BUYER_ID).map((o) => o.id));
+    const orderIds = new Set(db.orders.filter((o) => o.buyerId === currentBuyerId()).map((o) => o.id));
 
     return db.traceBatches
       .filter((t) => t.orderId && orderIds.has(t.orderId))
@@ -865,7 +927,7 @@ export function useBuyerRequirements(): { rfqs: RfqRow[]; offers: OfferRow[] } {
 
   return useMemo(() => {
     const rfqs: RfqRow[] = db.requirements
-      .filter((r) => r.buyerId === BUYER_ID)
+      .filter((r) => r.buyerId === currentBuyerId())
       .map((r) => ({
         id: r.id,
         crop: r.crop,
@@ -888,7 +950,7 @@ export function useBuyerRequirements(): { rfqs: RfqRow[]; offers: OfferRow[] } {
     // invented: every offer maps to real stock in db.produce.
     const offers: OfferRow[] = [];
     db.requirements
-      .filter((r) => r.buyerId === BUYER_ID && r.status !== 'Closed')
+      .filter((r) => r.buyerId === currentBuyerId() && r.status !== 'Closed')
       .forEach((r) => {
         db.produce
           .filter((p) => p.status === 'ACTIVE' && p.availableQuantity > 0 && p.cropName === r.crop)

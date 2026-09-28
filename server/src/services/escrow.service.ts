@@ -56,8 +56,15 @@ export class EscrowService {
 
   // Hold funds when payment is received (buyer paid via payment gateway)
   async holdFunds(orderId: string, actor: string, gateway?: { provider?: string; reference?: string }) {
-    const escrow = await prisma.escrowTransaction.findUnique({ where: { orderId } });
-    if (!escrow) throw new Error('Escrow not found');
+    // Auto-initiate when the escrow row does not exist yet. The web client
+    // exposes a standalone "fund escrow" action (httpEscrow.holdFunds) that
+    // calls this endpoint directly, without going through
+    // POST /payments/:id/initiate first — requiring a pre-existing row made
+    // that action fail with a confusing 404.
+    let escrow = await prisma.escrowTransaction.findUnique({ where: { orderId } });
+    if (!escrow) {
+      escrow = await this.initiateEscrow(orderId, actor);
+    }
     if (escrow.status !== 'INITIATED') throw new Error(`Cannot hold funds from status: ${escrow.status}`);
 
     const updated = await prisma.escrowTransaction.update({
@@ -77,6 +84,30 @@ export class EscrowService {
 
     // Notify the farmer: "💰 Payment secured"
     const order = await prisma.order.findUnique({ where: { id: orderId }, include: { farmer: true } });
+
+    // Keep the payment ledger in step with the escrow. Payment rows were
+    // previously created only by POST /payments/:id/initiate, so a buyer who
+    // funded through the escrow endpoint left the farmer's payments and
+    // settlements views empty for that order. Upserting here makes the ledger
+    // correct no matter which entry point the client used.
+    if (order) {
+      await prisma.payment.upsert({
+        where: { orderId },
+        create: {
+          orderId,
+          farmerId: order.farmerId,
+          amount: escrow.amount,
+          method: 'UPI',
+          status: 'PROCESSING',
+          transactionId: gateway?.reference ?? `ESCROW-${order.orderNumber}`,
+        },
+        update: {
+          status: 'PROCESSING',
+          transactionId: gateway?.reference ?? undefined,
+        },
+      });
+    }
+
     if (order?.farmer?.userId) {
       await prisma.notification.create({
         data: {
@@ -127,6 +158,10 @@ export class EscrowService {
   async releaseFunds(orderId: string, actor: string) {
     const escrow = await prisma.escrowTransaction.findUnique({ where: { orderId } });
     if (!escrow) throw new Error('Escrow not found');
+    // Idempotent: the buyer's "confirm delivery" already releases the escrow,
+    // so a client that then calls the explicit release action would otherwise
+    // hit a confusing 409. Releasing an already-released escrow is a no-op.
+    if (escrow.status === 'RELEASED') return escrow;
     if (escrow.status !== 'DELIVERY_VERIFIED') throw new Error(`Cannot release funds from status: ${escrow.status}`);
 
     const updated = await prisma.escrowTransaction.update({

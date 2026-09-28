@@ -1,0 +1,509 @@
+export const CROP_PRODUCTS = [
+	{
+		id: "crop-001",
+		name: "Tomato",
+		variety: "Abhinav Hybrid",
+		grade: "Grade A",
+		location: "Nashik, Maharashtra",
+		state: "Maharashtra",
+		district: "Nashik",
+		quantityAvailable: 5e3,
+		minOrderQuantity: 500,
+		pricePerQuintal: 2780,
+		prevPricePerQuintal: 2570,
+		expectedPriceRange: [2650, 2900],
+		harvestDate: "2026-08-22",
+		verified: true,
+		organic: false,
+		sellerType: "Farmer",
+		sellerName: "Rameshwar Patil",
+		sellerRating: 4.9,
+		sellerReviewsCount: 38,
+		fpoAffiliated: "Sahyadri Farmers Producer Co.",
+		imageUrl: "https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=1000&q=80",
+		demandGrowthPercent: 18.4,
+		batchId: "KNX-TMT-2026-00124",
+		description: "Fresh farm-picked red firm tomatoes with superior shelf life and high lycopene content. Harvested at optimal maturity with automated grading.",
+		qualitySpecs: {
+			moisture: "88.5%",
+			foreignMatter: "< 0.5%",
+			shelfLifeDays: 14,
+			colorGrade: "Deep Red 95%"
+		}
+	},
+	{
+		id: "crop-002",
+		name: "Red Onion",
+		variety: "Garwa Lasalgaon",
+		grade: "Grade A+",
+		location: "Lasalgaon, Nashik",
+		state: "Maharashtra",
+		district: "Nashik",
+		quantityAvailable: 18e3,
+		minOrderQuantity: 2e3,
+		pricePerQuintal: 3150,
+		prevPricePerQuintal: 2980,
+		expectedPriceRange: [3050, 3350],
+		harvestDate: "2026-08-18",
+		verified: true,
+		organic: true,
+		sellerType: "FPO",
+		sellerName: "Godavari Agri Producers Co.",
+		sellerRating: 4.8,
+		sellerReviewsCount: 92,
+		imageUrl: "https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?auto=format&fit=crop&w=1000&q=80",
+		demandGrowthPercent: 14.2,
+		batchId: "LSG-ONN-2026-00089",
+		description: "Naturally cured export-quality medium to large red onions with thin neck and high dry matter, stored in climate-controlled solar vented structures.",
+		qualitySpecs: {
+			moisture: "12.0%",
+			foreignMatter: "< 0.2%",
+			shelfLifeDays: 90,
+			colorGrade: "Crimson Red"
+		}
+	},
+	{
+		id: "crop-003",
+		name: "Wheat",
+		variety: "Sharbati Gold",
+		grade: "Grade Premium",
+		location: "Sehore, Madhya Pradesh",
+		state: "Madhya Pradesh",
+		district: "Sehore",
+		quantityAvailable: 25e3,
+		minOrderQuantity: 5e3,
+		pricePerQuintal: 3420,
+		prevPricePerQuintal: 3340,
+		expectedPriceRange: [3350, 3550],
+		harvestDate: "2026-08-10",
+		verified: true,
+		organic: true,
+		sellerType: "Farmer",
+		sellerName: "Digvijay Singh Verma",
+		sellerRating: 5,
+		sellerReviewsCount: 44,
+		fpoAffiliated: "Narmada Valley Krishi Sangh",
+		imageUrl: "https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=1000&q=80",
+		demandGrowthPercent: 9.8,
+		batchId: "MP-WHT-2026-00312",
+		description: "Authentic lustrous golden grain Sharbati wheat grown in black cotton soil without synthetic fertilizers. Rich in dietary fiber and sweet in taste.",
+		qualitySpecs: {
+			moisture: "10.5%",
+			foreignMatter: "< 0.1%",
+			shelfLifeDays: 365,
+			colorGrade: "Lustrous Amber"
+		}
+	},
+	{
+		id: "crop-004",
+		name: "Basmati Rice",
+		variety: "1121 Pusa Super Fine",
+		grade: "Export Grade",
+		location: "Karnal, Haryana",
+		state: "Haryana",
+		district: "Karnal",
+		quantityAvailable: 4e4,
+		minOrderQuantity: 1e4,
+		pricePerQuintal: 5800,
+		prevPricePerQuintal: 5650,
+		expectedPriceRange: [5700, 6100],
+		harvestDate: "2026-07-29",
+		verified: true,
+		organic: false,
+		sellerType: "FPO",
+		sellerName: "Karnal Agri-Tech Producers Union",
+		sellerRating: 4.9,
+		sellerReviewsCount: 115,
+		imageUrl: "https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=1000&q=80",
+		demandGrowthPercent: 22.1,
+		batchId: "HR-RIC-2026-00541",
+		description: "Extra-long slender grain aged Basmati with signature aroma and 2.5x elongation upon cooking. Strict zero-broken grain optical sorting.",
+		qualitySpecs: {
+			moisture: "11.8%",
+			foreignMatter: "< 0.05%",
+			shelfLifeDays: 730,
+			colorGrade: "Creamy Pearl"
+		}
+	},
+	{
+		id: "crop-005",
+		name: "Cotton",
+		variety: "Bt Medium Staple (Shankar-6)",
+		grade: "Grade A",
+		location: "Rajkot, Gujarat",
+		state: "Gujarat",
+		district: "Rajkot",
+		quantityAvailable: 12e3,
+		minOrderQuantity: 3e3,
+		pricePerQuintal: 7200,
+		prevPricePerQuintal: 7050,
+		expectedPriceRange: [7100, 7450],
+		harvestDate: "2026-08-15",
+		verified: true,
+		organic: false,
+		sellerType: "Farmer",
+		sellerName: "Mansukhbhai Patel",
+		sellerRating: 4.7,
+		sellerReviewsCount: 29,
+		fpoAffiliated: "Saurashtra White Gold FPO",
+		imageUrl: "https://images.unsplash.com/photo-1606041008023-472dfb5e530f?auto=format&fit=crop&w=1000&q=80",
+		demandGrowthPercent: 11.5,
+		batchId: "GJ-CTN-2026-00219",
+		description: "High micronaire and tensile strength raw cotton bales, clean picked with low trash content, ready for spinning mills and export aggregators.",
+		qualitySpecs: {
+			moisture: "8.2%",
+			foreignMatter: "< 1.8%",
+			shelfLifeDays: 365,
+			colorGrade: "Bright White"
+		}
+	},
+	{
+		id: "crop-006",
+		name: "Potato",
+		variety: "Kufri Jyoti Processing",
+		grade: "Grade A",
+		location: "Agra, Uttar Pradesh",
+		state: "Uttar Pradesh",
+		district: "Agra",
+		quantityAvailable: 3e4,
+		minOrderQuantity: 4e3,
+		pricePerQuintal: 1850,
+		prevPricePerQuintal: 1720,
+		expectedPriceRange: [1800, 2050],
+		harvestDate: "2026-08-20",
+		verified: true,
+		organic: false,
+		sellerType: "FPO",
+		sellerName: "Brajbhumi Kisan Producer Co.",
+		sellerRating: 4.8,
+		sellerReviewsCount: 67,
+		imageUrl: "https://images.unsplash.com/photo-1518977676601-b53f82aba655?auto=format&fit=crop&w=1000&q=80",
+		demandGrowthPercent: 16.3,
+		batchId: "UP-POT-2026-00478",
+		description: "Smooth-skinned, shallow-eyed oval potatoes with high solids and low reducing sugars. Ideal for chips, wafers, and institutional catering.",
+		qualitySpecs: {
+			moisture: "79.2%",
+			foreignMatter: "< 0.3%",
+			shelfLifeDays: 60,
+			colorGrade: "Pale Yellow"
+		}
+	},
+	{
+		id: "crop-007",
+		name: "Soybean",
+		variety: "JS 335 Non-GMO",
+		grade: "Grade Standard",
+		location: "Indore, Madhya Pradesh",
+		state: "Madhya Pradesh",
+		district: "Indore",
+		quantityAvailable: 15e3,
+		minOrderQuantity: 2500,
+		pricePerQuintal: 4650,
+		prevPricePerQuintal: 4500,
+		expectedPriceRange: [4550, 4850],
+		harvestDate: "2026-08-12",
+		verified: true,
+		organic: true,
+		sellerType: "Farmer",
+		sellerName: "Anand Kulkarni",
+		sellerRating: 4.9,
+		sellerReviewsCount: 31,
+		fpoAffiliated: "Malwa Organic Producer Cluster",
+		imageUrl: "https://images.unsplash.com/photo-1599940824399-b87987ceb72a?auto=format&fit=crop&w=1000&q=80",
+		demandGrowthPercent: 13.7,
+		batchId: "MP-SOY-2026-00192",
+		description: "High oil yield non-GMO yellow soybeans with excellent seed coat integrity and protein content exceeding 40%.",
+		qualitySpecs: {
+			moisture: "9.8%",
+			foreignMatter: "< 0.5%",
+			shelfLifeDays: 365,
+			colorGrade: "Uniform Gold"
+		}
+	},
+	{
+		id: "crop-008",
+		name: "Sugarcane",
+		variety: "Co-0238 Super High Sucrose",
+		grade: "Grade Premium",
+		location: "Kolhapur, Maharashtra",
+		state: "Maharashtra",
+		district: "Kolhapur",
+		quantityAvailable: 6e4,
+		minOrderQuantity: 15e3,
+		pricePerQuintal: 360,
+		prevPricePerQuintal: 345,
+		expectedPriceRange: [350, 380],
+		harvestDate: "2026-08-24",
+		verified: true,
+		organic: false,
+		sellerType: "FPO",
+		sellerName: "Panchganga Sugarcane Growers Association",
+		sellerRating: 4.9,
+		sellerReviewsCount: 84,
+		imageUrl: "https://images.unsplash.com/photo-1597848212624-a19eb35e2651?auto=format&fit=crop&w=1000&q=80",
+		demandGrowthPercent: 8.4,
+		batchId: "MH-SGC-2026-00632",
+		description: "Fresh cut juicy thick canes with brix level > 21.5% and low fiber percentage, straight from river basin alluvial fields.",
+		qualitySpecs: {
+			moisture: "72.0%",
+			foreignMatter: "< 0.1%",
+			shelfLifeDays: 5,
+			colorGrade: "Emerald Green"
+		}
+	}
+];
+export const DEMAND_FORECAST_DATA = [
+	{
+		day: "Day 1",
+		historical: 65,
+		actual: 68,
+		predicted: 68,
+		confidenceUpper: 72,
+		confidenceLower: 64
+	},
+	{
+		day: "Day 3",
+		historical: 67,
+		actual: 70,
+		predicted: 71,
+		confidenceUpper: 75,
+		confidenceLower: 67
+	},
+	{
+		day: "Day 6",
+		historical: 69,
+		actual: 72,
+		predicted: 74,
+		confidenceUpper: 78,
+		confidenceLower: 70
+	},
+	{
+		day: "Day 9",
+		historical: 71,
+		actual: 72,
+		predicted: 79,
+		confidenceUpper: 84,
+		confidenceLower: 74
+	},
+	{
+		day: "Day 12",
+		historical: 70,
+		predicted: 84,
+		confidenceUpper: 89,
+		confidenceLower: 79
+	},
+	{
+		day: "Day 15",
+		historical: 72,
+		predicted: 88,
+		confidenceUpper: 93,
+		confidenceLower: 83
+	},
+	{
+		day: "Day 18",
+		historical: 74,
+		predicted: 91,
+		confidenceUpper: 96,
+		confidenceLower: 86
+	}
+];
+export const PRICE_TREND_DATA = [
+	{
+		month: "Apr",
+		market: 2200,
+		KisanNexus: 2320,
+		premium: 120
+	},
+	{
+		month: "May",
+		market: 2350,
+		KisanNexus: 2480,
+		premium: 130
+	},
+	{
+		month: "Jun",
+		market: 2420,
+		KisanNexus: 2590,
+		premium: 170
+	},
+	{
+		month: "Jul",
+		market: 2510,
+		KisanNexus: 2680,
+		premium: 170
+	},
+	{
+		month: "Aug",
+		market: 2650,
+		KisanNexus: 2780,
+		premium: 130
+	},
+	{
+		month: "Sep (Est)",
+		market: 2720,
+		KisanNexus: 2890,
+		premium: 170
+	}
+];
+export const REGIONAL_DEMAND_HEATMAP = [
+	{
+		region: "Mumbai Metro",
+		crop: "Tomato",
+		index: 94,
+		trend: "+22%",
+		status: "Critical Shortage"
+	},
+	{
+		region: "Pune Industrial",
+		crop: "Onion",
+		index: 88,
+		trend: "+17%",
+		status: "High Demand"
+	},
+	{
+		region: "Delhi NCR",
+		crop: "Basmati Rice",
+		index: 92,
+		trend: "+19%",
+		status: "Export Surge"
+	},
+	{
+		region: "Ahmedabad",
+		crop: "Cotton",
+		index: 85,
+		trend: "+12%",
+		status: "Stable Growth"
+	},
+	{
+		region: "Bengaluru Urban",
+		crop: "Potato",
+		index: 79,
+		trend: "+15%",
+		status: "Processing Demand"
+	}
+];
+export const TRACEABILITY_BATCH_DETAIL = {
+	batchId: "KNX-TMT-2026-00124",
+	productName: "Grade A Red Hybrid Tomatoes",
+	quantity: "5,000 KG",
+	harvestDate: "August 22, 2026 • 06:30 AM IST",
+	origin: "Khed-Nashik Agro Cluster, Maharashtra (18.5204° N, 73.8567° E)",
+	steps: [
+		{
+			id: "01",
+			title: "Farm Origin & Sowing",
+			location: "Plot 4B, Khed Farm, Nashik",
+			date: "May 14, 2026",
+			actor: "Rameshwar Patil (Farmer ID: #FM-7821)",
+			status: "completed",
+			detail: "Soil health verified: pH 6.8, Organic carbon 0.74%. Drip fertigation with bio-pesticide regimen."
+		},
+		{
+			id: "02",
+			title: "Harvest & Sorting",
+			location: "Farm Packhouse, Nashik",
+			date: "Aug 22, 2026 • 07:00 AM",
+			actor: "Field Quality Lead: S. Joshi",
+			status: "completed",
+			detail: "Automated weight grader & optical color scanner passed. 98.4% uniformity index."
+		},
+		{
+			id: "03",
+			title: "FPO Aggregation & Cold Pre-cooling",
+			location: "Sahyadri FPO Packhouse Hub",
+			date: "Aug 22, 2026 • 11:30 AM",
+			actor: "FPO Ops Manager: Amit Deshmukh",
+			status: "completed",
+			detail: "Pre-cooled to 12°C in forced air chamber. Batch barcode generated & smart contract sealed."
+		},
+		{
+			id: "04",
+			title: "Certified Lab Quality Test",
+			location: "NABL Accredited Agri-Testing Lab",
+			date: "Aug 22, 2026 • 04:15 PM",
+			actor: "Chief QA Inspector: Dr. V. Kulkarni",
+			status: "completed",
+			detail: "Zero pesticide residue MRL certificate #Q-9941. Brix sweetness: 5.4, Firmness: 4.8 kg/cm²."
+		},
+		{
+			id: "05",
+			title: "Buyer Matching & Smart Escrow",
+			location: "KisanNexus Trading Engine",
+			date: "Aug 23, 2026 • 09:00 AM",
+			actor: "Direct Procurement: PureBite Foods Ltd.",
+			status: "completed",
+			detail: "Institutional purchase order #PO-8834 locked. Escrow funds secured at ₹2,780/quintal."
+		},
+		{
+			id: "06",
+			title: "Reefer Cold Chain Transit",
+			location: "En-route: Nashik to Mumbai (GPS Tracking: Live)",
+			date: "Aug 23, 2026 • 02:00 PM",
+			actor: "KisanNexus Verified Logistics Partner",
+			status: "in-progress",
+			detail: "Refrigerated container temp maintained at 11.8°C. Real-time IoT temperature telemetry active."
+		}
+	]
+};
+export const TESTIMONIALS = [
+	{
+		quote: "KisanNexus gave us direct access to institutional buyers in Mumbai and Pune without relying on exploitative middlemen. We received ₹2,780/quintal instead of ₹2,200 at the local mandi.",
+		author: "Rameshwar Patil",
+		role: "Tomato Farmer, 14 Acres",
+		location: "Nashik, Maharashtra",
+		metrics: "+26% Realized Revenue",
+		avatar: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=300&q=80"
+	},
+	{
+		quote: "We source over 40 tons of grade A vegetables weekly for our retail chain. KisanNexus provides transparent batch traceability, lab reports, and automated procurement with 99.4% on-time fulfillment.",
+		author: "Sunita Iyer",
+		role: "Head of Agri-Sourcing, FreshRoots Retail",
+		location: "Pune & Bengaluru",
+		metrics: "40+ Tons / Week Sourced",
+		avatar: "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=300&q=80"
+	},
+	{
+		quote: "Managing 1,200+ smallholder farmers across 8 villages was chaotic before. KisanNexus’s FPO dashboard aggregates our crop volume, predicts price peaks, and links us with bulk buyers in minutes.",
+		author: "Anand Deshmukh",
+		role: "Chairman, Sahyadri Agri FPO",
+		location: "Satara, Maharashtra",
+		metrics: "1,248 Farmers Aggregated",
+		avatar: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=300&q=80"
+	}
+];
+export const GOV_RESOURCES = [
+	{
+		id: "gov-1",
+		title: "PM-KISAN Scheme Integration",
+		category: "Direct Income Support",
+		description: "Verify your beneficiary eligibility, linkage with Aadhaar/eKYC, and track upcoming installment disbursements directly in KisanNexus.",
+		actionLabel: "Check Status",
+		link: "https://pmkisan.gov.in"
+	},
+	{
+		id: "gov-2",
+		title: "e-NAM Inter-Mandi Trading",
+		category: "National Market Access",
+		description: "Seamlessly cross-list your KisanNexus verified batches across 1,000+ regulated APMC mandis nationwide for wider price discovery.",
+		actionLabel: "Explore Integration",
+		link: "https://enam.gov.in"
+	},
+	{
+		id: "gov-3",
+		title: "Agri-Infrastructure Fund (AIF)",
+		category: "Cold Storage & Farm Gate Subsidies",
+		description: "Access medium to long-term debt financing with 3% interest subvention for post-harvest management infrastructure and FPO packhouses.",
+		actionLabel: "View Subsidy Guide",
+		link: "#"
+	},
+	{
+		id: "gov-4",
+		title: "Pradhan Mantri Fasal Bima (PMFBY)",
+		category: "Crop Insurance & Climate Risk",
+		description: "Automated satellite weather index tracking and fast-track claim settlement support for drought, unseasonal hail, or excess rain.",
+		actionLabel: "Claim Assistance",
+		link: "#"
+	}
+];
+
+//# sourceMappingURL=data:application/json;base64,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QUFFQSxPQUFPLE1BQU0sZUFBZTtDQUMxQjtFQUNFLE9BQU87RUFDUCxRQUFRO0VBQ1IsTUFBTTtFQUNOLFVBQVU7RUFDVixTQUFTO0VBQ1QsUUFBUTtDQUNWO0NBQ0E7RUFDRSxPQUFPO0VBQ1AsUUFBUTtFQUNSLE1BQU07RUFDTixVQUFVO0VBQ1YsU0FBUztFQUNULFFBQVE7Q0FDVjtDQUNBO0VBQ0UsT0FBTztFQUNQLFFBQVE7RUFDUixNQUFNO0VBQ04sVUFBVTtFQUNWLFNBQVM7RUFDVCxRQUFRO0NBQ1Y7QUFDRjtBQUVBLE9BQU8sTUFBTSxnQkFBZ0I7Q0FDM0I7RUFDRSxJQUFJO0VBQ0osT0FBTztFQUNQLFVBQVU7RUFDVixhQUFhO0VBQ2IsYUFBYTtFQUNiLE1BQU07Q0FDUjtDQUNBO0VBQ0UsSUFBSTtFQUNKLE9BQU87RUFDUCxVQUFVO0VBQ1YsYUFBYTtFQUNiLGFBQWE7RUFDYixNQUFNO0NBQ1I7Q0FDQTtFQUNFLElBQUk7RUFDSixPQUFPO0VBQ1AsVUFBVTtFQUNWLGFBQWE7RUFDYixhQUFhO0VBQ2IsTUFBTTtDQUNSO0NBQ0E7RUFDRSxJQUFJO0VBQ0osT0FBTztFQUNQLFVBQVU7RUFDVixhQUFhO0VBQ2IsYUFBYTtFQUNiLE1BQU07Q0FDUjtBQUNGIiwibmFtZXMiOltdLCJzb3VyY2VzIjpbIm1vY2tEYXRhLnRzIl0sInZlcnNpb24iOjMsInNvdXJjZXNDb250ZW50IjpbImV4cG9ydCBpbnRlcmZhY2UgQ3JvcFByb2R1Y3Qge1xuICBpZDogc3RyaW5nO1xuICBuYW1lOiBzdHJpbmc7XG4gIHZhcmlldHk6IHN0cmluZztcbiAgZ3JhZGU6IHN0cmluZztcbiAgbG9jYXRpb246IHN0cmluZztcbiAgc3RhdGU6IHN0cmluZztcbiAgZGlzdHJpY3Q6IHN0cmluZztcbiAgcXVhbnRpdHlBdmFpbGFibGU6IG51bWJlcjsgLy8gaW4gS0dcbiAgbWluT3JkZXJRdWFudGl0eTogbnVtYmVyOyAvLyBpbiBLR1xuICBwcmljZVBlclF1aW50YWw6IG51bWJlcjsgLy8gaW4gSU5SXG4gIHByZXZQcmljZVBlclF1aW50YWw/OiBudW1iZXI7XG4gIGV4cGVjdGVkUHJpY2VSYW5nZTogW251bWJlciwgbnVtYmVyXTtcbiAgaGFydmVzdERhdGU6IHN0cmluZztcbiAgdmVyaWZpZWQ6IGJvb2xlYW47XG4gIG9yZ2FuaWM6IGJvb2xlYW47XG4gIHNlbGxlclR5cGU6ICdGYXJtZXInIHwgJ0ZQTyc7XG4gIHNlbGxlck5hbWU6IHN0cmluZztcbiAgc2VsbGVyUmF0aW5nOiBudW1iZXI7XG4gIHNlbGxlclJldmlld3NDb3VudDogbnVtYmVyO1xuICBmcG9BZmZpbGlhdGVkPzogc3RyaW5nO1xuICBpbWFnZVVybDogc3RyaW5nO1xuICBkZW1hbmRHcm93dGhQZXJjZW50OiBudW1iZXI7XG4gIGJhdGNoSWQ6IHN0cmluZztcbiAgZGVzY3JpcHRpb246IHN0cmluZztcbiAgcXVhbGl0eVNwZWNzOiB7XG4gICAgbW9pc3R1cmU6IHN0cmluZztcbiAgICBmb3JlaWduTWF0dGVyOiBzdHJpbmc7XG4gICAgc2hlbGZMaWZlRGF5czogbnVtYmVyO1xuICAgIGNvbG9yR3JhZGU6IHN0cmluZztcbiAgfTtcbn1cblxuZXhwb3J0IGNvbnN0IENST1BfUFJPRFVDVFM6IENyb3BQcm9kdWN0W10gPSBbXG4gIHtcbiAgICBpZDogJ2Nyb3AtMDAxJyxcbiAgICBuYW1lOiAnVG9tYXRvJyxcbiAgICB2YXJpZXR5OiAnQWJoaW5hdiBIeWJyaWQnLFxuICAgIGdyYWRlOiAnR3JhZGUgQScsXG4gICAgbG9jYXRpb246ICdOYXNoaWssIE1haGFyYXNodHJhJyxcbiAgICBzdGF0ZTogJ01haGFyYXNodHJhJyxcbiAgICBkaXN0cmljdDogJ05hc2hpaycsXG4gICAgcXVhbnRpdHlBdmFpbGFibGU6IDUwMDAsXG4gICAgbWluT3JkZXJRdWFudGl0eTogNTAwLFxuICAgIHByaWNlUGVyUXVpbnRhbDogMjc4MCxcbiAgICBwcmV2UHJpY2VQZXJRdWludGFsOiAyNTcwLFxuICAgIGV4cGVjdGVkUHJpY2VSYW5nZTogWzI2NTAsIDI5MDBdLFxuICAgIGhhcnZlc3REYXRlOiAnMjAyNi0wOC0yMicsXG4gICAgdmVyaWZpZWQ6IHRydWUsXG4gICAgb3JnYW5pYzogZmFsc2UsXG4gICAgc2VsbGVyVHlwZTogJ0Zhcm1lcicsXG4gICAgc2VsbGVyTmFtZTogJ1JhbWVzaHdhciBQYXRpbCcsXG4gICAgc2VsbGVyUmF0aW5nOiA0LjksXG4gICAgc2VsbGVyUmV2aWV3c0NvdW50OiAzOCxcbiAgICBmcG9BZmZpbGlhdGVkOiAnU2FoeWFkcmkgRmFybWVycyBQcm9kdWNlciBDby4nLFxuICAgIGltYWdlVXJsOiAnaHR0cHM6Ly9pbWFnZXMudW5zcGxhc2guY29tL3Bob3RvLTE1OTI5MjQzNTcyMjgtOTFhNGRhYWRjZmVhP2F1dG89Zm9ybWF0JmZpdD1jcm9wJnc9MTAwMCZxPTgwJyxcbiAgICBkZW1hbmRHcm93dGhQZXJjZW50OiAxOC40LFxuICAgIGJhdGNoSWQ6ICdLTlgtVE1ULTIwMjYtMDAxMjQnLFxuICAgIGRlc2NyaXB0aW9uOiAnRnJlc2ggZmFybS1waWNrZWQgcmVkIGZpcm0gdG9tYXRvZXMgd2l0aCBzdXBlcmlvciBzaGVsZiBsaWZlIGFuZCBoaWdoIGx5Y29wZW5lIGNvbnRlbnQuIEhhcnZlc3RlZCBhdCBvcHRpbWFsIG1hdHVyaXR5IHdpdGggYXV0b21hdGVkIGdyYWRpbmcuJyxcbiAgICBxdWFsaXR5U3BlY3M6IHtcbiAgICAgIG1vaXN0dXJlOiAnODguNSUnLFxuICAgICAgZm9yZWlnbk1hdHRlcjogJzwgMC41JScsXG4gICAgICBzaGVsZkxpZmVEYXlzOiAxNCxcbiAgICAgIGNvbG9yR3JhZGU6ICdEZWVwIFJlZCA5NSUnLFxuICAgIH0sXG4gIH0sXG4gIHtcbiAgICBpZDogJ2Nyb3AtMDAyJyxcbiAgICBuYW1lOiAnUmVkIE9uaW9uJyxcbiAgICB2YXJpZXR5OiAnR2Fyd2EgTGFzYWxnYW9uJyxcbiAgICBncmFkZTogJ0dyYWRlIEErJyxcbiAgICBsb2NhdGlvbjogJ0xhc2FsZ2FvbiwgTmFzaGlrJyxcbiAgICBzdGF0ZTogJ01haGFyYXNodHJhJyxcbiAgICBkaXN0cmljdDogJ05hc2hpaycsXG4gICAgcXVhbnRpdHlBdmFpbGFibGU6IDE4MDAwLFxuICAgIG1pbk9yZGVyUXVhbnRpdHk6IDIwMDAsXG4gICAgcHJpY2VQZXJRdWludGFsOiAzMTUwLFxuICAgIHByZXZQcmljZVBlclF1aW50YWw6IDI5ODAsXG4gICAgZXhwZWN0ZWRQcmljZVJhbmdlOiBbMzA1MCwgMzM1MF0sXG4gICAgaGFydmVzdERhdGU6ICcyMDI2LTA4LTE4JyxcbiAgICB2ZXJpZmllZDogdHJ1ZSxcbiAgICBvcmdhbmljOiB0cnVlLFxuICAgIHNlbGxlclR5cGU6ICdGUE8nLFxuICAgIHNlbGxlck5hbWU6ICdHb2RhdmFyaSBBZ3JpIFByb2R1Y2VycyBDby4nLFxuICAgIHNlbGxlclJhdGluZzogNC44LFxuICAgIHNlbGxlclJldmlld3NDb3VudDogOTIsXG4gICAgaW1hZ2VVcmw6ICdodHRwczovL2ltYWdlcy51bnNwbGFzaC5jb20vcGhvdG8tMTYxODUxMjQ5NjI0OC1hMDdmZTgzYWE4Y2I/YXV0bz1mb3JtYXQmZml0PWNyb3Amdz0xMDAwJnE9ODAnLFxuICAgIGRlbWFuZEdyb3d0aFBlcmNlbnQ6IDE0LjIsXG4gICAgYmF0Y2hJZDogJ0xTRy1PTk4tMjAyNi0wMDA4OScsXG4gICAgZGVzY3JpcHRpb246ICdOYXR1cmFsbHkgY3VyZWQgZXhwb3J0LXF1YWxpdHkgbWVkaXVtIHRvIGxhcmdlIHJlZCBvbmlvbnMgd2l0aCB0aGluIG5lY2sgYW5kIGhpZ2ggZHJ5IG1hdHRlciwgc3RvcmVkIGluIGNsaW1hdGUtY29udHJvbGxlZCBzb2xhciB2ZW50ZWQgc3RydWN0dXJlcy4nLFxuICAgIHF1YWxpdHlTcGVjczoge1xuICAgICAgbW9pc3R1cmU6ICcxMi4wJScsXG4gICAgICBmb3JlaWduTWF0dGVyOiAnPCAwLjIlJyxcbiAgICAgIHNoZWxmTGlmZURheXM6IDkwLFxuICAgICAgY29sb3JHcmFkZTogJ0NyaW1zb24gUmVkJyxcbiAgICB9LFxuICB9LFxuICB7XG4gICAgaWQ6ICdjcm9wLTAwMycsXG4gICAgbmFtZTogJ1doZWF0JyxcbiAgICB2YXJpZXR5OiAnU2hhcmJhdGkgR29sZCcsXG4gICAgZ3JhZGU6ICdHcmFkZSBQcmVtaXVtJyxcbiAgICBsb2NhdGlvbjogJ1NlaG9yZSwgTWFkaHlhIFByYWRlc2gnLFxuICAgIHN0YXRlOiAnTWFkaHlhIFByYWRlc2gnLFxuICAgIGRpc3RyaWN0OiAnU2Vob3JlJyxcbiAgICBxdWFudGl0eUF2YWlsYWJsZTogMjUwMDAsXG4gICAgbWluT3JkZXJRdWFudGl0eTogNTAwMCxcbiAgICBwcmljZVBlclF1aW50YWw6IDM0MjAsXG4gICAgcHJldlByaWNlUGVyUXVpbnRhbDogMzM0MCxcbiAgICBleHBlY3RlZFByaWNlUmFuZ2U6IFszMzUwLCAzNTUwXSxcbiAgICBoYXJ2ZXN0RGF0ZTogJzIwMjYtMDgtMTAnLFxuICAgIHZlcmlmaWVkOiB0cnVlLFxuICAgIG9yZ2FuaWM6IHRydWUsXG4gICAgc2VsbGVyVHlwZTogJ0Zhcm1lcicsXG4gICAgc2VsbGVyTmFtZTogJ0RpZ3ZpamF5IFNpbmdoIFZlcm1hJyxcbiAgICBzZWxsZXJSYXRpbmc6IDUuMCxcbiAgICBzZWxsZXJSZXZpZXdzQ291bnQ6IDQ0LFxuICAgIGZwb0FmZmlsaWF0ZWQ6ICdOYXJtYWRhIFZhbGxleSBLcmlzaGkgU2FuZ2gnLFxuICAgIGltYWdlVXJsOiAnaHR0cHM6Ly9pbWFnZXMudW5zcGxhc2guY29tL3Bob3RvLTE1NzQzMjMzNDc0MDctZjVlMWFkNmQwMjBiP2F1dG89Zm9ybWF0JmZpdD1jcm9wJnc9MTAwMCZxPTgwJyxcbiAgICBkZW1hbmRHcm93dGhQZXJjZW50OiA5LjgsXG4gICAgYmF0Y2hJZDogJ01QLVdIVC0yMDI2LTAwMzEyJyxcbiAgICBkZXNjcmlwdGlvbjogJ0F1dGhlbnRpYyBsdXN0cm91cyBnb2xkZW4gZ3JhaW4gU2hhcmJhdGkgd2hlYXQgZ3Jvd24gaW4gYmxhY2sgY290dG9uIHNvaWwgd2l0aG91dCBzeW50aGV0aWMgZmVydGlsaXplcnMuIFJpY2ggaW4gZGlldGFyeSBmaWJlciBhbmQgc3dlZXQgaW4gdGFzdGUuJyxcbiAgICBxdWFsaXR5U3BlY3M6IHtcbiAgICAgIG1vaXN0dXJlOiAnMTAuNSUnLFxuICAgICAgZm9yZWlnbk1hdHRlcjogJzwgMC4xJScsXG4gICAgICBzaGVsZkxpZmVEYXlzOiAzNjUsXG4gICAgICBjb2xvckdyYWRlOiAnTHVzdHJvdXMgQW1iZXInLFxuICAgIH0sXG4gIH0sXG4gIHtcbiAgICBpZDogJ2Nyb3AtMDA0JyxcbiAgICBuYW1lOiAnQmFzbWF0aSBSaWNlJyxcbiAgICB2YXJpZXR5OiAnMTEyMSBQdXNhIFN1cGVyIEZpbmUnLFxuICAgIGdyYWRlOiAnRXhwb3J0IEdyYWRlJyxcbiAgICBsb2NhdGlvbjogJ0thcm5hbCwgSGFyeWFuYScsXG4gICAgc3RhdGU6ICdIYXJ5YW5hJyxcbiAgICBkaXN0cmljdDogJ0thcm5hbCcsXG4gICAgcXVhbnRpdHlBdmFpbGFibGU6IDQwMDAwLFxuICAgIG1pbk9yZGVyUXVhbnRpdHk6IDEwMDAwLFxuICAgIHByaWNlUGVyUXVpbnRhbDogNTgwMCxcbiAgICBwcmV2UHJpY2VQZXJRdWludGFsOiA1NjUwLFxuICAgIGV4cGVjdGVkUHJpY2VSYW5nZTogWzU3MDAsIDYxMDBdLFxuICAgIGhhcnZlc3REYXRlOiAnMjAyNi0wNy0yOScsXG4gICAgdmVyaWZpZWQ6IHRydWUsXG4gICAgb3JnYW5pYzogZmFsc2UsXG4gICAgc2VsbGVyVHlwZTogJ0ZQTycsXG4gICAgc2VsbGVyTmFtZTogJ0thcm5hbCBBZ3JpLVRlY2ggUHJvZHVjZXJzIFVuaW9uJyxcbiAgICBzZWxsZXJSYXRpbmc6IDQuOSxcbiAgICBzZWxsZXJSZXZpZXdzQ291bnQ6IDExNSxcbiAgICBpbWFnZVVybDogJ2h0dHBzOi8vaW1hZ2VzLnVuc3BsYXNoLmNvbS9waG90by0xNTg2MjAxMzc1NzYxLTgzODY1MDAxZTMxYz9hdXRvPWZvcm1hdCZmaXQ9Y3JvcCZ3PTEwMDAmcT04MCcsXG4gICAgZGVtYW5kR3Jvd3RoUGVyY2VudDogMjIuMSxcbiAgICBiYXRjaElkOiAnSFItUklDLTIwMjYtMDA1NDEnLFxuICAgIGRlc2NyaXB0aW9uOiAnRXh0cmEtbG9uZyBzbGVuZGVyIGdyYWluIGFnZWQgQmFzbWF0aSB3aXRoIHNpZ25hdHVyZSBhcm9tYSBhbmQgMi41eCBlbG9uZ2F0aW9uIHVwb24gY29va2luZy4gU3RyaWN0IHplcm8tYnJva2VuIGdyYWluIG9wdGljYWwgc29ydGluZy4nLFxuICAgIHF1YWxpdHlTcGVjczoge1xuICAgICAgbW9pc3R1cmU6ICcxMS44JScsXG4gICAgICBmb3JlaWduTWF0dGVyOiAnPCAwLjA1JScsXG4gICAgICBzaGVsZkxpZmVEYXlzOiA3MzAsXG4gICAgICBjb2xvckdyYWRlOiAnQ3JlYW15IFBlYXJsJyxcbiAgICB9LFxuICB9LFxuICB7XG4gICAgaWQ6ICdjcm9wLTAwNScsXG4gICAgbmFtZTogJ0NvdHRvbicsXG4gICAgdmFyaWV0eTogJ0J0IE1lZGl1bSBTdGFwbGUgKFNoYW5rYXItNiknLFxuICAgIGdyYWRlOiAnR3JhZGUgQScsXG4gICAgbG9jYXRpb246ICdSYWprb3QsIEd1amFyYXQnLFxuICAgIHN0YXRlOiAnR3VqYXJhdCcsXG4gICAgZGlzdHJpY3Q6ICdSYWprb3QnLFxuICAgIHF1YW50aXR5QXZhaWxhYmxlOiAxMjAwMCxcbiAgICBtaW5PcmRlclF1YW50aXR5OiAzMDAwLFxuICAgIHByaWNlUGVyUXVpbnRhbDogNzIwMCxcbiAgICBwcmV2UHJpY2VQZXJRdWludGFsOiA3MDUwLFxuICAgIGV4cGVjdGVkUHJpY2VSYW5nZTogWzcxMDAsIDc0NTBdLFxuICAgIGhhcnZlc3REYXRlOiAnMjAyNi0wOC0xNScsXG4gICAgdmVyaWZpZWQ6IHRydWUsXG4gICAgb3JnYW5pYzogZmFsc2UsXG4gICAgc2VsbGVyVHlwZTogJ0Zhcm1lcicsXG4gICAgc2VsbGVyTmFtZTogJ01hbnN1a2hiaGFpIFBhdGVsJyxcbiAgICBzZWxsZXJSYXRpbmc6IDQuNyxcbiAgICBzZWxsZXJSZXZpZXdzQ291bnQ6IDI5LFxuICAgIGZwb0FmZmlsaWF0ZWQ6ICdTYXVyYXNodHJhIFdoaXRlIEdvbGQgRlBPJyxcbiAgICBpbWFnZVVybDogJ2h0dHBzOi8vaW1hZ2VzLnVuc3BsYXNoLmNvbS9waG90by0xNjA2MDQxMDA4MDIzLTQ3MmRmYjVlNTMwZj9hdXRvPWZvcm1hdCZmaXQ9Y3JvcCZ3PTEwMDAmcT04MCcsXG4gICAgZGVtYW5kR3Jvd3RoUGVyY2VudDogMTEuNSxcbiAgICBiYXRjaElkOiAnR0otQ1ROLTIwMjYtMDAyMTknLFxuICAgIGRlc2NyaXB0aW9uOiAnSGlnaCBtaWNyb25haXJlIGFuZCB0ZW5zaWxlIHN0cmVuZ3RoIHJhdyBjb3R0b24gYmFsZXMsIGNsZWFuIHBpY2tlZCB3aXRoIGxvdyB0cmFzaCBjb250ZW50LCByZWFkeSBmb3Igc3Bpbm5pbmcgbWlsbHMgYW5kIGV4cG9ydCBhZ2dyZWdhdG9ycy4nLFxuICAgIHF1YWxpdHlTcGVjczoge1xuICAgICAgbW9pc3R1cmU6ICc4LjIlJyxcbiAgICAgIGZvcmVpZ25NYXR0ZXI6ICc8IDEuOCUnLFxuICAgICAgc2hlbGZMaWZlRGF5czogMzY1LFxuICAgICAgY29sb3JHcmFkZTogJ0JyaWdodCBXaGl0ZScsXG4gICAgfSxcbiAgfSxcbiAge1xuICAgIGlkOiAnY3JvcC0wMDYnLFxuICAgIG5hbWU6ICdQb3RhdG8nLFxuICAgIHZhcmlldHk6ICdLdWZyaSBKeW90aSBQcm9jZXNzaW5nJyxcbiAgICBncmFkZTogJ0dyYWRlIEEnLFxuICAgIGxvY2F0aW9uOiAnQWdyYSwgVXR0YXIgUHJhZGVzaCcsXG4gICAgc3RhdGU6ICdVdHRhciBQcmFkZXNoJyxcbiAgICBkaXN0cmljdDogJ0FncmEnLFxuICAgIHF1YW50aXR5QXZhaWxhYmxlOiAzMDAwMCxcbiAgICBtaW5PcmRlclF1YW50aXR5OiA0MDAwLFxuICAgIHByaWNlUGVyUXVpbnRhbDogMTg1MCxcbiAgICBwcmV2UHJpY2VQZXJRdWludGFsOiAxNzIwLFxuICAgIGV4cGVjdGVkUHJpY2VSYW5nZTogWzE4MDAsIDIwNTBdLFxuICAgIGhhcnZlc3REYXRlOiAnMjAyNi0wOC0yMCcsXG4gICAgdmVyaWZpZWQ6IHRydWUsXG4gICAgb3JnYW5pYzogZmFsc2UsXG4gICAgc2VsbGVyVHlwZTogJ0ZQTycsXG4gICAgc2VsbGVyTmFtZTogJ0JyYWpiaHVtaSBLaXNhbiBQcm9kdWNlciBDby4nLFxuICAgIHNlbGxlclJhdGluZzogNC44LFxuICAgIHNlbGxlclJldmlld3NDb3VudDogNjcsXG4gICAgaW1hZ2VVcmw6ICdodHRwczovL2ltYWdlcy51bnNwbGFzaC5jb20vcGhvdG8tMTUxODk3NzY3NjYwMS1iNTNmODJhYmE2NTU/YXV0bz1mb3JtYXQmZml0PWNyb3Amdz0xMDAwJnE9ODAnLFxuICAgIGRlbWFuZEdyb3d0aFBlcmNlbnQ6IDE2LjMsXG4gICAgYmF0Y2hJZDogJ1VQLVBPVC0yMDI2LTAwNDc4JyxcbiAgICBkZXNjcmlwdGlvbjogJ1Ntb290aC1za2lubmVkLCBzaGFsbG93LWV5ZWQgb3ZhbCBwb3RhdG9lcyB3aXRoIGhpZ2ggc29saWRzIGFuZCBsb3cgcmVkdWNpbmcgc3VnYXJzLiBJZGVhbCBmb3IgY2hpcHMsIHdhZmVycywgYW5kIGluc3RpdHV0aW9uYWwgY2F0ZXJpbmcuJyxcbiAgICBxdWFsaXR5U3BlY3M6IHtcbiAgICAgIG1vaXN0dXJlOiAnNzkuMiUnLFxuICAgICAgZm9yZWlnbk1hdHRlcjogJzwgMC4zJScsXG4gICAgICBzaGVsZkxpZmVEYXlzOiA2MCxcbiAgICAgIGNvbG9yR3JhZGU6ICdQYWxlIFllbGxvdycsXG4gICAgfSxcbiAgfSxcbiAge1xuICAgIGlkOiAnY3JvcC0wMDcnLFxuICAgIG5hbWU6ICdTb3liZWFuJyxcbiAgICB2YXJpZXR5OiAnSlMgMzM1IE5vbi1HTU8nLFxuICAgIGdyYWRlOiAnR3JhZGUgU3RhbmRhcmQnLFxuICAgIGxvY2F0aW9uOiAnSW5kb3JlLCBNYWRoeWEgUHJhZGVzaCcsXG4gICAgc3RhdGU6ICdNYWRoeWEgUHJhZGVzaCcsXG4gICAgZGlzdHJpY3Q6ICdJbmRvcmUnLFxuICAgIHF1YW50aXR5QXZhaWxhYmxlOiAxNTAwMCxcbiAgICBtaW5PcmRlclF1YW50aXR5OiAyNTAwLFxuICAgIHByaWNlUGVyUXVpbnRhbDogNDY1MCxcbiAgICBwcmV2UHJpY2VQZXJRdWludGFsOiA0NTAwLFxuICAgIGV4cGVjdGVkUHJpY2VSYW5nZTogWzQ1NTAsIDQ4NTBdLFxuICAgIGhhcnZlc3REYXRlOiAnMjAyNi0wOC0xMicsXG4gICAgdmVyaWZpZWQ6IHRydWUsXG4gICAgb3JnYW5pYzogdHJ1ZSxcbiAgICBzZWxsZXJUeXBlOiAnRmFybWVyJyxcbiAgICBzZWxsZXJOYW1lOiAnQW5hbmQgS3Vsa2FybmknLFxuICAgIHNlbGxlclJhdGluZzogNC45LFxuICAgIHNlbGxlclJldmlld3NDb3VudDogMzEsXG4gICAgZnBvQWZmaWxpYXRlZDogJ01hbHdhIE9yZ2FuaWMgUHJvZHVjZXIgQ2x1c3RlcicsXG4gICAgaW1hZ2VVcmw6ICdodHRwczovL2ltYWdlcy51bnNwbGFzaC5jb20vcGhvdG8tMTU5OTk0MDgyNDM5OS1iODc5ODdjZWI3MmE/YXV0bz1mb3JtYXQmZml0PWNyb3Amdz0xMDAwJnE9ODAnLFxuICAgIGRlbWFuZEdyb3d0aFBlcmNlbnQ6IDEzLjcsXG4gICAgYmF0Y2hJZDogJ01QLVNPWS0yMDI2LTAwMTkyJyxcbiAgICBkZXNjcmlwdGlvbjogJ0hpZ2ggb2lsIHlpZWxkIG5vbi1HTU8geWVsbG93IHNveWJlYW5zIHdpdGggZXhjZWxsZW50IHNlZWQgY29hdCBpbnRlZ3JpdHkgYW5kIHByb3RlaW4gY29udGVudCBleGNlZWRpbmcgNDAlLicsXG4gICAgcXVhbGl0eVNwZWNzOiB7XG4gICAgICBtb2lzdHVyZTogJzkuOCUnLFxuICAgICAgZm9yZWlnbk1hdHRlcjogJzwgMC41JScsXG4gICAgICBzaGVsZkxpZmVEYXlzOiAzNjUsXG4gICAgICBjb2xvckdyYWRlOiAnVW5pZm9ybSBHb2xkJyxcbiAgICB9LFxuICB9LFxuICB7XG4gICAgaWQ6ICdjcm9wLTAwOCcsXG4gICAgbmFtZTogJ1N1Z2FyY2FuZScsXG4gICAgdmFyaWV0eTogJ0NvLTAyMzggU3VwZXIgSGlnaCBTdWNyb3NlJyxcbiAgICBncmFkZTogJ0dyYWRlIFByZW1pdW0nLFxuICAgIGxvY2F0aW9uOiAnS29saGFwdXIsIE1haGFyYXNodHJhJyxcbiAgICBzdGF0ZTogJ01haGFyYXNodHJhJyxcbiAgICBkaXN0cmljdDogJ0tvbGhhcHVyJyxcbiAgICBxdWFudGl0eUF2YWlsYWJsZTogNjAwMDAsXG4gICAgbWluT3JkZXJRdWFudGl0eTogMTUwMDAsXG4gICAgcHJpY2VQZXJRdWludGFsOiAzNjAsIC8vIHBlciBxdWludGFsICjigrkzNjAwL3RvbilcbiAgICBwcmV2UHJpY2VQZXJRdWludGFsOiAzNDUsXG4gICAgZXhwZWN0ZWRQcmljZVJhbmdlOiBbMzUwLCAzODBdLFxuICAgIGhhcnZlc3REYXRlOiAnMjAyNi0wOC0yNCcsXG4gICAgdmVyaWZpZWQ6IHRydWUsXG4gICAgb3JnYW5pYzogZmFsc2UsXG4gICAgc2VsbGVyVHlwZTogJ0ZQTycsXG4gICAgc2VsbGVyTmFtZTogJ1BhbmNoZ2FuZ2EgU3VnYXJjYW5lIEdyb3dlcnMgQXNzb2NpYXRpb24nLFxuICAgIHNlbGxlclJhdGluZzogNC45LFxuICAgIHNlbGxlclJldmlld3NDb3VudDogODQsXG4gICAgaW1hZ2VVcmw6ICdodHRwczovL2ltYWdlcy51bnNwbGFzaC5jb20vcGhvdG8tMTU5Nzg0ODIxMjYyNC1hMTllYjM1ZTI2NTE/YXV0bz1mb3JtYXQmZml0PWNyb3Amdz0xMDAwJnE9ODAnLFxuICAgIGRlbWFuZEdyb3d0aFBlcmNlbnQ6IDguNCxcbiAgICBiYXRjaElkOiAnTUgtU0dDLTIwMjYtMDA2MzInLFxuICAgIGRlc2NyaXB0aW9uOiAnRnJlc2ggY3V0IGp1aWN5IHRoaWNrIGNhbmVzIHdpdGggYnJpeCBsZXZlbCA+IDIxLjUlIGFuZCBsb3cgZmliZXIgcGVyY2VudGFnZSwgc3RyYWlnaHQgZnJvbSByaXZlciBiYXNpbiBhbGx1dmlhbCBmaWVsZHMuJyxcbiAgICBxdWFsaXR5U3BlY3M6IHtcbiAgICAgIG1vaXN0dXJlOiAnNzIuMCUnLFxuICAgICAgZm9yZWlnbk1hdHRlcjogJzwgMC4xJScsXG4gICAgICBzaGVsZkxpZmVEYXlzOiA1LFxuICAgICAgY29sb3JHcmFkZTogJ0VtZXJhbGQgR3JlZW4nLFxuICAgIH0sXG4gIH1cbl07XG5cbmV4cG9ydCBjb25zdCBERU1BTkRfRk9SRUNBU1RfREFUQSA9IFtcbiAgeyBkYXk6ICdEYXkgMScsIGhpc3RvcmljYWw6IDY1LCBhY3R1YWw6IDY4LCBwcmVkaWN0ZWQ6IDY4LCBjb25maWRlbmNlVXBwZXI6IDcyLCBjb25maWRlbmNlTG93ZXI6IDY0IH0sXG4gIHsgZGF5OiAnRGF5IDMnLCBoaXN0b3JpY2FsOiA2NywgYWN0dWFsOiA3MCwgcHJlZGljdGVkOiA3MSwgY29uZmlkZW5jZVVwcGVyOiA3NSwgY29uZmlkZW5jZUxvd2VyOiA2NyB9LFxuICB7IGRheTogJ0RheSA2JywgaGlzdG9yaWNhbDogNjksIGFjdHVhbDogNzIsIHByZWRpY3RlZDogNzQsIGNvbmZpZGVuY2VVcHBlcjogNzgsIGNvbmZpZGVuY2VMb3dlcjogNzAgfSxcbiAgeyBkYXk6ICdEYXkgOScsIGhpc3RvcmljYWw6IDcxLCBhY3R1YWw6IDcyLCBwcmVkaWN0ZWQ6IDc5LCBjb25maWRlbmNlVXBwZXI6IDg0LCBjb25maWRlbmNlTG93ZXI6IDc0IH0sXG4gIHsgZGF5OiAnRGF5IDEyJywgaGlzdG9yaWNhbDogNzAsIHByZWRpY3RlZDogODQsIGNvbmZpZGVuY2VVcHBlcjogODksIGNvbmZpZGVuY2VMb3dlcjogNzkgfSxcbiAgeyBkYXk6ICdEYXkgMTUnLCBoaXN0b3JpY2FsOiA3MiwgcHJlZGljdGVkOiA4OCwgY29uZmlkZW5jZVVwcGVyOiA5MywgY29uZmlkZW5jZUxvd2VyOiA4MyB9LFxuICB7IGRheTogJ0RheSAxOCcsIGhpc3RvcmljYWw6IDc0LCBwcmVkaWN0ZWQ6IDkxLCBjb25maWRlbmNlVXBwZXI6IDk2LCBjb25maWRlbmNlTG93ZXI6IDg2IH0sXG5dO1xuXG5leHBvcnQgY29uc3QgUFJJQ0VfVFJFTkRfREFUQSA9IFtcbiAgeyBtb250aDogJ0FwcicsIG1hcmtldDogMjIwMCwgS2lzYW5OZXh1czogMjMyMCwgcHJlbWl1bTogMTIwIH0sXG4gIHsgbW9udGg6ICdNYXknLCBtYXJrZXQ6IDIzNTAsIEtpc2FuTmV4dXM6IDI0ODAsIHByZW1pdW06IDEzMCB9LFxuICB7IG1vbnRoOiAnSnVuJywgbWFya2V0OiAyNDIwLCBLaXNhbk5leHVzOiAyNTkwLCBwcmVtaXVtOiAxNzAgfSxcbiAgeyBtb250aDogJ0p1bCcsIG1hcmtldDogMjUxMCwgS2lzYW5OZXh1czogMjY4MCwgcHJlbWl1bTogMTcwIH0sXG4gIHsgbW9udGg6ICdBdWcnLCBtYXJrZXQ6IDI2NTAsIEtpc2FuTmV4dXM6IDI3ODAsIHByZW1pdW06IDEzMCB9LFxuICB7IG1vbnRoOiAnU2VwIChFc3QpJywgbWFya2V0OiAyNzIwLCBLaXNhbk5leHVzOiAyODkwLCBwcmVtaXVtOiAxNzAgfSxcbl07XG5cbmV4cG9ydCBjb25zdCBSRUdJT05BTF9ERU1BTkRfSEVBVE1BUCA9IFtcbiAgeyByZWdpb246ICdNdW1iYWkgTWV0cm8nLCBjcm9wOiAnVG9tYXRvJywgaW5kZXg6IDk0LCB0cmVuZDogJysyMiUnLCBzdGF0dXM6ICdDcml0aWNhbCBTaG9ydGFnZScgfSxcbiAgeyByZWdpb246ICdQdW5lIEluZHVzdHJpYWwnLCBjcm9wOiAnT25pb24nLCBpbmRleDogODgsIHRyZW5kOiAnKzE3JScsIHN0YXR1czogJ0hpZ2ggRGVtYW5kJyB9LFxuICB7IHJlZ2lvbjogJ0RlbGhpIE5DUicsIGNyb3A6ICdCYXNtYXRpIFJpY2UnLCBpbmRleDogOTIsIHRyZW5kOiAnKzE5JScsIHN0YXR1czogJ0V4cG9ydCBTdXJnZScgfSxcbiAgeyByZWdpb246ICdBaG1lZGFiYWQnLCBjcm9wOiAnQ290dG9uJywgaW5kZXg6IDg1LCB0cmVuZDogJysxMiUnLCBzdGF0dXM6ICdTdGFibGUgR3Jvd3RoJyB9LFxuICB7IHJlZ2lvbjogJ0JlbmdhbHVydSBVcmJhbicsIGNyb3A6ICdQb3RhdG8nLCBpbmRleDogNzksIHRyZW5kOiAnKzE1JScsIHN0YXR1czogJ1Byb2Nlc3NpbmcgRGVtYW5kJyB9LFxuXTtcblxuZXhwb3J0IGNvbnN0IFRSQUNFQUJJTElUWV9CQVRDSF9ERVRBSUwgPSB7XG4gIGJhdGNoSWQ6ICdLTlgtVE1ULTIwMjYtMDAxMjQnLFxuICBwcm9kdWN0TmFtZTogJ0dyYWRlIEEgUmVkIEh5YnJpZCBUb21hdG9lcycsXG4gIHF1YW50aXR5OiAnNSwwMDAgS0cnLFxuICBoYXJ2ZXN0RGF0ZTogJ0F1Z3VzdCAyMiwgMjAyNiDigKIgMDY6MzAgQU0gSVNUJyxcbiAgb3JpZ2luOiAnS2hlZC1OYXNoaWsgQWdybyBDbHVzdGVyLCBNYWhhcmFzaHRyYSAoMTguNTIwNMKwIE4sIDczLjg1NjfCsCBFKScsXG4gIHN0ZXBzOiBbXG4gICAge1xuICAgICAgaWQ6ICcwMScsXG4gICAgICB0aXRsZTogJ0Zhcm0gT3JpZ2luICYgU293aW5nJyxcbiAgICAgIGxvY2F0aW9uOiAnUGxvdCA0QiwgS2hlZCBGYXJtLCBOYXNoaWsnLFxuICAgICAgZGF0ZTogJ01heSAxNCwgMjAyNicsXG4gICAgICBhY3RvcjogJ1JhbWVzaHdhciBQYXRpbCAoRmFybWVyIElEOiAjRk0tNzgyMSknLFxuICAgICAgc3RhdHVzOiAnY29tcGxldGVkJyxcbiAgICAgIGRldGFpbDogJ1NvaWwgaGVhbHRoIHZlcmlmaWVkOiBwSCA2LjgsIE9yZ2FuaWMgY2FyYm9uIDAuNzQlLiBEcmlwIGZlcnRpZ2F0aW9uIHdpdGggYmlvLXBlc3RpY2lkZSByZWdpbWVuLicsXG4gICAgfSxcbiAgICB7XG4gICAgICBpZDogJzAyJyxcbiAgICAgIHRpdGxlOiAnSGFydmVzdCAmIFNvcnRpbmcnLFxuICAgICAgbG9jYXRpb246ICdGYXJtIFBhY2tob3VzZSwgTmFzaGlrJyxcbiAgICAgIGRhdGU6ICdBdWcgMjIsIDIwMjYg4oCiIDA3OjAwIEFNJyxcbiAgICAgIGFjdG9yOiAnRmllbGQgUXVhbGl0eSBMZWFkOiBTLiBKb3NoaScsXG4gICAgICBzdGF0dXM6ICdjb21wbGV0ZWQnLFxuICAgICAgZGV0YWlsOiAnQXV0b21hdGVkIHdlaWdodCBncmFkZXIgJiBvcHRpY2FsIGNvbG9yIHNjYW5uZXIgcGFzc2VkLiA5OC40JSB1bmlmb3JtaXR5IGluZGV4LicsXG4gICAgfSxcbiAgICB7XG4gICAgICBpZDogJzAzJyxcbiAgICAgIHRpdGxlOiAnRlBPIEFnZ3JlZ2F0aW9uICYgQ29sZCBQcmUtY29vbGluZycsXG4gICAgICBsb2NhdGlvbjogJ1NhaHlhZHJpIEZQTyBQYWNraG91c2UgSHViJyxcbiAgICAgIGRhdGU6ICdBdWcgMjIsIDIwMjYg4oCiIDExOjMwIEFNJyxcbiAgICAgIGFjdG9yOiAnRlBPIE9wcyBNYW5hZ2VyOiBBbWl0IERlc2htdWtoJyxcbiAgICAgIHN0YXR1czogJ2NvbXBsZXRlZCcsXG4gICAgICBkZXRhaWw6ICdQcmUtY29vbGVkIHRvIDEywrBDIGluIGZvcmNlZCBhaXIgY2hhbWJlci4gQmF0Y2ggYmFyY29kZSBnZW5lcmF0ZWQgJiBzbWFydCBjb250cmFjdCBzZWFsZWQuJyxcbiAgICB9LFxuICAgIHtcbiAgICAgIGlkOiAnMDQnLFxuICAgICAgdGl0bGU6ICdDZXJ0aWZpZWQgTGFiIFF1YWxpdHkgVGVzdCcsXG4gICAgICBsb2NhdGlvbjogJ05BQkwgQWNjcmVkaXRlZCBBZ3JpLVRlc3RpbmcgTGFiJyxcbiAgICAgIGRhdGU6ICdBdWcgMjIsIDIwMjYg4oCiIDA0OjE1IFBNJyxcbiAgICAgIGFjdG9yOiAnQ2hpZWYgUUEgSW5zcGVjdG9yOiBEci4gVi4gS3Vsa2FybmknLFxuICAgICAgc3RhdHVzOiAnY29tcGxldGVkJyxcbiAgICAgIGRldGFpbDogJ1plcm8gcGVzdGljaWRlIHJlc2lkdWUgTVJMIGNlcnRpZmljYXRlICNRLTk5NDEuIEJyaXggc3dlZXRuZXNzOiA1LjQsIEZpcm1uZXNzOiA0Ljgga2cvY23Csi4nLFxuICAgIH0sXG4gICAge1xuICAgICAgaWQ6ICcwNScsXG4gICAgICB0aXRsZTogJ0J1eWVyIE1hdGNoaW5nICYgU21hcnQgRXNjcm93JyxcbiAgICAgIGxvY2F0aW9uOiAnS2lzYW5OZXh1cyBUcmFkaW5nIEVuZ2luZScsXG4gICAgICBkYXRlOiAnQXVnIDIzLCAyMDI2IOKAoiAwOTowMCBBTScsXG4gICAgICBhY3RvcjogJ0RpcmVjdCBQcm9jdXJlbWVudDogUHVyZUJpdGUgRm9vZHMgTHRkLicsXG4gICAgICBzdGF0dXM6ICdjb21wbGV0ZWQnLFxuICAgICAgZGV0YWlsOiAnSW5zdGl0dXRpb25hbCBwdXJjaGFzZSBvcmRlciAjUE8tODgzNCBsb2NrZWQuIEVzY3JvdyBmdW5kcyBzZWN1cmVkIGF0IOKCuTIsNzgwL3F1aW50YWwuJyxcbiAgICB9LFxuICAgIHtcbiAgICAgIGlkOiAnMDYnLFxuICAgICAgdGl0bGU6ICdSZWVmZXIgQ29sZCBDaGFpbiBUcmFuc2l0JyxcbiAgICAgIGxvY2F0aW9uOiAnRW4tcm91dGU6IE5hc2hpayB0byBNdW1iYWkgKEdQUyBUcmFja2luZzogTGl2ZSknLFxuICAgICAgZGF0ZTogJ0F1ZyAyMywgMjAyNiDigKIgMDI6MDAgUE0nLFxuICAgICAgYWN0b3I6ICdLaXNhbk5leHVzIFZlcmlmaWVkIExvZ2lzdGljcyBQYXJ0bmVyJyxcbiAgICAgIHN0YXR1czogJ2luLXByb2dyZXNzJyxcbiAgICAgIGRldGFpbDogJ1JlZnJpZ2VyYXRlZCBjb250YWluZXIgdGVtcCBtYWludGFpbmVkIGF0IDExLjjCsEMuIFJlYWwtdGltZSBJb1QgdGVtcGVyYXR1cmUgdGVsZW1ldHJ5IGFjdGl2ZS4nLFxuICAgIH1cbiAgXVxufTtcblxuZXhwb3J0IGNvbnN0IFRFU1RJTU9OSUFMUyA9IFtcbiAge1xuICAgIHF1b3RlOiBcIktpc2FuTmV4dXMgZ2F2ZSB1cyBkaXJlY3QgYWNjZXNzIHRvIGluc3RpdHV0aW9uYWwgYnV5ZXJzIGluIE11bWJhaSBhbmQgUHVuZSB3aXRob3V0IHJlbHlpbmcgb24gZXhwbG9pdGF0aXZlIG1pZGRsZW1lbi4gV2UgcmVjZWl2ZWQg4oK5Miw3ODAvcXVpbnRhbCBpbnN0ZWFkIG9mIOKCuTIsMjAwIGF0IHRoZSBsb2NhbCBtYW5kaS5cIixcbiAgICBhdXRob3I6IFwiUmFtZXNod2FyIFBhdGlsXCIsXG4gICAgcm9sZTogXCJUb21hdG8gRmFybWVyLCAxNCBBY3Jlc1wiLFxuICAgIGxvY2F0aW9uOiBcIk5hc2hpaywgTWFoYXJhc2h0cmFcIixcbiAgICBtZXRyaWNzOiBcIisyNiUgUmVhbGl6ZWQgUmV2ZW51ZVwiLFxuICAgIGF2YXRhcjogXCJodHRwczovL2ltYWdlcy51bnNwbGFzaC5jb20vcGhvdG8tMTUwNzAwMzIxMTE2OS0wYTFkZDcyMjhmMmQ/YXV0bz1mb3JtYXQmZml0PWNyb3Amdz0zMDAmcT04MFwiLFxuICB9LFxuICB7XG4gICAgcXVvdGU6IFwiV2Ugc291cmNlIG92ZXIgNDAgdG9ucyBvZiBncmFkZSBBIHZlZ2V0YWJsZXMgd2Vla2x5IGZvciBvdXIgcmV0YWlsIGNoYWluLiBLaXNhbk5leHVzIHByb3ZpZGVzIHRyYW5zcGFyZW50IGJhdGNoIHRyYWNlYWJpbGl0eSwgbGFiIHJlcG9ydHMsIGFuZCBhdXRvbWF0ZWQgcHJvY3VyZW1lbnQgd2l0aCA5OS40JSBvbi10aW1lIGZ1bGZpbGxtZW50LlwiLFxuICAgIGF1dGhvcjogXCJTdW5pdGEgSXllclwiLFxuICAgIHJvbGU6IFwiSGVhZCBvZiBBZ3JpLVNvdXJjaW5nLCBGcmVzaFJvb3RzIFJldGFpbFwiLFxuICAgIGxvY2F0aW9uOiBcIlB1bmUgJiBCZW5nYWx1cnVcIixcbiAgICBtZXRyaWNzOiBcIjQwKyBUb25zIC8gV2VlayBTb3VyY2VkXCIsXG4gICAgYXZhdGFyOiBcImh0dHBzOi8vaW1hZ2VzLnVuc3BsYXNoLmNvbS9waG90by0xNTczNDk2MzU5MTQyLWI4ZDg3NzM0YTVhMj9hdXRvPWZvcm1hdCZmaXQ9Y3JvcCZ3PTMwMCZxPTgwXCIsXG4gIH0sXG4gIHtcbiAgICBxdW90ZTogXCJNYW5hZ2luZyAxLDIwMCsgc21hbGxob2xkZXIgZmFybWVycyBhY3Jvc3MgOCB2aWxsYWdlcyB3YXMgY2hhb3RpYyBiZWZvcmUuIEtpc2FuTmV4dXPigJlzIEZQTyBkYXNoYm9hcmQgYWdncmVnYXRlcyBvdXIgY3JvcCB2b2x1bWUsIHByZWRpY3RzIHByaWNlIHBlYWtzLCBhbmQgbGlua3MgdXMgd2l0aCBidWxrIGJ1eWVycyBpbiBtaW51dGVzLlwiLFxuICAgIGF1dGhvcjogXCJBbmFuZCBEZXNobXVraFwiLFxuICAgIHJvbGU6IFwiQ2hhaXJtYW4sIFNhaHlhZHJpIEFncmkgRlBPXCIsXG4gICAgbG9jYXRpb246IFwiU2F0YXJhLCBNYWhhcmFzaHRyYVwiLFxuICAgIG1ldHJpY3M6IFwiMSwyNDggRmFybWVycyBBZ2dyZWdhdGVkXCIsXG4gICAgYXZhdGFyOiBcImh0dHBzOi8vaW1hZ2VzLnVuc3BsYXNoLmNvbS9waG90by0xNTAwNjQ4NzY3NzkxLTAwZGNjOTk0YTQzZT9hdXRvPWZvcm1hdCZmaXQ9Y3JvcCZ3PTMwMCZxPTgwXCIsXG4gIH0sXG5dO1xuXG5leHBvcnQgY29uc3QgR09WX1JFU09VUkNFUyA9IFtcbiAge1xuICAgIGlkOiAnZ292LTEnLFxuICAgIHRpdGxlOiAnUE0tS0lTQU4gU2NoZW1lIEludGVncmF0aW9uJyxcbiAgICBjYXRlZ29yeTogJ0RpcmVjdCBJbmNvbWUgU3VwcG9ydCcsXG4gICAgZGVzY3JpcHRpb246ICdWZXJpZnkgeW91ciBiZW5lZmljaWFyeSBlbGlnaWJpbGl0eSwgbGlua2FnZSB3aXRoIEFhZGhhYXIvZUtZQywgYW5kIHRyYWNrIHVwY29taW5nIGluc3RhbGxtZW50IGRpc2J1cnNlbWVudHMgZGlyZWN0bHkgaW4gS2lzYW5OZXh1cy4nLFxuICAgIGFjdGlvbkxhYmVsOiAnQ2hlY2sgU3RhdHVzJyxcbiAgICBsaW5rOiAnaHR0cHM6Ly9wbWtpc2FuLmdvdi5pbicsXG4gIH0sXG4gIHtcbiAgICBpZDogJ2dvdi0yJyxcbiAgICB0aXRsZTogJ2UtTkFNIEludGVyLU1hbmRpIFRyYWRpbmcnLFxuICAgIGNhdGVnb3J5OiAnTmF0aW9uYWwgTWFya2V0IEFjY2VzcycsXG4gICAgZGVzY3JpcHRpb246ICdTZWFtbGVzc2x5IGNyb3NzLWxpc3QgeW91ciBLaXNhbk5leHVzIHZlcmlmaWVkIGJhdGNoZXMgYWNyb3NzIDEsMDAwKyByZWd1bGF0ZWQgQVBNQyBtYW5kaXMgbmF0aW9ud2lkZSBmb3Igd2lkZXIgcHJpY2UgZGlzY292ZXJ5LicsXG4gICAgYWN0aW9uTGFiZWw6ICdFeHBsb3JlIEludGVncmF0aW9uJyxcbiAgICBsaW5rOiAnaHR0cHM6Ly9lbmFtLmdvdi5pbicsXG4gIH0sXG4gIHtcbiAgICBpZDogJ2dvdi0zJyxcbiAgICB0aXRsZTogJ0FncmktSW5mcmFzdHJ1Y3R1cmUgRnVuZCAoQUlGKScsXG4gICAgY2F0ZWdvcnk6ICdDb2xkIFN0b3JhZ2UgJiBGYXJtIEdhdGUgU3Vic2lkaWVzJyxcbiAgICBkZXNjcmlwdGlvbjogJ0FjY2VzcyBtZWRpdW0gdG8gbG9uZy10ZXJtIGRlYnQgZmluYW5jaW5nIHdpdGggMyUgaW50ZXJlc3Qgc3VidmVudGlvbiBmb3IgcG9zdC1oYXJ2ZXN0IG1hbmFnZW1lbnQgaW5mcmFzdHJ1Y3R1cmUgYW5kIEZQTyBwYWNraG91c2VzLicsXG4gICAgYWN0aW9uTGFiZWw6ICdWaWV3IFN1YnNpZHkgR3VpZGUnLFxuICAgIGxpbms6ICcjJyxcbiAgfSxcbiAge1xuICAgIGlkOiAnZ292LTQnLFxuICAgIHRpdGxlOiAnUHJhZGhhbiBNYW50cmkgRmFzYWwgQmltYSAoUE1GQlkpJyxcbiAgICBjYXRlZ29yeTogJ0Nyb3AgSW5zdXJhbmNlICYgQ2xpbWF0ZSBSaXNrJyxcbiAgICBkZXNjcmlwdGlvbjogJ0F1dG9tYXRlZCBzYXRlbGxpdGUgd2VhdGhlciBpbmRleCB0cmFja2luZyBhbmQgZmFzdC10cmFjayBjbGFpbSBzZXR0bGVtZW50IHN1cHBvcnQgZm9yIGRyb3VnaHQsIHVuc2Vhc29uYWwgaGFpbCwgb3IgZXhjZXNzIHJhaW4uJyxcbiAgICBhY3Rpb25MYWJlbDogJ0NsYWltIEFzc2lzdGFuY2UnLFxuICAgIGxpbms6ICcjJyxcbiAgfVxuXTtcbiJdfQ==

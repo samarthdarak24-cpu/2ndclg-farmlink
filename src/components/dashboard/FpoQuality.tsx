@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
+import { toast } from './ui';
 import {
   Upload, Camera, CheckCircle, XCircle, AlertTriangle, Award,
   FileText, Download, Eye, ChevronRight, X, ShieldCheck,
   RefreshCw, Clock,
 } from 'lucide-react';
 import { useFpoQuality, type QualityScanRow } from './fpoLive';
+import { CheckAllBar, CheckAllStatus, Checkbox, useSelection } from '../selection';
 
 const GRADE_CONFIG: Record<string, { color: string; bg: string; ring: string }> = {
   'A+': { color: 'text-emerald-700', bg: 'bg-emerald-50 border-emerald-200', ring: 'ring-emerald-500' },
@@ -33,6 +35,27 @@ const FpoQuality: React.FC = () => {
 
   const verifiedScans = scans.filter(s => s.status === 'Verified');
   const pendingScans = scans.filter(s => s.status === 'Pending');
+
+  // Check-all selection over the scan log. Every scan is selectable: bulk
+  // actions here are report export and re-verification, so a whole-audit-trail
+  // selection is the normal case rather than an edge one.
+  const scanIds = useMemo(() => scans.map((s) => s.id), [scans]);
+  const {
+    selected: selectedIds,
+    selectedSet,
+    summary,
+    toggle: toggleOne,
+    toggleAll,
+    clear: clearSelection,
+    invert: invertSelection,
+  } = useSelection({ ids: scanIds });
+
+  const handleRowCheck = useCallback(
+    (id: string, next: boolean) => {
+      if (next !== selectedSet.has(id)) toggleOne(id);
+    },
+    [selectedSet, toggleOne],
+  );
 
   return (
     <div className="space-y-6">
@@ -63,7 +86,7 @@ const FpoQuality: React.FC = () => {
         </div>
         <div className="bg-white rounded-xl p-4 border border-border/70 shadow-card">
           <div className="text-xs text-foreground-secondary mb-1">Avg Score</div>
-          <div className="text-xl font-bold text-foreground">{Math.round(scans.reduce((s, q) => s + q.score, 0) / scans.length)}</div>
+          <div className="text-xl font-bold text-foreground">{scans.length ? Math.round(scans.reduce((s, q) => s + q.score, 0) / scans.length) : '--'}</div>
         </div>
       </div>
 
@@ -87,7 +110,7 @@ const FpoQuality: React.FC = () => {
               </div>
               <div className="flex justify-center gap-2 mt-2">
                 <button onClick={() => setScanComplete(false)} className="px-4 py-2 rounded-lg border border-border text-sm font-medium text-foreground hover:border-brand-fresh">Scan Another</button>
-                <button onClick={() => { alert('Certificate generated!'); setScanComplete(false); }} className="px-4 py-2 rounded-lg bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary">Generate Certificate</button>
+                <button onClick={() => { toast.success('Certificate generated!'); setScanComplete(false); }} className="px-4 py-2 rounded-lg bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary">Generate Certificate</button>
               </div>
             </div>
           ) : (
@@ -124,11 +147,38 @@ const FpoQuality: React.FC = () => {
         ))}
       </div>
 
+      {/* Check-all selection state: raw tri-state, counts and live ids, so the
+          behaviour can be verified on screen without opening devtools. */}
+      <CheckAllStatus
+        summary={summary}
+        selectedIds={selectedIds}
+        idPrefix="fpo-quality-check-all"
+        testId="fpo-quality-check-all-status"
+      />
+
+      <CheckAllBar
+        summary={summary}
+        noun="scan"
+        onClear={clearSelection}
+        onInvert={invertSelection}
+        idPrefix="fpo-quality-check-all"
+        testId="fpo-quality-check-all-bar"
+        actions={
+          <button
+            onClick={() => { toast.success(`Exporting ${summary.count} quality report(s)`); clearSelection(); }}
+            className="h-8 rounded-lg bg-brand-deep px-3 text-xs font-medium text-white hover:bg-brand-primary"
+            data-testid="fpo-quality-bulk-export"
+          >
+            Export reports
+          </button>
+        }
+      />
+
       {/* Quality History Table */}
       <div className="bg-white rounded-2xl border border-border/70 shadow-card overflow-hidden">
         <div className="p-5 border-b border-border flex justify-between items-center">
           <h3 className="font-bold text-foreground">Verification History</h3>
-          <button onClick={() => alert('Exporting quality report...')} className="text-xs text-brand-deep font-medium hover:underline flex items-center gap-1">
+          <button onClick={() => toast.success('Exporting quality report...')} className="text-xs text-brand-deep font-medium hover:underline flex items-center gap-1">
             <Download className="w-3 h-3" /> Export Report
           </button>
         </div>
@@ -136,6 +186,15 @@ const FpoQuality: React.FC = () => {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-background-secondary text-foreground-secondary text-xs uppercase tracking-wider border-b border-border/60">
+                <th className="p-4 font-medium whitespace-nowrap w-10">
+                  <Checkbox
+                    checked={summary.all}
+                    indeterminate={summary.some}
+                    onChange={toggleAll}
+                    label={`Select all ${scans.length} scans`}
+                    testId="fpo-quality-head-checkbox"
+                  />
+                </th>
                 <th className="p-4 font-medium whitespace-nowrap">Scan ID</th>
                 <th className="p-4 font-medium whitespace-nowrap">Crop</th>
                 <th className="p-4 font-medium whitespace-nowrap">Batch</th>
@@ -147,8 +206,26 @@ const FpoQuality: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-border/60 text-foreground-secondary">
-              {scans.map((scan) => (
-                <tr key={scan.id} className="hover:bg-background-secondary/50 transition-colors">
+              {scans.length === 0 ? (
+                <tr><td colSpan={9} className="p-8 text-center text-sm">No scans recorded yet.</td></tr>
+              ) : scans.map((scan) => {
+                const checked = selectedSet.has(scan.id);
+                return (
+                <tr
+                  key={scan.id}
+                  className={`transition-colors ${checked ? 'bg-brand-subtle/70' : 'hover:bg-background-secondary/50'}`}
+                  data-testid="fpo-quality-row"
+                  data-row-id={scan.id}
+                  data-checked={checked ? 'true' : 'false'}
+                >
+                  <td className="p-4 w-10">
+                    <Checkbox
+                      checked={checked}
+                      onChange={(next) => handleRowCheck(scan.id, next)}
+                      label={`Select scan ${scan.id}`}
+                      testId={`fpo-quality-check-${scan.id}`}
+                    />
+                  </td>
                   <td className="p-4 font-medium text-foreground whitespace-nowrap">{scan.id}</td>
                   <td className="p-4 whitespace-nowrap text-sm">{scan.crop}</td>
                   <td className="p-4 whitespace-nowrap text-sm">{scan.batchNo}</td>
@@ -177,7 +254,8 @@ const FpoQuality: React.FC = () => {
                     </button>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -248,7 +326,7 @@ const FpoQuality: React.FC = () => {
               )}
 
               <div className="flex gap-2">
-                <button onClick={() => { alert('Downloading certificate...'); setSelectedScan(null); }} className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground hover:border-brand-fresh flex items-center justify-center gap-2">
+                <button onClick={() => { toast.success('Downloading certificate...'); setSelectedScan(null); }} className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground hover:border-brand-fresh flex items-center justify-center gap-2">
                   <Download className="w-4 h-4" /> Download Certificate
                 </button>
                 <button onClick={() => setSelectedScan(null)} className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary">Close</button>

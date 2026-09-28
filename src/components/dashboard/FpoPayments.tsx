@@ -1,4 +1,5 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
+import { toast } from './ui';
 import {
   Search, Filter, Download, IndianRupee, TrendingUp, TrendingDown,
   ArrowUpRight, ArrowDownRight, CheckCircle, Clock, AlertCircle,
@@ -10,6 +11,7 @@ import {
 } from 'recharts';
 import { useFpoPayments, useFpoRevenueTrend, type FpoPaymentRow } from './fpoLive';
 import { httpEscrow } from '../../system/http';
+import { CheckAllBar, CheckAllStatus, Checkbox, useSelection } from '../selection';
 
 type PaymentTab = 'All' | 'Receivable' | 'Received' | 'Farmer Settlements' | 'Platform Fees';
 
@@ -18,6 +20,8 @@ const FpoPayments: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPayment, setSelectedPayment] = useState<FpoPaymentRow | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [disputeTarget, setDisputeTarget] = useState<FpoPaymentRow | null>(null);
+  const [disputeReason, setDisputeReason] = useState('');
 
   // Receivables, settlements and fees all derive from the shared store, so this
   // ledger is the buyer's payment list seen from the seller's side.
@@ -42,6 +46,29 @@ const FpoPayments: React.FC = () => {
     return result;
   }, [payments, activeTab, searchQuery]);
 
+  const filteredIds = useMemo(() => filteredPayments.map((p) => p.id), [filteredPayments]);
+  const allPaymentIds = useMemo(() => payments.map((p) => p.id), [payments]);
+  const {
+    selected: selectedIds,
+    selectedSet,
+    summary,
+    toggle: toggleOne,
+    toggleAll,
+    clear: clearSelection,
+    invert: invertSelection,
+  } = useSelection({ ids: filteredIds, allIds: allPaymentIds });
+
+  // `useSelection` is owned by this screen, so clearing it also resets the
+  // header checkbox and counter in one step.
+  const clearAfterBulk = useCallback(() => clearSelection(), [clearSelection]);
+
+  const handleRowCheck = useCallback(
+    (id: string, next: boolean) => {
+      if (next !== selectedSet.has(id)) toggleOne(id);
+    },
+    [selectedSet, toggleOne],
+  );
+
   const stats = useMemo(() => ({
     totalReceivable: payments.filter(p => p.type === 'receivable').reduce((s, p) => s + p.amount, 0),
     totalReceived: payments.filter(p => p.type === 'received').reduce((s, p) => s + p.amount, 0),
@@ -64,32 +91,39 @@ const FpoPayments: React.FC = () => {
       if (res.success) {
         setSelectedPayment(null);
       } else {
-        alert(res.message || 'Failed to release escrow');
+        toast.success(res.message || 'Failed to release escrow');
       }
     } catch {
-      alert('Failed to release escrow');
+      toast.error('Failed to release escrow');
     } finally {
       setActionLoading(null);
     }
   };
 
-  const handleDispute = async (payment: FpoPaymentRow) => {
-    const reason = prompt('Enter dispute reason:');
-    if (!reason) return;
+  const submitDispute = async (payment: FpoPaymentRow, reason: string) => {
+    if (!reason.trim()) {
+      toast.error('Please enter a dispute reason');
+      return;
+    }
     setActionLoading(payment.id);
     try {
       const res = await httpEscrow.raiseDispute(payment.orderId, reason);
       if (res.success) {
         setSelectedPayment(null);
+        toast.success(res.message || 'Dispute raised successfully');
       } else {
-        alert(res.message || 'Failed to raise dispute');
+        toast.success(res.message || 'Failed to raise dispute');
       }
     } catch {
-      alert('Failed to raise dispute');
+      toast.error('Failed to raise dispute');
     } finally {
       setActionLoading(null);
+      setDisputeTarget(null);
+      setDisputeReason('');
     }
   };
+
+  const openDispute = (payment: FpoPaymentRow) => setDisputeTarget(payment);
 
   const copyToClipboard = (text: string) => {
     navigator.clipboard.writeText(text);
@@ -118,10 +152,10 @@ const FpoPayments: React.FC = () => {
           <p className="text-sm text-foreground-secondary mt-1">Track receivables, settlements, and platform fees</p>
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={() => alert('Downloading invoice...')} className="px-4 py-2.5 bg-white border border-border rounded-lg text-sm font-medium text-foreground hover:bg-background-secondary transition-colors shadow-sm flex items-center gap-2">
+          <button onClick={() => toast.success('Downloading invoice...')} className="px-4 py-2.5 bg-white border border-border rounded-lg text-sm font-medium text-foreground hover:bg-background-secondary transition-colors shadow-sm flex items-center gap-2">
             <Download className="w-4 h-4" /> Download Invoice
           </button>
-          <button onClick={() => alert('Opening payment settings...')} className="px-4 py-2.5 bg-brand-deep text-white rounded-lg text-sm font-medium hover:bg-brand-primary transition-colors shadow-sm">
+          <button onClick={() => toast.success('Opening payment settings...')} className="px-4 py-2.5 bg-brand-deep text-white rounded-lg text-sm font-medium hover:bg-brand-primary transition-colors shadow-sm">
             Payment Settings
           </button>
         </div>
@@ -203,7 +237,7 @@ const FpoPayments: React.FC = () => {
             className="w-full h-10 pl-10 pr-4 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
           />
         </div>
-        <button onClick={() => alert('Advanced filters')} className="h-10 px-4 rounded-xl border border-border bg-white text-sm font-medium text-foreground flex items-center gap-2 hover:border-brand-fresh">
+        <button onClick={() => toast.success('Advanced filters')} className="h-10 px-4 rounded-xl border border-border bg-white text-sm font-medium text-foreground flex items-center gap-2 hover:border-brand-fresh">
           <Filter className="w-4 h-4" /> Filters
         </button>
       </div>
@@ -225,12 +259,57 @@ const FpoPayments: React.FC = () => {
         ))}
       </div>
 
+      {/* Check-all selection state. The readout prints the raw tri-state, the
+          counts and the actual ids so the behaviour can be verified on screen. */}
+      <CheckAllStatus
+        summary={summary}
+        selectedIds={selectedIds}
+        idPrefix="fpo-payments-check-all"
+        testId="fpo-payments-check-all-status"
+      />
+
+      <CheckAllBar
+        summary={summary}
+        noun="payment"
+        onClear={clearAfterBulk}
+        onInvert={invertSelection}
+        idPrefix="fpo-payments-check-all"
+        testId="fpo-payments-check-all-bar"
+        actions={
+          <>
+            <button
+              onClick={() => { toast.success(`Exporting ${summary.count} payment(s)`); clearAfterBulk(); }}
+              className="h-8 rounded-lg border border-border bg-white px-3 text-xs font-medium text-foreground hover:border-brand-primary"
+              data-testid="fpo-payments-bulk-export"
+            >
+              Export
+            </button>
+            <button
+              onClick={() => { toast.success(`Reconciling ${summary.count} payment(s)`); clearAfterBulk(); }}
+              className="h-8 rounded-lg bg-brand-deep px-3 text-xs font-medium text-white hover:bg-brand-primary"
+              data-testid="fpo-payments-bulk-reconcile"
+            >
+              Reconcile
+            </button>
+          </>
+        }
+      />
+
       {/* Payments Table */}
       <div className="bg-white rounded-2xl border border-border/70 shadow-card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-background-secondary text-foreground-secondary text-xs uppercase tracking-wider border-b border-border/60">
+                <th className="p-4 font-medium whitespace-nowrap w-10">
+                  <Checkbox
+                    checked={summary.all}
+                    indeterminate={summary.some}
+                    onChange={toggleAll}
+                    label={`Select all ${filteredPayments.length} payments`}
+                    testId="fpo-payments-head-checkbox"
+                  />
+                </th>
                 <th className="p-4 font-medium whitespace-nowrap">Payment ID</th>
                 <th className="p-4 font-medium whitespace-nowrap">Type</th>
                 <th className="p-4 font-medium whitespace-nowrap">Order</th>
@@ -245,9 +324,25 @@ const FpoPayments: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-border/60 text-foreground-secondary">
               {filteredPayments.length === 0 ? (
-                <tr><td colSpan={10} className="p-8 text-center text-sm">No payments found.</td></tr>
-              ) : filteredPayments.map((payment) => (
-                <tr key={payment.id} className="hover:bg-background-secondary/50 transition-colors">
+                <tr><td colSpan={11} className="p-8 text-center text-sm">No payments found.</td></tr>
+              ) : filteredPayments.map((payment) => {
+                const checked = selectedSet.has(payment.id);
+                return (
+                <tr
+                  key={payment.id}
+                  className={`transition-colors ${checked ? 'bg-brand-subtle/70' : 'hover:bg-background-secondary/50'}`}
+                  data-testid="fpo-payment-row"
+                  data-row-id={payment.id}
+                  data-checked={checked ? 'true' : 'false'}
+                >
+                  <td className="p-4 w-10">
+                    <Checkbox
+                      checked={checked}
+                      onChange={(next) => handleRowCheck(payment.id, next)}
+                      label={`Select payment ${payment.id}`}
+                      testId={`fpo-payment-check-${payment.id}`}
+                    />
+                  </td>
                   <td className="p-4 font-medium text-foreground whitespace-nowrap">{payment.id}</td>
                   <td className="p-4 whitespace-nowrap">
                     <span className={`inline-flex items-center gap-1 text-xs font-medium ${
@@ -303,7 +398,7 @@ const FpoPayments: React.FC = () => {
                       )}
                       {payment.escrowStatus === 'HELD' && (
                         <button
-                          onClick={() => handleDispute(payment)}
+                          onClick={() => openDispute(payment)}
                           disabled={actionLoading === payment.id}
                           className="w-8 h-8 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 flex items-center justify-center transition-colors disabled:opacity-50"
                           title="Initiate Dispute">
@@ -313,7 +408,8 @@ const FpoPayments: React.FC = () => {
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -366,16 +462,45 @@ const FpoPayments: React.FC = () => {
                     <button onClick={() => handleReleaseEscrow(selectedPayment)} disabled={actionLoading === selectedPayment.id} className="flex-1 h-10 rounded-xl bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 flex items-center justify-center gap-2 disabled:opacity-50">
                       <Unlock className="w-4 h-4" /> Release Escrow
                     </button>
-                    <button onClick={() => handleDispute(selectedPayment)} disabled={actionLoading === selectedPayment.id} className="flex-1 h-10 rounded-xl bg-red-50 text-red-600 text-sm font-medium border border-red-200 hover:bg-red-100 flex items-center justify-center gap-2 disabled:opacity-50">
+                    <button onClick={() => openDispute(selectedPayment)} disabled={actionLoading === selectedPayment.id} className="flex-1 h-10 rounded-xl bg-red-50 text-red-600 text-sm font-medium border border-red-200 hover:bg-red-100 flex items-center justify-center gap-2 disabled:opacity-50">
                       <AlertTriangle className="w-4 h-4" /> Initiate Dispute
                     </button>
                   </>
                 )}
-                <button onClick={() => { alert('Downloading receipt...'); setSelectedPayment(null); }} className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground hover:border-brand-fresh flex items-center justify-center gap-2">
+                <button onClick={() => { toast.success('Downloading receipt...'); setSelectedPayment(null); }} className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground hover:border-brand-fresh flex items-center justify-center gap-2">
                   <Download className="w-4 h-4" /> Download Receipt
                 </button>
                 <button onClick={() => setSelectedPayment(null)} className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary">Close</button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Dispute Reason Modal */}
+      {disputeTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30 backdrop-blur-sm" onClick={() => { setDisputeTarget(null); setDisputeReason(''); }}>
+          <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl p-5" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-base font-semibold text-foreground">Initiate Dispute</h3>
+              <button onClick={() => { setDisputeTarget(null); setDisputeReason(''); }} className="w-8 h-8 rounded-full bg-[#F5F6EF] flex items-center justify-center"><X className="w-4 h-4" /></button>
+            </div>
+            <p className="text-sm text-foreground-secondary mb-3">Order <span className="font-mono text-foreground">{disputeTarget.orderId}</span></p>
+            <textarea
+              value={disputeReason}
+              onChange={(e) => setDisputeReason(e.target.value)}
+              placeholder="Describe the reason for this dispute..."
+              rows={4}
+              className="w-full rounded-xl border border-[rgba(30,50,30,0.15)] px-3 py-2 text-sm text-foreground focus:outline-none focus:border-brand-fresh resize-none"
+            />
+            <div className="flex gap-2 mt-4">
+              <button onClick={() => { setDisputeTarget(null); setDisputeReason(''); }} className="flex-1 h-10 rounded-xl border border-border bg-white text-sm font-medium text-foreground hover:border-brand-fresh">Cancel</button>
+              <button
+                onClick={() => submitDispute(disputeTarget, disputeReason)}
+                disabled={actionLoading === disputeTarget.id}
+                className="flex-1 h-10 rounded-xl bg-red-600 text-white text-sm font-medium hover:bg-red-700 disabled:opacity-50">
+                Submit Dispute
+              </button>
             </div>
           </div>
         </div>

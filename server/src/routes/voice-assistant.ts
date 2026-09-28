@@ -253,8 +253,19 @@ function buildContents(history: { role: string; text?: string }[], message: stri
 }
 
 // ─── Rule-based fallback (no Gemini key) ────────────────────────────────────────
-const NO_KEY_REPLY =
-  "I'm running in offline demo mode without an AI key, so I can handle direct commands like 'list my produce', 'list my orders', 'show mandi prices', 'create tomato 500 quintal 2800 rupees', 'update price of onion to 3000', or 'delete my potato listing'. Add a Gemini API key for full conversational help.";
+// Localised so the offline assistant still answers in the caller's language —
+// Gemini handles localisation when a key is present, but the fallback used to
+// reply in English regardless of `lang`.
+const NO_KEY_REPLY_BY_LANG: Record<string, string> = {
+  en: "I'm running in offline demo mode without an AI key, so I can handle direct commands like 'list my produce', 'list my orders', 'show mandi prices', 'create tomato 500 quintal 2800 rupees', 'update price of onion to 3000', or 'delete my potato listing'. Add a Gemini API key for full conversational help.",
+  hi: "मैं बिना AI कुंजी के ऑफ़लाइन डेमो मोड में चल रहा हूँ, इसलिए मैं सीधे निर्देश संभाल सकता हूँ — जैसे 'मेरी फसल दिखाओ', 'मेरे ऑर्डर दिखाओ', 'मंडी भाव दिखाओ', 'टमाटर 500 क्विंटल 2800 रुपये बनाओ', 'प्याज का भाव 3000 करो', या 'मेरी आलू लिस्टिंग हटाओ'। पूरी बातचीत के लिए Gemini API कुंजी जोड़ें।",
+  mr: "मी AI की शिवाय ऑफलाइन डेमो मोडमध्ये चालत आहे, त्यामुळे मी थेट आदेश हाताळू शकतो — जसे 'माझे पीक दाखवा', 'माझ्या ऑर्डर दाखवा', 'मंडी भाव दाखवा', 'टोमॅटो 500 क्विंटल 2800 रुपये तयार करा', 'कांद्याचा भाव 3000 करा', किंवा 'माझी बटाटा लिस्टिंग काढा'. पूर्ण संभाषणासाठी Gemini API की जोडा.",
+};
+
+/** Offline "no AI key" notice in the requested language (falls back to English). */
+function noKeyReply(lang: string): string {
+  return NO_KEY_REPLY_BY_LANG[String(lang || "en").toLowerCase()] ?? NO_KEY_REPLY_BY_LANG.en;
+}
 
 const COMMON_CROPS = [
   "tomato","onion","potato","wheat","rice","mango","banana","apple","cotton","sugarcane",
@@ -323,7 +334,8 @@ function extractNewCrop(m: string): string | null {
 
 async function ruleBasedHandler(
   message: string,
-  ctx: Ctx
+  ctx: Ctx,
+  lang = "en"
 ): Promise<{ reply: string; navigateTo: string | null }> {
   const m = message.toLowerCase();
   let reply = "";
@@ -349,7 +361,7 @@ async function ruleBasedHandler(
     );
   }
   if (/(help|what can you do|how.*work)/i.test(m)) {
-    return finish(NO_KEY_REPLY);
+    return finish(noKeyReply(lang));
   }
   if (/(thank|धन्यवाद|thanks|dhanyavaad)/i.test(m)) {
     return finish("You're always welcome! Let me know if you need anything else for your farm.");
@@ -419,7 +431,7 @@ async function ruleBasedHandler(
     return finish("Opening your dashboard. [NAVIGATE: farmer-dashboard]");
   }
 
-  return finish(NO_KEY_REPLY);
+  return finish(noKeyReply(lang));
 }
 
 // ─── Routes ────────────────────────────────────────────────────────────────────
@@ -542,12 +554,12 @@ router.post("/:userId/chat", async (req, res) => {
         if (/403|PERMISSION_DENIED|denied access|401|400|404|API key|invalid/i.test(aiMsg)) {
           geminiUnavailable = true;
         }
-        const fb = await ruleBasedHandler(String(message), ctx);
+        const fb = await ruleBasedHandler(String(message), ctx, String(lang));
         reply = fb.reply;
         navigateTo = fb.navigateTo;
       }
     } else {
-      const fb = await ruleBasedHandler(String(message), ctx);
+      const fb = await ruleBasedHandler(String(message), ctx, String(lang));
       reply = fb.reply;
       navigateTo = fb.navigateTo;
     }

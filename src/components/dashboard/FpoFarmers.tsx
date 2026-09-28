@@ -1,4 +1,5 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
+import { toast } from './ui';
 import {
   Search, Filter, Plus, Users, MapPin, Phone, Award, Package,
   ChevronRight, X, Calendar, TrendingUp, Eye, Edit3, Wheat,
@@ -8,32 +9,62 @@ import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
 } from 'recharts';
 import { useFpoFarmers, type MemberFarmerRow } from './fpoLive';
+import { CheckAllPanel, type Id } from '../selection';
+
+const BulkActions: React.FC<{ selected: Id[]; onDone: () => void }> = ({ selected, onDone }) => (
+  <>
+    <button
+      onClick={() => { toast.success(`Messaging ${selected.length} member(s)`); onDone(); }}
+      className="h-8 px-3 rounded-lg bg-brand-deep text-white text-xs font-medium hover:bg-brand-primary"
+      data-testid="bulk-message"
+    >
+      Send SMS
+    </button>
+    <button
+      onClick={() => { toast.success(`Grading ${selected.length} member(s)`); onDone(); }}
+      className="h-8 px-3 rounded-lg border border-border bg-white text-xs font-medium text-foreground hover:border-brand-fresh"
+      data-testid="bulk-grade"
+    >
+      Assign grade
+    </button>
+    <button
+      onClick={() => { toast.success(`Scheduling collection for ${selected.length} member(s)`); onDone(); }}
+      className="h-8 px-3 rounded-lg border border-border bg-white text-xs font-medium text-foreground hover:border-brand-fresh"
+      data-testid="bulk-schedule"
+    >
+      Schedule pickup
+    </button>
+  </>
+);
 
 const FpoFarmers: React.FC = () => {
-  const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [selectedFarmer, setSelectedFarmer] = useState<MemberFarmerRow | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
   const [showRecordCollection, setShowRecordCollection] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Id[]>([]);
+  // Bumped after a bulk action so the panel drops its own selection too; see
+  // the note in FpoInventory — resetting only the mirror leaves rows checked.
+  const [clearSignal, setClearSignal] = useState(0);
 
   // The member roster comes from the shared store (fpoFarmers -> farmers ->
   // users/farms/produce), so a farmer added or a collection recorded anywhere in
   // the app shows up here immediately.
   const farmers = useFpoFarmers();
 
+  const allFarmerIds = useMemo(() => farmers.map((f) => f.id), [farmers]);
+
   const filteredFarmers = useMemo(() => {
     let result = farmers;
     if (statusFilter !== 'All') result = result.filter(f => f.status === statusFilter);
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      result = result.filter(f =>
-        f.name.toLowerCase().includes(q) ||
-        f.village.toLowerCase().includes(q) ||
-        f.crops.some(c => c.toLowerCase().includes(q))
-      );
-    }
     return result;
-  }, [farmers, searchQuery, statusFilter]);
+  }, [farmers, statusFilter]);
+
+  const handleSelectionChange = useCallback((ids: Id[]) => setSelectedIds(ids), []);
+  const clearSelection = useCallback(() => {
+    setSelectedIds([]);
+    setClearSignal((n) => n + 1);
+  }, []);
 
   const stats = useMemo(() => ({
     total: farmers.length,
@@ -111,53 +142,67 @@ const FpoFarmers: React.FC = () => {
         </div>
       </div>
 
-      {/* Search & Filter */}
+      {/* Status filter. Search itself lives in CheckAllPanel so the filtered
+          rows and the select-all scope can never drift apart. */}
       <div className="flex flex-col sm:flex-row gap-3">
-        <div className="relative flex-1">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-foreground-muted" />
-          <input
-            type="text"
-            placeholder="Search by name, village, or crop..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full h-10 pl-10 pr-4 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
-          />
-        </div>
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
           className="h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+          aria-label="Filter by status"
         >
           <option value="All">All Status</option>
           <option value="Active">Active</option>
           <option value="Pending">Pending</option>
           <option value="Inactive">Inactive</option>
         </select>
-        <button onClick={() => alert('Advanced filters')} className="h-10 px-4 rounded-xl border border-border bg-white text-sm font-medium text-foreground flex items-center gap-2 hover:border-brand-fresh">
+        <button onClick={() => toast.success('Advanced filters')} className="h-10 px-4 rounded-xl border border-border bg-white text-sm font-medium text-foreground flex items-center gap-2 hover:border-brand-fresh">
           <Filter className="w-4 h-4" /> Filters
         </button>
       </div>
 
-      {/* Farmers Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {filteredFarmers.length === 0 ? (
-          <div className="col-span-full text-center py-12 text-sm text-foreground-muted">
-            <Users className="w-8 h-8 mx-auto mb-2 opacity-30" />
-            <p>No farmers found.</p>
-          </div>
-        ) : filteredFarmers.map((farmer) => (
-          <div key={farmer.id} className="bg-white rounded-2xl border border-border/70 shadow-card p-5 hover:shadow-lg transition-shadow">
-            {/* Header */}
-            <div className="flex items-start justify-between mb-3">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full bg-brand-fresh/20 grid place-items-center text-brand-deep font-bold text-sm">
-                  {farmer.name.charAt(0)}
-                </div>
-                <div>
-                  <h3 className="font-semibold text-foreground">{farmer.name}</h3>
-                  <p className="text-xs text-foreground-secondary">{farmer.id}</p>
+      {/* Members list with check-all selection */}
+      <CheckAllPanel<MemberFarmerRow>
+        title="Member Farmers"
+        subtitle="Select members to message, grade or schedule collections in bulk"
+        noun="farmer"
+        items={filteredFarmers}
+        allIds={allFarmerIds}
+        getId={(f) => f.id}
+        searchText={(f) => `${f.name} ${f.village} ${f.crops.join(' ')} ${f.status}`}
+        columns={[
+          { key: 'name', label: 'Farmer', className: 'flex-1' },
+          { key: 'village', label: 'Village', className: 'w-40 hidden lg:block' },
+          { key: 'qty', label: 'Contribution', className: 'w-32' },
+          { key: 'status', label: 'Status', className: 'w-24' },
+          { key: 'actions', label: '', className: 'w-32' },
+        ]}
+        bulkActions={
+          <BulkActions selected={selectedIds} onDone={clearSelection} />
+        }
+        onSelectionChange={handleSelectionChange}
+        clearSignal={clearSignal}
+        renderCells={(farmer) => (
+          <>
+            <div className="flex items-center gap-3 flex-1 min-w-0">
+              <div className="w-9 h-9 rounded-full bg-brand-fresh/20 grid place-items-center text-brand-deep font-bold text-sm shrink-0">
+                {farmer.name.charAt(0)}
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-foreground truncate">{farmer.name}</div>
+                <div className="text-xs text-foreground-secondary truncate">
+                  {farmer.id} · {farmer.crops.join(', ')}
                 </div>
               </div>
+            </div>
+            <div className="w-40 shrink-0 hidden lg:block text-xs text-foreground-secondary truncate">
+              <MapPin className="w-3.5 h-3.5 inline mr-1" />
+              {farmer.village}
+            </div>
+            <div className="w-32 shrink-0 text-sm font-medium text-brand-deep">
+              {(farmer.totalQuantity / 1000).toFixed(1)} T
+            </div>
+            <div className="w-24 shrink-0">
               <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
                 farmer.status === 'Active' ? 'bg-emerald-50 text-emerald-700' :
                 farmer.status === 'Pending' ? 'bg-amber-50 text-amber-700' :
@@ -166,48 +211,25 @@ const FpoFarmers: React.FC = () => {
                 {farmer.status}
               </span>
             </div>
-
-            {/* Details */}
-            <div className="space-y-2 mb-4">
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-foreground-secondary flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> Village</span>
-                <span className="font-medium text-foreground">{farmer.village}</span>
-              </div>
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-foreground-secondary flex items-center gap-1"><Package className="w-3.5 h-3.5" /> Quantity</span>
-                <span className="font-medium text-brand-deep">{(farmer.totalQuantity / 1000).toFixed(1)} T</span>
-              </div>
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-foreground-secondary flex items-center gap-1"><Award className="w-3.5 h-3.5" /> Quality</span>
-                <span className="font-medium text-foreground">{farmer.quality}</span>
-              </div>
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-foreground-secondary flex items-center gap-1"><Calendar className="w-3.5 h-3.5" /> Last Collection</span>
-                <span className="font-medium text-foreground">{farmer.lastCollection}</span>
-              </div>
-            </div>
-
-            {/* Crops */}
-            <div className="flex flex-wrap gap-1 mb-4">
-              {farmer.crops.map(crop => (
-                <span key={crop} className="px-2 py-0.5 rounded-full bg-[#EEF3E8] text-[10px] font-medium text-brand-deep">
-                  {crop}
-                </span>
-              ))}
-            </div>
-
-            {/* Actions */}
-            <div className="flex gap-2">
-              <button onClick={() => setSelectedFarmer(farmer)} className="flex-1 h-9 rounded-lg border border-border text-sm font-medium text-foreground hover:border-brand-fresh flex items-center justify-center gap-1">
+            <div className="w-32 shrink-0 flex gap-1.5">
+              <button
+                onClick={() => setSelectedFarmer(farmer)}
+                aria-label={`View ${farmer.name}`}
+                className="h-8 px-2.5 rounded-lg border border-border text-xs font-medium text-foreground hover:border-brand-fresh flex items-center gap-1"
+              >
                 <Eye className="w-3 h-3" /> View
               </button>
-              <button onClick={() => { setSelectedFarmer(farmer); setShowRecordCollection(true); }} className="flex-1 h-9 rounded-lg bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary flex items-center justify-center gap-1">
-                <Plus className="w-3 h-3" /> Collect
+              <button
+                onClick={() => { setSelectedFarmer(farmer); setShowRecordCollection(true); }}
+                aria-label={`Record collection for ${farmer.name}`}
+                className="h-8 px-2.5 rounded-lg bg-brand-deep text-white text-xs font-medium hover:bg-brand-primary"
+              >
+                Collect
               </button>
             </div>
-          </div>
-        ))}
-      </div>
+          </>
+        )}
+      />
 
       {/* Farmer Detail Modal */}
       {selectedFarmer && !showRecordCollection && (
@@ -287,7 +309,7 @@ const FpoFarmers: React.FC = () => {
               </div>
               <div className="flex gap-2">
                 <button onClick={() => setShowAddForm(false)} className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground">Cancel</button>
-                <button onClick={() => { alert('Farmer added successfully!'); setShowAddForm(false); }} className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary">Add Farmer</button>
+                <button onClick={() => { toast.success('Farmer added successfully!'); setShowAddForm(false); }} className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary">Add Farmer</button>
               </div>
             </div>
           </div>
@@ -331,7 +353,7 @@ const FpoFarmers: React.FC = () => {
               <div><label className="text-xs text-foreground-secondary block mb-1">Notes</label><textarea placeholder="Any observations..." className="w-full h-16 px-3 py-2 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh resize-none" /></div>
               <div className="flex gap-2">
                 <button onClick={() => { setShowRecordCollection(false); setSelectedFarmer(null); }} className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground">Cancel</button>
-                <button onClick={() => { alert('Collection recorded successfully!'); setShowRecordCollection(false); setSelectedFarmer(null); }} className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary">Record Collection</button>
+                <button onClick={() => { toast.success('Collection recorded successfully!'); setShowRecordCollection(false); setSelectedFarmer(null); }} className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary">Record Collection</button>
               </div>
             </div>
           </div>

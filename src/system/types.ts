@@ -23,6 +23,11 @@ export interface FarmerProfile {
   district: string;
   state: string;
   verificationStatus: 'VERIFIED' | 'PENDING';
+  /** Optional profile fields the backend sends and the UI displays. */
+  pincode?: string;
+  landArea?: number;
+  landUnit?: string;
+  phone?: string;
 }
 
 export interface Farm {
@@ -39,10 +44,21 @@ export interface Farm {
 export interface Fpo {
   id: string;
   userId: string;
+  /**
+   * The backend's own Fpo/User id, which is what `ProduceListing.farmerId`
+   * references. `id` is the seeded fixture id, so a live FPO has to keep both:
+   * dropping `backendId` made `resolveSellerName()` miss the row entirely and
+   * render a raw cuid in the order tables.
+   */
+  backendId?: string;
   name: string;
   code: string;
   location: string;
   state: string;
+  /** Counters the backend returns on /fpo/profile. */
+  listings?: number;
+  ordersCount?: number;
+  inventoryQuantity?: number;
 }
 
 export interface FpoFarmer {
@@ -54,6 +70,10 @@ export interface Crop {
   id: string;
   name: string;
   category: string;
+  /** Named cultivar (e.g. "Sharbati"). The backend sends it; the UI shows it. */
+  variety?: string;
+  /** Canonical unit for this crop (qtl). */
+  unit?: string;
 }
 
 export type ListingStatus = 'DRAFT' | 'ACTIVE' | 'RESERVED' | 'SOLD_OUT' | 'EXPIRED' | 'CANCELLED';
@@ -64,6 +84,7 @@ export interface ProduceListing {
   fpoId?: string;
   cropId: string;
   cropName: string;
+  /** Variety from the joined Crop/listing row — backend sends it, show it. */
   variety?: string;
   quantity: number;
   availableQuantity: number;
@@ -79,6 +100,11 @@ export interface ProduceListing {
   createdAt: string;
   sellerType: 'FARMER' | 'FPO';
   sellerName: string;
+  /** Minimum order quantity enforced by the backend. */
+  minimumOrderQuantity?: number;
+  description?: string;
+  /** Free-text area/region the seller listed from. */
+  sellerLocation?: string;
 }
 
 export interface QualityAssessment {
@@ -119,6 +145,8 @@ export interface OrderItem {
   produceId: string;
   produce?: string;
   cropName?: string;
+  /** Crop variety from the joined Crop row (e.g. "Sharbati" for wheat). */
+  cropVariety?: string;
   quantity: number;
   price?: number;
   subtotal?: number;
@@ -126,13 +154,23 @@ export interface OrderItem {
 
 export interface Order {
   id: string;
+  /** Human-readable reference from the backend (e.g. KNX-208945-02A8). */
+  orderNumber?: string;
   buyerId: string;
   buyerName?: string;
   sellerId: string;
   sellerType: 'FARMER' | 'FPO';
   status: OrderStatus;
+  subtotal?: number;
+  /** Logistics charged by the backend on top of `subtotal`. */
+  transportCost?: number;
   totalAmount: number;
+  /** Backend settlement state — distinct from the fulfilment `status`. */
+  paymentStatus?: string;
   deliveryLocation: string;
+  /** Buyer's requested delivery date, when the backend has one. */
+  deliveryDate?: string;
+  notes?: string;
   createdAt: string;
   deliveredAt?: string;
   items: OrderItem[];
@@ -151,8 +189,12 @@ export type PaymentStatus = 'PENDING' | 'PROCESSING' | 'PAID' | 'FAILED' | 'REFU
 export interface Payment {
   id: string;
   orderId: string;
+  /** Human-readable order reference, for the payments table. */
+  orderNumber?: string;
   buyerId: string;
   sellerId: string;
+  /** Crop the payment covers, resolved from the nested order line. */
+  cropName?: string;
   amount: number;
   transactionId: string;
   status: PaymentStatus;
@@ -191,6 +233,10 @@ export interface Inventory {
   damaged: number;
   avgGrade?: string | number;
   pricePerKg?: number;
+  /** Stock value in rupees, as reported by GET /fpo/inventory. */
+  value?: number;
+  /** Storage hint when the backend provides one (it usually does not). */
+  storageLocation?: string;
 }
 
 export type ShipmentStatus =

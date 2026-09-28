@@ -7,6 +7,8 @@ import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { QuoteRequestModal } from './components/QuoteRequestModal';
+import { VoiceAssistant } from './components/VoiceAssistant/VoiceAssistant';
+import { httpAuth } from './system/http';
 import { HomePage } from './pages/HomePage';
 import { CompleteLoginPage } from './pages/CompleteLoginPage';
 import { CompleteRegisterPage } from './pages/CompleteRegisterPage';
@@ -20,11 +22,14 @@ import {
   BuyerAnalyticsDashboard,
 } from './components/dashboard/analyticsConfigs';
 import { LiveFarmerDashboard } from './components/dashboard/LiveFarmerDashboard';
+import { ToastProvider } from './components/dashboard/ui';
 import { DashboardPlaceholder, DemandForecastPage } from './pages/DashboardPlaceholder';
 import { FarmerPages, FpoPages, BuyerPages, AdminPages } from './pages/DashboardPages';
 import { AuthProvider } from './system/AuthContext';
 import { AppModeProvider } from './system/AppModeContext';
 import { LoginPage } from './pages/LoginPage';
+import { whenReady } from './system/store';
+import { syncOnce } from './system/backend-sync';
 
 const ScrollToTop: React.FC = () => {
   const { pathname, state } = useLocation();
@@ -84,45 +89,164 @@ const subRoutes: Record<string, { seg: string; label: string }[]> = {
     { seg: 'users', label: 'Users' }, { seg: 'farmers', label: 'Farmers' },
     { seg: 'fpos', label: 'FPOs' }, { seg: 'buyers', label: 'Buyers' },
     { seg: 'produce', label: 'Produce' }, { seg: 'orders', label: 'Orders' },
-    { seg: 'payments', label: 'Payments' }, { seg: 'verification', label: 'Verification' },
+    { seg: 'payments', label: 'Payments' }, { seg: 'settlements', label: 'Settlements' },
+    { seg: 'verification', label: 'Verification' },
     { seg: 'reports', label: 'Reports' }, { seg: 'schemes', label: 'Schemes' },
     { seg: 'analytics', label: 'Analytics' }, { seg: 'mandi', label: 'Live Mandi' },
     { seg: 'blockchain', label: 'Blockchain' },
   ],
 };
 
-const ForgotPassword: React.FC = () => (
-  <div className="min-h-screen bg-radial-sage flex items-center justify-center px-5 pt-20">
-    <div className="glass-card rounded-3xl p-8 max-w-md w-full text-center">
-      <h1 className="font-display font-bold text-2xl text-foreground">Reset Password</h1>
-      <p className="text-sm text-foreground-secondary mt-2">Enter your registered mobile or email and we'll send a reset link.</p>
-      <input placeholder="Mobile or Email" className="mt-5 w-full h-12 px-4 rounded-xl bg-white border border-border focus:outline-none focus:border-brand-fresh" />
-      <button className="mt-4 w-full h-12 rounded-xl bg-brand-deep text-white font-semibold hover:bg-[#1c2e24] transition-colors">
-        Send Reset Link
-      </button>
+/**
+ * Bridges the REST backend into the in-memory store the dashboards render from.
+ *
+ * Runs once the store has finished hydrating from IndexedDB, then re-runs on
+ * every dashboard entry so a freshly logged-in role (and any mutations made in
+ * another tab) are reflected. Failures are swallowed inside the sync module —
+ * the seeded dataset stays in place when the backend is unreachable.
+ */
+const BackendSync: React.FC = () => {
+  const { pathname } = useLocation();
+  const isDashboard = /^\/(farmer|fpo|buyer|admin)(\/|$)/.test(pathname);
+
+  useEffect(() => {
+    let cancelled = false;
+    whenReady
+      .then(() => { if (!cancelled) return syncOnce(); })
+      .catch(() => { /* store hydration failed — keep demo data */ });
+    return () => { cancelled = true; };
+  }, [isDashboard]);
+
+  return null;
+};
+
+const ForgotPassword: React.FC = () => {
+  const [identifier, setIdentifier] = useState('');
+  const [resetToken, setResetToken] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [status, setStatus] = useState<{ kind: 'idle' | 'busy' | 'sent' | 'done' | 'error'; message: string }>({
+    kind: 'idle',
+    message: '',
+  });
+
+  const request = async () => {
+    if (!identifier.trim()) {
+      setStatus({ kind: 'error', message: 'Enter your registered mobile or email.' });
+      return;
+    }
+    setStatus({ kind: 'busy', message: 'Sending…' });
+    const res: any = await httpAuth.forgotPassword(identifier.trim());
+    if (!res?.success) {
+      setStatus({ kind: 'error', message: res?.error ?? 'Could not send the reset link.' });
+      return;
+    }
+    const token = res.data?.resetToken ?? '';
+    setResetToken(token);
+    setStatus({
+      kind: 'sent',
+      message: token
+        // No mail/SMS transport is configured, so the token comes back inline.
+        ? 'Reset link ready. This demo has no mail service, so set your new password below.'
+        : (res.data?.message ?? 'If that account exists, a reset link has been sent.'),
+    });
+  };
+
+  const submitNewPassword = async () => {
+    if (newPassword.length < 6) {
+      setStatus({ kind: 'error', message: 'Use at least 6 characters.' });
+      return;
+    }
+    setStatus({ kind: 'busy', message: 'Updating…' });
+    const res: any = await httpAuth.resetPassword(resetToken, newPassword);
+    if (!res?.success) {
+      setStatus({ kind: 'error', message: res?.error ?? 'Could not update the password.' });
+      return;
+    }
+    setStatus({ kind: 'done', message: res.data?.message ?? 'Password updated. You can sign in now.' });
+  };
+
+  const tone =
+    status.kind === 'error' ? 'text-red-600' : status.kind === 'done' ? 'text-emerald-700' : 'text-foreground-secondary';
+
+  return (
+    <div className="min-h-screen bg-radial-sage flex items-center justify-center px-5 pt-20">
+      <div className="glass-card rounded-3xl p-8 max-w-md w-full text-center">
+        <h1 className="font-display font-bold text-2xl text-foreground">Reset Password</h1>
+        <p className="text-sm text-foreground-secondary mt-2">
+          Enter your registered mobile or email and we'll send a reset link.
+        </p>
+
+        {status.kind !== 'done' && !resetToken && (
+          <>
+            <input
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && request()}
+              placeholder="Mobile or Email"
+              className="mt-5 w-full h-12 px-4 rounded-xl bg-white border border-border focus:outline-none focus:border-brand-fresh"
+            />
+            <button
+              onClick={request}
+              disabled={status.kind === 'busy'}
+              className="mt-4 w-full h-12 rounded-xl bg-brand-deep text-white font-semibold hover:bg-[#1c2e24] transition-colors disabled:opacity-60"
+            >
+              {status.kind === 'busy' ? 'Sending…' : 'Send Reset Link'}
+            </button>
+          </>
+        )}
+
+        {resetToken && status.kind !== 'done' && (
+          <>
+            <input
+              type="password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && submitNewPassword()}
+              placeholder="New password (6+ characters)"
+              className="mt-5 w-full h-12 px-4 rounded-xl bg-white border border-border focus:outline-none focus:border-brand-fresh"
+            />
+            <button
+              onClick={submitNewPassword}
+              disabled={status.kind === 'busy'}
+              className="mt-4 w-full h-12 rounded-xl bg-brand-deep text-white font-semibold hover:bg-[#1c2e24] transition-colors disabled:opacity-60"
+            >
+              {status.kind === 'busy' ? 'Updating…' : 'Set New Password'}
+            </button>
+          </>
+        )}
+
+        {status.message && <p className={`text-xs mt-3 ${tone}`}>{status.message}</p>}
+
+        <a href="/login" className="inline-block text-xs font-medium text-brand-deep mt-5 hover:underline">
+          Back to sign in
+        </a>
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 export const App: React.FC = () => {
   const [loaderComplete, setLoaderComplete] = useState(false);
 
   return (
-    <AuthProvider>
-      <AppModeProvider>
-        <AppProvider>
-          <Router>
-            {!loaderComplete && <InitialLoader onComplete={() => setLoaderComplete(true)} />}
-            {loaderComplete && (
-              <SystemProvider>
-                <ScrollToTop />
-                <AppContent />
-              </SystemProvider>
-            )}
-          </Router>
-        </AppProvider>
-      </AppModeProvider>
-    </AuthProvider>
+    <ToastProvider>
+      <AuthProvider>
+        <AppModeProvider>
+          <AppProvider>
+            <Router>
+              {!loaderComplete && <InitialLoader onComplete={() => setLoaderComplete(true)} />}
+              {loaderComplete && (
+                <SystemProvider>
+                  <ScrollToTop />
+                  <BackendSync />
+                  <AppContent />
+                </SystemProvider>
+              )}
+            </Router>
+          </AppProvider>
+        </AppModeProvider>
+      </AuthProvider>
+    </ToastProvider>
   );
 };
 
@@ -174,7 +298,8 @@ export const AppContent: React.FC = () => {
       users: <AdminPages.Users />, farmers: <AdminPages.Farmers />,
       fpos: <AdminPages.Fpos />, buyers: <AdminPages.Buyers />,
       produce: <AdminPages.Produce />, orders: <AdminPages.Orders />,
-      payments: <AdminPages.Payments />, verification: <AdminPages.Verification />,
+      payments: <AdminPages.Payments />, settlements: <AdminPages.Settlements />,
+      verification: <AdminPages.Verification />,
       reports: <AdminPages.Reports />, schemes: <AdminPages.Schemes />, analytics: <AdminPages.Analytics />,
       mandi: <AdminPages.MarketPrices />, blockchain: <AdminPages.Blockchain />,
     },
@@ -225,6 +350,7 @@ export const AppContent: React.FC = () => {
           <QuoteRequestModal />
         </>
       )}
+      <VoiceAssistant />
     </div>
   );
 };

@@ -17,10 +17,62 @@
 import { useMemo } from 'react';
 import { db } from '../../system/store';
 import { useSystem } from '../../system/SystemContext';
+import { getActorIds, getCurrentUser } from '../../system/session';
 import { fpoOrderScope, resolveUserName } from '../../system/relations';
 
-/** Demo FPO account seeded in store.ts. */
+/**
+ * Legacy demo FPO id, seeded in store.ts. Kept only as a fallback for the
+ * pre-sync / offline case — the live backend keys an FPO's rows by its real
+ * profile id, so filtering on this constant returns nothing once sync has run.
+ */
 export const FPO_ID = 'FPO01';
+
+/**
+ * The id the FPO's *rows* are keyed by.
+ *
+ * backend-sync writes synced rows with `fpoId = <the store's Fpo.id>`, so every
+ * FPO-scoped lookup has to resolve the id from the session rather than assume
+ * the seeded demo id. Falls back to the first live FPO row when the session has
+ * no active user (e.g. while the store is still hydrating).
+ */
+export function currentFpoId(): string {
+  const fromSession = getActorIds('FPO').fpoId;
+  if (fromSession) return fromSession;
+  const user = getCurrentUser();
+  const live = db.fpos.find((f) => f.userId === user.id) ?? db.fpos[0];
+  return live?.id ?? FPO_ID;
+}
+
+/**
+ * The id the *backend* uses for this FPO.
+ *
+ * Marketplace listings set `farmerId`/`farmer.userId` to this value, so any
+ * comparison against a listing's seller has to go through here — matching on
+ * `currentFpoId()` instead silently excludes the FPO's own stock.
+ */
+export function currentFpoBackendId(): string {
+  const user = getCurrentUser();
+  return db.fpos.find((f) => f.userId === user.id)?.backendId ?? currentFpoId();
+}
+
+/**
+ * Does this produce listing belong to the signed-in FPO's own pool?
+ *
+ * A listing's `fpoId` is written by backend-sync as the FPO's *backend* id,
+ * while store rows are keyed by the fixture id — so a plain `===` comparison
+ * against `currentFpoId()` matches nothing once real data is loaded.
+ */
+export function isOwnFpoListing(fpoId: string | undefined | null): boolean {
+  if (!fpoId) return false;
+  return fpoId === currentFpoId() || fpoId === currentFpoBackendId();
+}
+
+/** Set of farmer profile ids on the signed-in FPO's membership roster. */
+export function memberFarmerIds(): Set<string> {
+  return new Set(
+    db.fpoFarmers.filter((f) => f.fpoId === currentFpoId()).map((f) => f.farmerId),
+  );
+}
 
 const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -67,7 +119,7 @@ export function useFpoFarmers(): MemberFarmerRow[] {
     const qualityByProduce = new Map(db.quality.map((q) => [q.produceId, q]));
 
     return db.fpoFarmers
-      .filter((m) => m.fpoId === FPO_ID)
+      .filter((m) => m.fpoId === currentFpoId())
       .map((m) => {
         const profile = db.farmers.find((f) => f.id === m.farmerId);
         const user = profile ? db.users.find((u) => u.id === profile.userId) : undefined;
@@ -106,6 +158,10 @@ export interface InventoryRow {
   totalStock: number;
   available: number;
   reserved: number;
+  /** Stock value in rupees, when the backend reports it. */
+  value?: number;
+  /** Crop category from the catalogue (Cereal, Pulse, …). */
+  category?: string;
   quality: string;
   storageLocation: string;
   storageType: string;
@@ -123,8 +179,8 @@ export function useFpoInventory(): InventoryRow[] {
   const { version } = useSystem();
 
   return useMemo(() => {
-    const members = new Set(db.fpoFarmers.filter((f) => f.fpoId === FPO_ID).map((f) => f.farmerId));
-    const scopeOrders = fpoOrderScope(FPO_ID);
+    const members = new Set(db.fpoFarmers.filter((f) => f.fpoId === currentFpoId()).map((f) => f.farmerId));
+    const scopeOrders = fpoOrderScope(currentFpoId());
     const qualityByProduce = new Map(db.quality.map((q) => [q.produceId, q]));
 
     // Reserved quantity per crop, from orders that have not completed yet.
@@ -147,9 +203,11 @@ export function useFpoInventory(): InventoryRow[] {
 
     // 1. Stock the FPO aggregated into its own warehouse.
     db.inventory
-      .filter((i) => i.fpoId === FPO_ID)
+      .filter((i) => isOwnFpoListing(i.fpoId))
       .forEach((i) => {
         const crop = db.crops.find((c) => c.id === i.cropId);
+        // Prefer the backend's storage hint, then the category default, so a
+        // real warehouse name is not overwritten by the fixture label.
         const store = STORAGE_BY_CATEGORY[crop?.category ?? ''] ?? { type: 'Ambient', location: 'Warehouse A' };
         const totalStock = i.available + i.reserved + i.sold + i.damaged;
         const reserved = i.reserved + (reservedByCrop.get(i.cropName) ?? 0);
@@ -158,13 +216,16 @@ export function useFpoInventory(): InventoryRow[] {
         rows.push({
           id: `${i.fpoId}-${i.cropId}`,
           crop: i.cropName,
+          category: crop?.category,
           variety: qualityByProduce.get(`${i.cropId}`)?.variety ?? i.cropName,
-          batchNo: `BATCH-${FPO_ID}-${i.cropId}`,
+          batchNo: `BATCH-${currentFpoId()}-${i.cropId}`,
           totalStock,
           available,
           reserved,
+          // Stock value in rupees, straight from the backend.
+          value: i.value,
           quality: db.produce.find((p) => p.cropName === i.cropName)?.qualityGrade ?? 'A',
-          storageLocation: store.location,
+          storageLocation: i.storageLocation ?? store.location,
           storageType: store.type,
           intakeDate: db.produce.find((p) => p.cropName === i.cropName)?.harvestDate ?? '',
           expiryDate: addDays(db.produce.find((p) => p.cropName === i.cropName)?.harvestDate ?? '', 90),
@@ -212,12 +273,13 @@ export function useFpoInventoryMovement(): { date: string; incoming: number; out
   const { version } = useSystem();
 
   return useMemo(() => {
-    const members = new Set(db.fpoFarmers.filter((f) => f.fpoId === FPO_ID).map((f) => f.farmerId));
-    const scope = fpoOrderScope(FPO_ID);
-
+    const members = memberFarmerIds();
+    const scope = fpoOrderScope(currentFpoId());
+    // A listing the FPO itself created stores the *backend* id in `fpoId`, so
+    // matching only `currentFpoId()` left the FPO's own stock out of its charts.
     const incoming = new Map<string, number>();
     db.produce
-      .filter((p) => p.fpoId === FPO_ID || (!!p.farmerId && members.has(p.farmerId)))
+      .filter((p) => isOwnFpoListing(p.fpoId) || (!!p.farmerId && members.has(p.farmerId)))
       .forEach((p) => incoming.set(p.harvestDate, (incoming.get(p.harvestDate) ?? 0) + p.quantity));
 
     const outgoing = new Map<string, number>();
@@ -266,7 +328,7 @@ export function useFpoPayments(): FpoPaymentRow[] {
   const { version } = useSystem();
 
   return useMemo(() => {
-    const scope = fpoOrderScope(FPO_ID);
+    const scope = fpoOrderScope(currentFpoId());
     const orderIds = new Set(scope.map((o) => o.id));
     const rows: FpoPaymentRow[] = [];
 
@@ -365,12 +427,12 @@ export function useFpoQuality(): QualityScanRow[] {
   const { version } = useSystem();
 
   return useMemo(() => {
-    const members = new Set(db.fpoFarmers.filter((f) => f.fpoId === FPO_ID).map((f) => f.farmerId));
+    const members = new Set(db.fpoFarmers.filter((f) => f.fpoId === currentFpoId()).map((f) => f.farmerId));
 
     return db.quality
       .filter((q) => {
         const p = db.produce.find((x) => x.id === q.produceId);
-        return !!p && (p.fpoId === FPO_ID || (!!p.farmerId && members.has(p.farmerId)));
+        return !!p && (isOwnFpoListing(p.fpoId) || (!!p.farmerId && members.has(p.farmerId)));
       })
       .map((q) => {
         const p = db.produce.find((x) => x.id === q.produceId);
@@ -401,7 +463,7 @@ export function useFpoRevenueTrend(): { month: string; revenue: number; expenses
   const { version } = useSystem();
 
   return useMemo(() => {
-    const scope = fpoOrderScope(FPO_ID);
+    const scope = fpoOrderScope(currentFpoId());
     const orderIds = new Set(scope.map((o) => o.id));
     const byMonth = new Map<string, { revenue: number; expenses: number }>();
 
@@ -467,25 +529,25 @@ export function useFpoRequirements(): RequirementRow[] {
   const { version } = useSystem();
 
   return useMemo(() => {
-    const members = new Set(db.fpoFarmers.filter((f) => f.fpoId === FPO_ID).map((f) => f.farmerId));
-    const fpo = db.fpos.find((f) => f.id === FPO_ID);
+    const members = new Set(db.fpoFarmers.filter((f) => f.fpoId === currentFpoId()).map((f) => f.farmerId));
+    const fpo = db.fpos.find((f) => f.id === currentFpoId());
 
     // Stock available to this FPO, by crop: warehouse inventory first, then
     // whatever member farmers still hold on their own listings.
     const supply = new Map<string, number>();
     db.inventory
-      .filter((i) => i.fpoId === FPO_ID)
+      .filter((i) => isOwnFpoListing(i.fpoId))
       .forEach((i) => {
         const crop = i.cropName || db.crops.find((c) => c.id === i.cropId)?.name || '';
         if (crop) supply.set(crop, (supply.get(crop) ?? 0) + i.available);
       });
     db.produce
-      .filter((p) => p.status === 'ACTIVE' && (p.fpoId === FPO_ID || (!!p.farmerId && members.has(p.farmerId))))
+      .filter((p) => p.status === 'ACTIVE' && (isOwnFpoListing(p.fpoId) || (!!p.farmerId && members.has(p.farmerId))))
       .forEach((p) => supply.set(p.cropName, (supply.get(p.cropName) ?? 0) + p.availableQuantity));
 
     const bestPrice = new Map<string, number>();
     db.produce
-      .filter((p) => p.status === 'ACTIVE' && (p.fpoId === FPO_ID || (!!p.farmerId && members.has(p.farmerId))))
+      .filter((p) => p.status === 'ACTIVE' && (isOwnFpoListing(p.fpoId) || (!!p.farmerId && members.has(p.farmerId))))
       .forEach((p) => {
         const cur = bestPrice.get(p.cropName);
         if (cur === undefined || p.expectedPrice < cur) bestPrice.set(p.cropName, p.expectedPrice);
@@ -557,19 +619,19 @@ export function useFpoProfile(): FpoProfileRow {
   const { version } = useSystem();
 
   return useMemo(() => {
-    const fpo = db.fpos.find((f) => f.id === FPO_ID);
+    const fpo = db.fpos.find((f) => f.id === currentFpoId());
     const user = fpo ? db.users.find((u) => u.id === fpo.userId) : undefined;
-    const memberCount = db.fpoFarmers.filter((f) => f.fpoId === FPO_ID).length;
+    const memberCount = db.fpoFarmers.filter((f) => f.fpoId === currentFpoId()).length;
 
     return {
-      id: FPO_ID,
+      id: currentFpoId(),
       name: fpo?.name ?? 'Producer Company',
       location: fpo ? `${fpo.location}, ${fpo.state}` : '—',
       district: fpo?.location ?? '—',
       state: fpo?.state ?? '—',
       memberCount,
       established: '2021',
-      registrationNo: `FPO-${(fpo?.state ?? 'MH').slice(0, 2).toUpperCase()}-2021-${FPO_ID}`,
+      registrationNo: `FPO-${(fpo?.state ?? 'MH').slice(0, 2).toUpperCase()}-2021-${currentFpoId()}`,
       contactPerson: user?.name ?? 'FPO Administrator',
       phone: user?.phone ?? '—',
       email: user?.email ?? '—',
@@ -605,23 +667,23 @@ export function useFpoAggregation(): AggregationRow {
   const { version } = useSystem();
 
   return useMemo(() => {
-    const members = new Set(db.fpoFarmers.filter((f) => f.fpoId === FPO_ID).map((f) => f.farmerId));
+    const members = new Set(db.fpoFarmers.filter((f) => f.fpoId === currentFpoId()).map((f) => f.farmerId));
     const byCrop = new Map<string, number>();
 
     db.inventory
-      .filter((i) => i.fpoId === FPO_ID)
+      .filter((i) => isOwnFpoListing(i.fpoId))
       .forEach((i) => {
         const crop = i.cropName || db.crops.find((c) => c.id === i.cropId)?.name || 'Other';
         byCrop.set(crop, (byCrop.get(crop) ?? 0) + i.available + i.sold + i.reserved);
       });
 
     db.produce
-      .filter((p) => p.fpoId === FPO_ID || (!!p.farmerId && members.has(p.farmerId)))
+      .filter((p) => isOwnFpoListing(p.fpoId) || (!!p.farmerId && members.has(p.farmerId)))
       .forEach((p) => byCrop.set(p.cropName, (byCrop.get(p.cropName) ?? 0) + p.quantity));
 
     // Explicit aggregation batches always win over the derived totals.
     db.aggregationBatches
-      .filter((b) => b.fpoId === FPO_ID)
+      .filter((b) => b.fpoId === currentFpoId())
       .forEach((b) => byCrop.set(b.cropName, (byCrop.get(b.cropName) ?? 0) + b.totalQuantity));
 
     const cropBreakdown = [...byCrop.entries()]
@@ -642,7 +704,7 @@ export function useFpoAggregation(): AggregationRow {
     // Monthly collection trend from harvest dates on real lots.
     const byMonth = new Map<string, number>();
     db.produce
-      .filter((p) => p.fpoId === FPO_ID || (!!p.farmerId && members.has(p.farmerId)))
+      .filter((p) => isOwnFpoListing(p.fpoId) || (!!p.farmerId && members.has(p.farmerId)))
       .forEach((p) => {
         const key = (p.harvestDate || p.createdAt || '').slice(0, 7);
         if (key) byMonth.set(key, (byMonth.get(key) ?? 0) + p.quantity);
@@ -680,7 +742,7 @@ export function useFpoNotifications(): FpoNotificationRow[] {
   const { version } = useSystem();
 
   return useMemo(() => {
-    const fpo = db.fpos.find((f) => f.id === FPO_ID);
+    const fpo = db.fpos.find((f) => f.id === currentFpoId());
     if (!fpo) return [];
     const today = new Date('2026-08-31T09:00:00');
 
@@ -714,7 +776,7 @@ export function useFpoInsights(): FpoInsightRow[] {
   const { version } = useSystem();
 
   return useMemo(() => {
-    const fpo = db.fpos.find((f) => f.id === FPO_ID);
+    const fpo = db.fpos.find((f) => f.id === currentFpoId());
 
     return db.aiRecommendations
       .filter((r) => r.targetRole === 'FPO' || (fpo && r.targetUserId === fpo.userId))

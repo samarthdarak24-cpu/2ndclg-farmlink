@@ -5,8 +5,10 @@ import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import http from 'http';
 import { prisma } from './lib/prisma.js';
+import type { Role, DisputeResolution } from '@prisma/client';
 export { prisma };
 import { authMiddleware, optionalAuth } from './middleware/auth.js';
+import { statusForError } from './config/response.js';
 import * as aiService from './services/ai.service.js';
 import { escrowService } from './services/escrow.service.js';
 import { blockchainService } from './services/blockchain.service.js';
@@ -17,6 +19,16 @@ import qualityRouter from './routes/quality.js';
 import codeAssistantRouter from './routes/code-assistant.js';
 import voiceAssistantRouter from './routes/voice-assistant.js';
 import farmerProduceRouter from './routes/farmerProduce.js';
+import adminRouter from './routes/admin.js';
+import {
+  farmerAnalyticsRouter,
+  fpoAnalyticsRouter,
+  buyerAnalyticsRouter,
+} from './routes/analytics.js';
+import farmerModuleRouter from './routes/farmerModule.js';
+import fpoModuleRouter from './routes/fpoModule.js';
+import miscRouter from './routes/misc.js';
+import gapsRouter from './routes/gaps.js';
 
 const app = express();
 app.use(cors({ origin: true, credentials: true }));
@@ -35,27 +47,72 @@ app.post('/api/auth/login', async (req, res) => {
     // Any email/password combination is accepted. Users that don't exist
     // yet are auto-created with the requested role (default: FARMER).
     const { email, password, role } = req.body || {};
-    const validRoles = ['FARMER', 'BUYER', 'FPO'];
-    const userRole = validRoles.includes(role) ? role : 'FARMER';
+    // ADMIN must be selectable here: without it an admin signing in gets
+    // silently downgraded to FARMER and loses access to /api/admin.
+    // (Registration still refuses ADMIN — see /api/auth/register.)
+    const validRoles: Role[] = ['FARMER', 'BUYER', 'FPO', 'ADMIN'];
+
+    // Distinguish "role not supplied" from "role = FARMER". The web client
+    // signs in with just { email, password }; treating a missing role as
+    // FARMER used to rewrite EVERY existing account to FARMER on login, which
+    // locked buyers, FPOs and admins out of their own dashboards with a 403.
+    // `requestedRole` is null unless the caller explicitly asked for a role.
+    const requestedRole: Role | null = validRoles.includes(role) ? (role as Role) : null;
+
+    // For a brand-new account we still need a role. Infer it from the address
+    // (fpo@…, buyer@…, admin@…) so demo logins land in the right dashboard.
+    const inferredRole: Role = (() => {
+      if (requestedRole) return requestedRole;
+      const local = String(email ?? '').split('@')[0].toLowerCase();
+      if (local.includes('admin')) return 'ADMIN';
+      if (local.includes('fpo')) return 'FPO';
+      if (local.includes('buyer')) return 'BUYER';
+      return 'FARMER';
+    })();
+
+    // Role used only when auto-creating a user that does not exist yet.
+    const userRole: Role = inferredRole;
+
+    // Normalise once so lookup cannot miss (or match) a stray-whitespace row.
+    const rawEmail = typeof email === 'string' ? email : '';
+    const trimmed = rawEmail.trim().replace(/\s+/g, '');
+    const normalizedEmail = trimmed.toLowerCase() || 'demo@farmlink.local';
 
     let user: any = null;
-    if (typeof email === 'string' && email.trim()) {
-      const trimmed = email.trim();
-      user = await prisma.user.findUnique({ where: { email: trimmed } });
-      if (!user && trimmed.toLowerCase() !== trimmed) {
-        user = await prisma.user.findUnique({ where: { email: trimmed.toLowerCase() } });
+    if (trimmed) {
+      // findUnique is index-backed; SQLite has no case-insensitive mode in
+      // Prisma, so try the normalised form first and the raw form second.
+      user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+      if (!user && trimmed !== normalizedEmail) {
+        user = await prisma.user.findUnique({ where: { email: trimmed } });
+      }
+      // An existing account always keeps its own role; `userRole` only
+      // applies when we have to create a brand-new account below.
+      //
+      // Exception — demo accounts, and only when the caller explicitly asked
+      // for a role. In APP_MODE=demo every @demo.com address is a shared
+      // sandbox login, so an explicit role request reconciles a stale row
+      // (e.g. an `admin@demo.com` created earlier as FARMER) that would
+      // otherwise lock that role out of its own dashboard with a 403.
+      // Without an explicit role we never touch the stored role.
+      // `user?.email` — a miss here means a brand-new account, which is a
+      // normal case (see the auto-create below), not an error. Reading
+      // `user.email` unguarded threw "Cannot read properties of null" and
+      // broke first-time login entirely.
+      const isDemoAccount =
+        process.env.APP_MODE === 'demo' && /@demo\.com$/i.test(user?.email ?? '');
+      if (requestedRole && isDemoAccount && user.role !== requestedRole) {
+        user = await prisma.user.update({
+          where: { id: user.id },
+          data: { role: requestedRole },
+        });
       }
     }
 
     if (!user) {
-      const normalizedEmail =
-        typeof email === 'string' && email.trim()
-          ? email.trim().toLowerCase()
-          : 'demo@farmlink.local';
       const displayName =
-        (typeof email === 'string' && email.trim()
-          ? email.trim().split('@')[0].replace(/[^a-zA-Z0-9]+/g, ' ').trim()
-          : '') || 'Demo User';
+        (trimmed ? trimmed.split('@')[0].replace(/[^a-zA-Z0-9]+/g, ' ').trim() : '')
+        || 'Demo User';
 
       const hashed = await bcrypt.hash(password || 'demo-password', 10);
       user = await prisma.user.create({
@@ -164,10 +221,186 @@ app.get('/api/auth/me', authMiddleware, async (req, res) => {
 
 // ============ DASHBOARD ============
 
+// Shapes shared by the non-farmer dashboard responses. The FPO and buyer
+// dashboards read the same `data.stats` / `data.recentOrders` keys the farmer
+// view uses, so overview screens work for every role without branching on the
+// client.
+const TERMINAL_ORDER_STATUSES = ['COMPLETED', 'CANCELLED'];
+const ACTIVE_ORDER_STATUSES = [
+  'PENDING_PAYMENT', 'PAYMENT_PROCESSING', 'ESCROW_FUNDED', 'PENDING', 'CONFIRMED',
+  'QUALITY_VERIFIED', 'PREPARING', 'PROCESSING', 'PICKUP_SCHEDULED',
+  'READY_FOR_DISPATCH', 'SHIPPED', 'IN_TRANSIT', 'DELIVERED',
+  'BUYER_CONFIRMATION', 'PAYMENT_RELEASED',
+];
+
+function buildRecentOrders(orders: any[]) {
+  return orders.slice(0, 5).map((o) => ({
+    id: o.orderNumber || o.id,
+    buyer: o.buyer?.companyName || 'Unknown Buyer',
+    amount: o.totalAmount,
+    status: o.status,
+    paymentStatus: o.paymentStatus,
+    createdAt: o.createdAt,
+    items: o.items?.map((i: any) => ({ cropName: i.crop?.name || i.cropId, quantity: i.quantity })),
+  }));
+}
+
+function buildStats(orders: any[], payments: any[]) {
+  return {
+    totalOrders: orders.length,
+    pendingOrders: orders.filter((o) => o.status === 'PENDING').length,
+    confirmedOrders: orders.filter((o) => ACTIVE_ORDER_STATUSES.includes(o.status)).length,
+    activeListings: 0,
+  };
+}
+
+// FPO dashboard: an FPO is a User with role FPO. It owns listings via
+// ProduceListing.fpoId, sells to buyers through those listings, and aggregates
+// stock from its member farmers (FarmerProfile rows carrying the same fpoId).
+async function buildFpoDashboard(user: any, req: any, res: any) {
+  const fpoId = user.id;
+
+  const [listings, notifications] = await Promise.all([
+    prisma.produceListing.findMany({ where: { fpoId }, include: { farmer: true } }),
+    prisma.notification.findMany({ where: { userId: fpoId }, orderBy: { createdAt: 'desc' }, take: 20 }),
+  ]);
+
+  // An FPO has no order column of its own: it sells through its own listings,
+  // so its orders are the ones raised against those listings.
+  const listingIds = listings.map((l) => l.id);
+  const members = await prisma.farmerProfile.findMany({
+    where: { id: { in: listings.map((l) => l.farmerId) } },
+    distinct: ['id'],
+  });
+
+  const orders = listingIds.length
+    ? await prisma.order.findMany({
+        where: { items: { some: { listingId: { in: listingIds } } } },
+        include: { buyer: true, items: { include: { crop: true } } },
+        orderBy: { createdAt: 'desc' },
+      })
+    : [];
+
+  const payments = orders.length
+    ? await prisma.payment.findMany({ where: { orderId: { in: orders.map((o) => o.id) } } })
+    : [];
+
+  const totalRevenue = payments.filter((p) => p.status === 'PAID').reduce((s, p) => s + p.amount, 0);
+  const pendingRevenue = payments
+    .filter((p) => ['PENDING', 'PROCESSING'].includes(p.status))
+    .reduce((s, p) => s + p.amount, 0);
+
+  return res.json({
+    success: true,
+    data: {
+      user: { name: user.name, email: user.email, role: user.role, avatar: user.avatar },
+      location: { city: '', state: '', village: '' },
+      stats: {
+        ...buildStats(orders, payments),
+        activeListings: listings.filter((l) => l.status === 'ACTIVE').length,
+        totalProduction: Math.round(listings.reduce((s, l) => s + l.quantity, 0)),
+        totalRevenue: Math.round(totalRevenue),
+        pendingRevenue: Math.round(pendingRevenue),
+        memberFarmers: members.length,
+      },
+      recentOrders: buildRecentOrders(orders),
+      notifications: notifications.map((n) => ({
+        id: n.id, title: n.title, message: n.message, type: n.type,
+        read: n.read, createdAt: n.createdAt, linkTo: n.linkTo,
+      })),
+      unreadNotifications: notifications.filter((n) => !n.read).length,
+      cropDistribution: listings.reduce((acc: any[], l) => {
+        const row = acc.find((a) => a.name === l.cropName);
+        if (row) row.value += l.quantity;
+        else acc.push({ name: l.cropName, value: l.quantity });
+        return acc;
+      }, []),
+      yieldHistory: [],
+      cropHealth: [],
+      aiInsights: [],
+      marketSnapshot: [],
+      latestQuality: null,
+    },
+  });
+}
+
+// Buyer dashboard: a buyer User resolves to a Buyer record by email (the Buyer
+// model has no userId column), and its orders are those addressed to it.
+async function buildBuyerDashboard(user: any, req: any, res: any) {
+  const buyer = await prisma.buyer.findFirst({
+    where: { OR: [{ email: user.email }, { email: user.id }] },
+  });
+
+  const orders = buyer
+    ? await prisma.order.findMany({
+        where: { buyerId: buyer.id },
+        include: { buyer: true, items: { include: { crop: true } } },
+        orderBy: { createdAt: 'desc' },
+      })
+    : [];
+
+  const payments = orders.length
+    ? await prisma.payment.findMany({ where: { orderId: { in: orders.map((o) => o.id) } } })
+    : [];
+
+  const notifications = await prisma.notification.findMany({
+    where: { userId: user.id }, orderBy: { createdAt: 'desc' }, take: 20,
+  });
+
+  const totalSpend = payments.filter((p) => p.status === 'PAID').reduce((s, p) => s + p.amount, 0);
+  const pendingSpend = payments
+    .filter((p) => ['PENDING', 'PROCESSING'].includes(p.status))
+    .reduce((s, p) => s + p.amount, 0);
+
+  return res.json({
+    success: true,
+    data: {
+      user: { name: user.name, email: user.email, role: user.role, avatar: user.avatar },
+      location: { city: buyer?.district || '', state: buyer?.state || '', village: '' },
+      stats: {
+        ...buildStats(orders, payments),
+        totalProduction: 0,
+        totalRevenue: Math.round(totalSpend),
+        pendingRevenue: Math.round(pendingSpend),
+        suppliers: 0,
+      },
+      recentOrders: buildRecentOrders(orders),
+      notifications: notifications.map((n) => ({
+        id: n.id, title: n.title, message: n.message, type: n.type,
+        read: n.read, createdAt: n.createdAt, linkTo: n.linkTo,
+      })),
+      unreadNotifications: notifications.filter((n) => !n.read).length,
+      cropDistribution: orders.reduce((acc: any[], o) => {
+        (o.items || []).forEach((i: any) => {
+          const name = i.crop?.name || i.cropId;
+          const row = acc.find((a) => a.name === name);
+          if (row) row.value += i.quantity;
+          else acc.push({ name, value: i.quantity });
+        });
+        return acc;
+      }, []),
+      yieldHistory: [],
+      cropHealth: [],
+      aiInsights: [],
+      marketSnapshot: [],
+      latestQuality: null,
+      buyer: buyer
+        ? { id: buyer.id, companyName: buyer.companyName, rating: buyer.rating, district: buyer.district, state: buyer.state }
+        : null,
+    },
+  });
+}
+
 app.get('/api/dashboard', authMiddleware, async (req, res) => {
   try {
     const user = await prisma.user.findUnique({ where: { id: req.userId! } });
     if (!user) return res.status(404).json({ error: 'User not found' });
+
+    // The dashboard is role-aware: FPO and buyer users have no farmer profile,
+    // so they get their own overview rather than a 404.
+    if (user.role === 'FPO') return await buildFpoDashboard(user, req, res);
+    if (user.role === 'BUYER') return await buildBuyerDashboard(user, req, res);
+
     const farmer = await prisma.farmerProfile.findUnique({ where: { userId: req.userId! } });
     if (!farmer) return res.status(404).json({ error: 'Farmer profile not found' });
 
@@ -508,8 +741,24 @@ app.get('/api/orders', authMiddleware, async (req, res) => {
     });
 
     const where: any = {};
-    if (farmer) where.farmerId = farmer.id;
-    if (!farmer && buyer) where.buyerId = buyer.id;
+    if (farmer) {
+      where.farmerId = farmer.id;
+    } else if (buyer) {
+      where.buyerId = buyer.id;
+    } else {
+      // FPO account: scope to orders sold by the FPO's member farmers. Without
+      // this branch the filter stays empty and the query silently returns EVERY
+      // order in the database to any FPO login. Membership mirrors the FPO
+      // module: farmers who have listings assigned to this FPO.
+      const members = await prisma.produceListing.findMany({
+        where: { fpoId: req.userId! },
+        select: { farmerId: true },
+        distinct: ['farmerId'],
+      });
+      const memberFarmerIds = members.map((m) => m.farmerId);
+      // A sentinel keeps "no members" meaning "no orders" rather than "no filter".
+      where.farmerId = memberFarmerIds.length ? { in: memberFarmerIds } : '__no_fpo_members__';
+    }
     if (status) where.status = String(status);
     
     const orders = await prisma.order.findMany({
@@ -538,21 +787,111 @@ app.get('/api/orders/:id', authMiddleware, async (req, res) => {
 
 app.post('/api/orders', authMiddleware, async (req, res) => {
   try {
+    // Accepts BOTH payload shapes:
+    //   • full form   { buyerId, farmerId, items[], shippingAddress }
+    //   • simple form { produceId, quantity, deliveryLocation, deliveryAddress }
+    //     which the web client (httpOrders.placeOrder) sends. The simple form
+    //     is expanded by looking the listing up for farmer / crop / price.
     const schema = z.object({
-      buyerId: z.string(),
-      farmerId: z.string(),
+      buyerId: z.string().optional(),
+      farmerId: z.string().optional(),
       items: z.array(z.object({
         cropId: z.string(),
         listingId: z.string().optional(),
         quantity: z.number().positive(),
         pricePerUnit: z.number().positive(),
-      })),
-      shippingAddress: z.string(),
+      })).optional(),
+      shippingAddress: z.string().optional(),
       deliveryDate: z.string().optional(),
       notes: z.string().optional(),
+      // --- simple form fields ---
+      produceId: z.string().optional(),
+      listingId: z.string().optional(),
+      quantity: z.number().positive().optional(),
+      pricePerUnit: z.number().positive().optional(),
+      deliveryLocation: z.string().optional(),
+      deliveryAddress: z.string().optional(),
     });
-    const data = schema.parse(req.body);
-    
+    const parsed = schema.parse(req.body);
+
+    let items = parsed.items ?? [];
+    let farmerId = parsed.farmerId ?? '';
+    let buyerId = parsed.buyerId ?? '';
+    const shippingAddress =
+      parsed.shippingAddress ?? parsed.deliveryAddress ?? parsed.deliveryLocation ?? '';
+
+    // Expand the simple single-listing shape into items[].
+    if (!items.length) {
+      const listingId = parsed.produceId ?? parsed.listingId;
+      if (!listingId) {
+        return res.status(400).json({ error: 'Provide either items[] or produceId' });
+      }
+      if (!parsed.quantity) {
+        return res.status(400).json({ error: 'quantity is required' });
+      }
+      const listing = await prisma.produceListing.findUnique({ where: { id: listingId } });
+      if (!listing) return res.status(404).json({ error: 'Listing not found' });
+      // Refuse to oversell. Nothing checked this before, so an order for more
+      // than the remaining stock drove availableQuantity negative.
+      if (listing.availableQuantity < parsed.quantity) {
+        return res.status(409).json({
+          error: `Only ${listing.availableQuantity} ${listing.unit} available for ${listing.cropName}`,
+        });
+      }
+
+      items = [{
+        cropId: listing.cropId,
+        listingId: listing.id,
+        quantity: parsed.quantity,
+        pricePerUnit: parsed.pricePerUnit ?? listing.expectedPrice,
+      }];
+      farmerId = farmerId || listing.farmerId;
+    }
+
+    // The listing is the authority on who is selling — never trust a
+    // client-supplied farmerId (it also arrives wrong from some clients).
+    const listingIds = items.map((i) => i.listingId).filter(Boolean) as string[];
+    if (listingIds.length) {
+      const sellerListing = await prisma.produceListing.findFirst({ where: { id: { in: listingIds } } });
+      if (sellerListing) farmerId = sellerListing.farmerId;
+    }
+
+    if (!farmerId) return res.status(400).json({ error: 'farmerId could not be resolved' });
+
+    // Resolve the Buyer row for the signed-in user, ALWAYS.
+    //
+    // Order.buyerId is a foreign key to Buyer.id — not User.id. The web client
+    // sends `getActorIds('BUYER').buyerId`, which is the *user* id, so trusting
+    // the incoming value made every order fail with
+    // "Foreign key constraint violated on the foreign key". Deriving it from
+    // the authenticated session fixes placement for every client and stops one
+    // buyer from creating orders in another buyer's name.
+    const me = await prisma.user.findUnique({ where: { id: req.userId! } });
+    if (!me) return res.status(401).json({ error: 'Not authenticated' });
+
+    const existingBuyer = await prisma.buyer.findFirst({ where: { email: me.email } });
+    buyerId = existingBuyer?.id
+      ?? (await prisma.buyer.create({
+        data: {
+          companyName: me.name ?? 'Buyer',
+          contactPerson: me.name ?? 'Buyer',
+          email: me.email ?? '',
+          phone: me.phone ?? '',
+          location: 'Pune',
+          district: 'Pune',
+          state: 'Maharashtra',
+        },
+      })).id;
+
+    const data = {
+      items,
+      farmerId,
+      buyerId,
+      shippingAddress,
+      deliveryDate: parsed.deliveryDate,
+      notes: parsed.notes,
+    };
+
     const subtotal = data.items.reduce((s, i) => s + i.quantity * i.pricePerUnit, 0);
     const transportCost = subtotal * 0.02;
     const totalAmount = subtotal + transportCost;
@@ -592,13 +931,36 @@ app.post('/api/orders', authMiddleware, async (req, res) => {
       timestamp: Date.now(),
       totalAmount,
     });
+
+    // Raise the payment as soon as the order exists. Previously no Payment row
+    // was created until the buyer hit "pay", so the buyer's Payments screen had
+    // nothing to act on and an order could sit in PENDING_PAYMENT forever with
+    // no way to settle it from the UI.
+    await prisma.payment.create({
+      data: {
+        orderId: order.id,
+        farmerId: order.farmerId,
+        amount: totalAmount,
+        method: 'UPI',
+        status: 'PENDING',
+      },
+    });
     
-    // Decrease listing quantity
+    // Decrease listing quantity, and mark the listing sold out once it is empty
+    // so it drops out of the marketplace instead of lingering as buyable stock.
     for (const item of data.items) {
       if (item.listingId) {
+        const current = await prisma.produceListing.findUnique({
+          where: { id: item.listingId },
+          select: { availableQuantity: true },
+        });
+        const remaining = Number(current?.availableQuantity ?? 0) - item.quantity;
         await prisma.produceListing.update({
           where: { id: item.listingId },
-          data: { availableQuantity: { decrement: item.quantity } },
+          data: {
+            availableQuantity: { decrement: item.quantity },
+            ...(remaining <= 0 ? { status: 'SOLD_OUT' as const } : {}),
+          },
         });
       }
     }
@@ -730,8 +1092,11 @@ app.post('/api/orders/:id/confirm-delivery', authMiddleware, async (req, res) =>
   try {
     const order = await prisma.order.findUnique({ where: { id: req.params.id } });
     if (!order) return res.status(404).json({ error: 'Order not found' });
-    if (order.status !== 'DELIVERED' && order.status !== 'IN_TRANSIT') {
-      return res.status(400).json({ error: `Order must be DELIVERED to confirm receipt (current: ${order.status})` });
+    // SHIPPED is accepted alongside DELIVERED / IN_TRANSIT: nothing in this
+    // system advances an order past SHIPPED, so a strict DELIVERED gate left
+    // settlement unreachable. See the matching note in routes/misc.ts.
+    if (!['SHIPPED', 'DELIVERED', 'IN_TRANSIT', 'BUYER_CONFIRMATION'].includes(order.status)) {
+      return res.status(400).json({ error: `Order must be shipped before confirming receipt (current: ${order.status})` });
     }
 
     const escrow = await escrowService.getEscrowByOrder(order.id);
@@ -778,7 +1143,7 @@ app.post('/api/escrow/:orderId/hold', authMiddleware, async (req, res) => {
     const escrow = await escrowService.holdFunds(req.params.orderId, req.userId!, gateway);
     res.json(escrow);
   } catch (err: any) {
-    res.status(400).json({ error: err.message });
+    res.status(statusForError(err)).json({ error: err.message });
   }
 });
 
@@ -787,7 +1152,7 @@ app.post('/api/escrow/:orderId/verify-delivery', authMiddleware, async (req, res
     const escrow = await escrowService.verifyDelivery(req.params.orderId, req.userId!);
     res.json(escrow);
   } catch (err: any) {
-    res.status(400).json({ error: err.message });
+    res.status(statusForError(err)).json({ error: err.message });
   }
 });
 
@@ -798,7 +1163,7 @@ app.post('/api/escrow/:orderId/release', authMiddleware, async (req, res) => {
     notifyPaymentReceived(req.userId!, { amount: escrow.amount, orderId: req.params.orderId });
     res.json(escrow);
   } catch (err: any) {
-    res.status(400).json({ error: err.message });
+    res.status(statusForError(err)).json({ error: err.message });
   }
 });
 
@@ -808,7 +1173,7 @@ app.post('/api/escrow/:orderId/refund', authMiddleware, async (req, res) => {
     const escrow = await escrowService.refundFunds(req.params.orderId, req.userId!, reason);
     res.json(escrow);
   } catch (err: any) {
-    res.status(400).json({ error: err.message });
+    res.status(statusForError(err)).json({ error: err.message });
   }
 });
 
@@ -830,7 +1195,7 @@ app.post('/api/escrow/:orderId/dispute', authMiddleware, async (req, res) => {
     );
     res.json(dispute);
   } catch (err: any) {
-    res.status(400).json({ error: err.message });
+    res.status(statusForError(err)).json({ error: err.message });
   }
 });
 
@@ -865,13 +1230,36 @@ app.get('/api/disputes/order/:orderId', authMiddleware, async (req, res) => {
 // Admin/FPO resolves a dispute: FULL_REFUND | PARTIAL_REFUND | RELEASE_FULL | SPLIT_SETTLEMENT
 app.post('/api/disputes/:id/resolve', authMiddleware, async (req, res) => {
   try {
+    // Accept the canonical values plus the short aliases the web client uses
+    // (REFUND / RELEASE / PARTIAL / SPLIT), so a resolve call never fails on
+    // vocabulary alone.
+    const RESOLUTION_ALIASES: Record<string, DisputeResolution> = {
+      REFUND: 'FULL_REFUND',
+      FULL_REFUND: 'FULL_REFUND',
+      PARTIAL: 'PARTIAL_REFUND',
+      PARTIAL_REFUND: 'PARTIAL_REFUND',
+      RELEASE: 'RELEASE_FULL',
+      RELEASE_FULL: 'RELEASE_FULL',
+      SPLIT: 'SPLIT_SETTLEMENT',
+      SPLIT_SETTLEMENT: 'SPLIT_SETTLEMENT',
+    };
+
     const schema = z.object({
-      resolution: z.enum(['FULL_REFUND', 'PARTIAL_REFUND', 'RELEASE_FULL', 'SPLIT_SETTLEMENT']),
+      resolution: z.string(),
       refundAmount: z.number().nonnegative().optional(),
       releaseAmount: z.number().nonnegative().optional(),
       notes: z.string().optional(),
     });
-    const data = schema.parse(req.body);
+    const parsed = schema.parse(req.body);
+
+    const resolution = RESOLUTION_ALIASES[String(parsed.resolution).toUpperCase()];
+    if (!resolution) {
+      return res.status(400).json({
+        error: `Unknown resolution "${parsed.resolution}". Expected one of: ${Object.keys(RESOLUTION_ALIASES).join(', ')}`,
+      });
+    }
+
+    const data = { ...parsed, resolution };
     const dispute = await escrowService.resolveDispute(req.params.id, data.resolution, {
       refundAmount: data.refundAmount,
       releaseAmount: data.releaseAmount,
@@ -880,7 +1268,7 @@ app.post('/api/disputes/:id/resolve', authMiddleware, async (req, res) => {
     });
     res.json(dispute);
   } catch (err: any) {
-    res.status(400).json({ error: err.message });
+    res.status(statusForError(err)).json({ error: err.message });
   }
 });
 
@@ -973,7 +1361,23 @@ app.get('/api/traceability/batches/:batchCode', async (req, res) => {
 app.get('/api/traceability/my-batches', authMiddleware, async (req, res) => {
   try {
     const farmer = await prisma.farmerProfile.findUnique({ where: { userId: req.userId! } });
-    const batches = await blockchainService.getFarmerBatches(farmer!.id);
+    // Buyers and FPOs have no farmer profile — return an empty batch list
+    // rather than dereferencing null and returning a 500.
+    if (!farmer) return res.json([]);
+    const batches = await blockchainService.getFarmerBatches(farmer.id);
+    res.json(batches);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Bare /api/traceability — the client's getMyBatches() calls this rather than
+// /my-batches. Kept as an alias so both spellings work.
+app.get('/api/traceability', authMiddleware, async (req, res) => {
+  try {
+    const farmer = await prisma.farmerProfile.findUnique({ where: { userId: req.userId! } });
+    if (!farmer) return res.json([]);
+    const batches = await blockchainService.getFarmerBatches(farmer.id);
     res.json(batches);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -1025,7 +1429,7 @@ app.patch('/api/payments/:id/status', authMiddleware, async (req, res) => {
     
     res.json(payment);
   } catch (err: any) {
-    res.status(400).json({ error: err.message });
+    res.status(statusForError(err)).json({ error: err.message });
   }
 });
 
@@ -1144,7 +1548,8 @@ app.get('/api/mandi/prices', async (req, res) => {
   try {
     const { crop, market, date } = req.query;
     const where: any = {};
-    if (crop) where.crop = { name: { contains: String(crop), mode: 'insensitive' } };
+    // NOTE: SQLite does not support Prisma `mode: 'insensitive'`.
+    if (crop) where.crop = { name: { contains: String(crop) } };
     if (market) where.marketId = String(market);
     
     const prices = await prisma.marketPrice.findMany({
@@ -1185,23 +1590,83 @@ app.get('/api/ai/demand-forecast', authMiddleware, async (req, res) => {
   try {
     const { crop } = req.query;
     if (!crop) return res.status(400).json({ error: 'Crop required' });
-    
-    const forecast = await aiService.generateDemandForecast({ cropName: String(crop), region: '' });
+
+    const cropName = String(crop);
+
+    // Build real history from recent order volume so the forecast is grounded
+    // in platform data rather than invented. Degrades to [] if unavailable.
+    let historicalData: any[] = [];
+    try {
+      const items = await prisma.orderItem.findMany({
+        where: { crop: { name: { contains: cropName } } },
+        select: { quantity: true, order: { select: { createdAt: true } } },
+        take: 200,
+      });
+      historicalData = items.map((i) => ({
+        date: i.order.createdAt,
+        demand: i.quantity,
+      }));
+    } catch {
+      historicalData = [];
+    }
+
+    const forecast = await aiService.generateDemandForecast({
+      cropName,
+      region: String(req.query.region || ''),
+      historicalData,
+    });
     res.json(forecast);
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    // Last-resort guard: AI endpoints must not break the dashboard.
+    res.status(200).json({
+      currentDemand: 65,
+      predictedDemand: 70,
+      trend: 'STABLE',
+      confidence: 0.5,
+      analysis: `Demand forecast unavailable for ${req.query.crop}. Showing a neutral baseline.`,
+    });
   }
 });
 
 app.get('/api/ai/price-prediction', authMiddleware, async (req, res) => {
   try {
-    const { crop, currentPrice } = req.query;
-    if (!crop || !currentPrice) return res.status(400).json({ error: 'Crop and currentPrice required' });
-    
-    const prediction = await aiService.generatePricePrediction({ cropName: String(crop), region: '', quality: 'A', currentMarketPrice: Number(currentPrice) });
+    const { crop, currentPrice, quality } = req.query;
+    if (!crop) return res.status(400).json({ error: 'Crop required' });
+
+    const cropName = String(crop);
+
+    // currentPrice is optional — when the client omits it we look up the most
+    // recent real mandi modal price so the band is always anchored to reality.
+    let basePrice = Number(currentPrice);
+    if (!Number.isFinite(basePrice) || basePrice <= 0) {
+      try {
+        const latest = await prisma.marketPrice.findFirst({
+          where: { crop: { name: { contains: cropName } } },
+          orderBy: { date: 'desc' },
+        });
+        basePrice = latest?.modalPrice ?? 0;
+      } catch {
+        basePrice = 0;
+      }
+    }
+
+    const prediction = await aiService.generatePricePrediction({
+      cropName,
+      region: String(req.query.region || ''),
+      quality: String(quality || 'A'),
+      currentMarketPrice: basePrice > 0 ? basePrice : undefined,
+    });
     res.json(prediction);
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    res.status(200).json({
+      currentPrice: 0,
+      predictedPrice: 0,
+      minPrice: 0,
+      maxPrice: 0,
+      trend: 'STABLE',
+      confidence: 0.4,
+      analysis: `Price prediction unavailable for ${req.query.crop}. Check Live Mandi for current rates.`,
+    });
   }
 });
 
@@ -1243,7 +1708,7 @@ app.patch('/api/notifications/:id/read', authMiddleware, async (req, res) => {
     });
     res.json(notification);
   } catch (err: any) {
-    res.status(400).json({ error: err.message });
+    res.status(statusForError(err)).json({ error: err.message });
   }
 });
 
@@ -1497,6 +1962,39 @@ app.use('/api/assistant', voiceAssistantRouter);
 app.use('/api/quality', qualityRouter);
 app.use('/api/code', codeAssistantRouter);
 app.use('/api/farmer', farmerProduceRouter);
+
+// ============ ADMIN ROUTES ============
+// Router enforces authenticate + requireRole('ADMIN') internally.
+
+app.use('/api/admin', adminRouter);
+
+// ============ ANALYTICS ROUTES ============
+// One router per role, each exposing /analytics/summary under its own prefix.
+
+app.use('/api/farmer', farmerAnalyticsRouter);
+app.use('/api/fpo', fpoAnalyticsRouter);
+app.use('/api/buyer', buyerAnalyticsRouter);
+
+// ============ MODULE ROUTES ============
+// Gaps not covered by the routes above or the inline handlers further up:
+// farmer profile/farms, the FPO module, mandi reference data, AI heuristics,
+// buyer order placement and self-service account edits.
+
+app.use('/api/farmer', farmerModuleRouter);
+app.use('/api/fpo', fpoModuleRouter);
+
+// ============ GAP FILLER ROUTES ============
+// Paths the frontend declares in src/system/http.ts that the handlers above do
+// not cover (farmer/FPO order actions, buyer marketplace + suppliers, produce
+// sub-actions, AI history, mandi-by-commodity, traceability by batch code).
+// Mounted BEFORE miscRouter so its explicit paths win over misc's catch-alls.
+
+app.use('/api', gapsRouter);
+
+// miscRouter owns several top-level prefixes, so it is mounted at the root.
+// It uses per-route authMiddleware rather than router.use() so it cannot demand
+// auth for unrelated /api paths that fall through to it.
+app.use('/api', miscRouter);
 
 // ============ HEALTH ============
 

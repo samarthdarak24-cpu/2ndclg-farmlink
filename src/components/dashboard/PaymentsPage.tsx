@@ -16,6 +16,8 @@ import { db } from '../../system/store';
 import { useSystem } from '../../system/SystemContext';
 import { getActorIds } from '../../system/session';
 import { resolveCropName, resolveUserName } from '../../system/relations';
+import { CheckAllBar, CheckAllCheckbox, CheckAllStatus, Checkbox } from '../selection/CheckboxUI';
+import { useSelection } from '../selection/useSelection';
 
 import {
   type Payment, type PaymentStatus,
@@ -174,6 +176,26 @@ export const PaymentsPage: React.FC = () => {
 
     return result;
   }, [payments, statusFilter, searchQuery, dateFilter]);
+
+  // Check-all over the transactions table. `filteredPayments` is the rendered
+  // set, so select-all matches the visible ledger; `payments` is the known set
+  // so picks survive a status/date/search change.
+  const paymentIds = useMemo(() => filteredPayments.map((p) => p.id), [filteredPayments]);
+  const allPaymentIds = useMemo(() => payments.map((p) => p.id), [payments]);
+  const selection = useSelection({ ids: paymentIds, allIds: allPaymentIds });
+
+  const selectedPayments = useMemo(
+    () => payments.filter((p) => selection.selectedSet.has(p.id)),
+    [payments, selection.selectedSet],
+  );
+
+  const [bulkNotice, setBulkNotice] = useState('');
+
+  const bulkStatement = () => {
+    const total = selectedPayments.reduce((s, p) => s + p.amount, 0);
+    setBulkNotice(`Statement prepared for ${selectedPayments.length} transaction${selectedPayments.length === 1 ? '' : 's'} · ₹${formatter.format(total)}`);
+    selection.clear();
+  };
 
   // Build chart data from real payments.
   const chartData = useMemo(() => {
@@ -673,11 +695,69 @@ export const PaymentsPage: React.FC = () => {
                 <Download className="w-3.5 h-3.5" /> Statement
               </motion.button>
             </div>
+
+            {/* Check-all toolbar */}
+            <div className="flex flex-wrap items-center gap-3 mt-3">
+              <CheckAllCheckbox
+                summary={selection.summary}
+                onToggleAll={selection.toggleAll}
+                noun="transactions"
+                testId="transactions-check-all"
+              />
+              <span className="text-xs text-[#8A938A] font-mono" data-testid="transactions-rowcount">
+                {filteredPayments.length} of {payments.length} transactions shown
+              </span>
+            </div>
           </div>
+
+          <div className="px-5 pt-4 space-y-3">
+            <CheckAllStatus
+              summary={selection.summary}
+              selectedIds={selection.selected}
+              idPrefix="transactions-check-all"
+            />
+
+            <CheckAllBar
+              summary={selection.summary}
+              noun="transaction"
+              onClear={selection.clear}
+              onInvert={selection.invert}
+              idPrefix="transactions-check-all"
+              actions={
+                <button
+                  onClick={bulkStatement}
+                  className="h-8 px-3 rounded-lg bg-[#3F6B3F] text-white text-xs font-medium hover:bg-[#2d5a3d]"
+                  data-testid="transactions-bulk-statement"
+                >
+                  Download statement
+                </button>
+              }
+            />
+
+            {bulkNotice && (
+              <div
+                className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800"
+                data-testid="transactions-bulk-notice"
+              >
+                {bulkNotice}
+              </div>
+            )}
+          </div>
+
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-[rgba(30,50,30,0.08)] bg-[#FAFAF5]">
+                  <th className="px-5 py-3 w-10">
+                    <Checkbox
+                      checked={selection.summary.all}
+                      indeterminate={selection.summary.some}
+                      onChange={selection.toggleAll}
+                      label={selection.summary.all ? 'Deselect all transactions' : 'Select all transactions'}
+                      size="md"
+                      testId="transactions-head-checkbox"
+                    />
+                  </th>
                   <th className="text-left px-5 py-3 text-xs font-medium text-[#687268]">Transaction</th>
                   <th className="text-left px-5 py-3 text-xs font-medium text-[#687268]">Order</th>
                   <th className="text-left px-5 py-3 text-xs font-medium text-[#687268] hidden md:table-cell">Buyer</th>
@@ -691,7 +771,7 @@ export const PaymentsPage: React.FC = () => {
               </thead>
               <tbody>
                 {filteredPayments.length === 0 ? (
-                  <tr><td colSpan={9} className="px-5 py-8 text-center text-sm text-[#8A938A]">No transactions match your filters.</td></tr>
+                  <tr><td colSpan={10} className="px-5 py-8 text-center text-sm text-[#8A938A]">No transactions match your filters.</td></tr>
                 ) : filteredPayments.map((p, idx) => (
                   <motion.tr
                     key={p.id}
@@ -699,8 +779,21 @@ export const PaymentsPage: React.FC = () => {
                     animate={{ opacity: 1, x: 0 }}
                     transition={{ duration: 0.35, delay: idx * 0.05, ease: [0.16, 1, 0.3, 1] }}
                     whileHover={{ backgroundColor: 'rgba(231, 236, 226, 0.4)' }}
-                    className="border-b border-[rgba(30,50,30,0.05)] table-row-interactive"
+                    className={`border-b border-[rgba(30,50,30,0.05)] table-row-interactive ${
+                      selection.selectedSet.has(p.id) ? 'bg-[#EEF3E8]' : ''
+                    }`}
+                    data-testid="transaction-row"
+                    data-row-id={p.id}
+                    data-checked={selection.selectedSet.has(p.id) ? 'true' : 'false'}
                   >
+                    <td className="px-5 py-3">
+                      <Checkbox
+                        checked={selection.selectedSet.has(p.id)}
+                        onChange={() => selection.toggle(p.id)}
+                        label={`Select transaction ${p.transactionId}`}
+                        testId={`transaction-check-${p.id}`}
+                      />
+                    </td>
                     <td className="px-5 py-3 font-mono text-xs text-[#18221C]">{p.transactionId}</td>
                     <td className="px-5 py-3 text-[#18221C]">{p.orderId}</td>
                     <td className="px-5 py-3 text-[#18221C] hidden md:table-cell">{p.buyer}</td>

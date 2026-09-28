@@ -32,6 +32,28 @@ window.matchMedia = () => ({
 window.scrollTo = () => {};
 window.HTMLElement.prototype.scrollIntoView = () => {};
 
+// `toast` in the dashboard UI kit falls back to window.alert() when no
+// <ToastProvider> is mounted, which is exactly the case when a screen is
+// mounted standalone here. jsdom does not implement alert, so calling it threw
+// and aborted the click handler *before* its own state cleanup ran — turning a
+// working feature into a reported failure. Record the calls instead.
+window.__alerts = [];
+window.alert = (...args) => { window.__alerts.push(args.join(' ')); };
+window.confirm = () => true;
+window.prompt = () => null;
+
+// Vite SSR-loads the app's modules, so their free-variable `alert` resolves
+// against the Node global rather than the jsdom window. Define it on both.
+setGlobalNow('alert', window.alert);
+setGlobalNow('confirm', window.confirm);
+setGlobalNow('prompt', window.prompt);
+
+function setGlobalNow(key, value) {
+  Object.defineProperty(globalThis, key, {
+    value, writable: true, configurable: true, enumerable: true,
+  });
+}
+
 // GSAP/plot libs ask for these during import.
 window.getComputedStyle = window.getComputedStyle.bind(window);
 

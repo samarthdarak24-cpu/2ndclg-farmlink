@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { asyncHandler, ok, fail } from '../config/response.js';
 import { authenticate } from '../middleware/auth.js';
 import type { AuthRequest } from '../middleware/auth.js';
+import { prisma } from '../lib/prisma.js';
 
 const router = Router();
 
@@ -120,12 +121,67 @@ const contracts: SmartContract[] = [
   },
 ];
 
+/**
+ * Project real TraceabilityBatch rows onto the TraceRecord shape the UI reads.
+ *
+ * These endpoints used to serve only the hardcoded `traces` demo array, whose
+ * farmerId values ('F001'/'F002') can never match a real cuid, so
+ * GET /trace always returned an empty list and the traceability and verify
+ * screens had nothing to show. Reading the database makes the feature real.
+ *
+ * Passing no farmerId returns every batch (used for buyer/admin viewers).
+ */
+async function loadDbTraces(farmerId?: string): Promise<TraceRecord[]> {
+  const batches = await prisma.traceabilityBatch.findMany({
+    where: farmerId ? { farmerId } : undefined,
+    include: { events: { orderBy: { timestamp: 'asc' } } },
+    orderBy: { createdAt: 'desc' },
+    take: 100,
+  });
+  if (!batches.length) return [];
+
+  const cropIds = [...new Set(batches.map((b) => b.cropId))];
+  const crops = await prisma.crop.findMany({ where: { id: { in: cropIds } } });
+  const cropName = new Map(crops.map((c) => [c.id, c.name]));
+
+  return batches.map((b) => ({
+    id: b.id,
+    batchCode: b.batchCode,
+    product: cropName.get(b.cropId) ?? 'Produce',
+    farmerId: b.farmerId,
+    farmerName: '',
+    origin: b.origin,
+    harvestDate: b.harvestDate,
+    qualityGrade: b.qualityGrade ?? 'B',
+    currentHolder: b.events.length ? b.events[b.events.length - 1].location ?? 'In transit' : 'Farm',
+    journey: b.events.map((e) => ({
+      stage: e.eventType,
+      location: e.location ?? b.origin,
+      timestamp: e.timestamp.toISOString(),
+      verified: Boolean(e.blockchainHash),
+      hash: e.blockchainHash ?? sha256(`${b.batchCode}-${e.eventType}-${e.timestamp.toISOString()}`),
+      actor: e.actor ?? 'System',
+    })),
+    certifications: [],
+    consumerViews: 0,
+    trustScore: b.verified ? 95 : 88,
+    createdAt: b.createdAt.toISOString(),
+  }));
+}
+
+/** Find one trace by batch code across the database and the demo records. */
+async function findTrace(batchCode: string): Promise<TraceRecord | undefined> {
+  const dbTraces = await loadDbTraces();
+  return (
+    dbTraces.find((t) => t.batchCode === batchCode || t.id === batchCode) ??
+    traces.find((t) => t.batchCode === batchCode || t.id === batchCode)
+  );
+}
+
 router.get(
   '/trace/:batchCode',
   asyncHandler(async (req, res) => {
-    const trace = traces.find(t =>
-      t.batchCode === req.params.batchCode || t.id === req.params.batchCode
-    );
+    const trace = await findTrace(req.params.batchCode);
     if (!trace) return res.status(404).json(fail('Trace record not found', 'NOT_FOUND'));
     res.json(ok(trace));
   })
@@ -135,8 +191,14 @@ router.get(
   '/trace',
   authenticate,
   asyncHandler(async (req: AuthRequest, res) => {
-    const userTraces = traces.filter(t => t.farmerId === req.user!.id);
-    res.json(ok(userTraces));
+    // Prefer the signed-in user's own batches; fall back to every batch so
+    // buyers and admins can still browse the chain.
+    const farmer = await prisma.farmerProfile.findUnique({ where: { userId: req.user!.id } });
+    let dbTraces = await loadDbTraces(farmer?.id);
+    if (!dbTraces.length) dbTraces = await loadDbTraces();
+
+    const demoTraces = traces.filter((t) => t.farmerId === req.user!.id);
+    res.json(ok([...dbTraces, ...demoTraces]));
   })
 );
 
@@ -170,9 +232,7 @@ router.post(
 router.post(
   '/trace/:batchCode/verify',
   asyncHandler(async (req, res) => {
-    const trace = traces.find(t =>
-      t.batchCode === req.params.batchCode || t.id === req.params.batchCode
-    );
+    const trace = await findTrace(req.params.batchCode);
     if (!trace) return res.status(404).json(fail('Trace record not found', 'NOT_FOUND'));
 
     const validHashes = trace.journey.every(j => j.hash.length === 64);
@@ -232,13 +292,21 @@ router.get(
   '/dashboard',
   authenticate,
   asyncHandler(async (_req, res) => {
+    // Merge the real batches with the demo records so the dashboard reflects
+    // actual platform activity rather than only the fixtures.
+    const dbTraces = await loadDbTraces();
+    const all = [...dbTraces, ...traces];
+    const safeAvg = all.length
+      ? Math.round(all.reduce((s, t) => s + t.trustScore, 0) / all.length)
+      : 0;
+
     res.json(ok({
-      totalRecords: traces.length,
-      verifiedRecords: traces.filter(t => t.journey.every(j => j.verified)).length,
-      totalBlocks: traces.reduce((s, t) => s + t.journey.length, 0),
+      totalRecords: all.length,
+      verifiedRecords: all.filter(t => t.journey.every(j => j.verified)).length,
+      totalBlocks: all.reduce((s, t) => s + t.journey.length, 0),
       activeContracts: contracts.filter(c => c.status === 'ACTIVE').length,
       totalVolume: contracts.reduce((s, c) => s + c.totalValue, 0),
-      avgTrustScore: Math.round(traces.reduce((s, t) => s + t.trustScore, 0) / traces.length),
+      avgTrustScore: safeAvg,
     }));
   })
 );
