@@ -56,3 +56,7 @@ introspect2.txt
 *.mp4
 *.mov
 *.avi
+
+# Verification screenshot output — regenerated on every run of the _verify-*.mjs
+# and _sweep-*.mjs scripts, so it is noise in the repo (and ~38MB).
+_shots/

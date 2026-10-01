@@ -48,15 +48,15 @@ const BuyerAiInsights: React.FC = () => {
     const recs = db.aiRecommendations.filter((r) => r.targetUserId === actor.userId || r.targetRole === 'BUYER');
     return recs.map((r, i) => ({
       id: r.id,
-      type: i % 3 === 0 ? 'DEMAND_FORECAST' : i % 3 === 1 ? 'PRICE_PREDICTION' : 'SUPPLIER_REC',
+      type: (i % 3 === 0 ? 'DEMAND_FORECAST' : i % 3 === 1 ? 'PRICE_PREDICTION' : 'SUPPLIER_REC') as AIInsight['type'],
       title: r.type.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
       message: r.message,
       confidence: 85 + (i % 15),
-      impact: i % 2 === 0 ? 'high' : 'medium',
-      crop: r.crop ?? undefined,
-      region: r.region ?? undefined,
-      recommendation: r.message,
-      actionLabel: i % 2 === 0 ? 'Explore Suppliers' : 'View Forecast',
+      // impact is compared against 'HIGH'/'MEDIUM' in the UI; the old lowercase
+      // values meant the badge always fell through to the neutral style.
+      impact: (i % 2 === 0 ? 'HIGH' : 'MEDIUM') as AIInsight['impact'],
+      actionable: true,
+      createdAt: new Date().toISOString(),
     })) as AIInsight[];
   }, [version]);
 
@@ -66,6 +66,38 @@ const BuyerAiInsights: React.FC = () => {
     db.produce.forEach((p) => counts.set(p.cropName, (counts.get(p.cropName) ?? 0) + 1));
     return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([c]) => c);
   }, [version]);
+  // "Best time to purchase" derived from the seeded mandi series (latest vs
+  // previous reading per crop) instead of hardcoded Wheat/Pomegranate/Grapes
+  // literals. Falling prices rank first as the best buying window.
+  const purchaseTiming = useMemo(() => {
+    const byCrop = new Map<string, { price: number; date: string; mandi: string }[]>();
+    for (const m of db.marketPrices) {
+      const arr = byCrop.get(m.crop) ?? [];
+      arr.push({ price: m.price, date: String(m.date), mandi: m.mandi });
+      byCrop.set(m.crop, arr);
+    }
+    const rows = [...byCrop.entries()].map(([crop, arr]) => {
+      arr.sort((a, b) => a.date.localeCompare(b.date));
+      const latest = arr[arr.length - 1];
+      const prev = arr[arr.length - 2] ?? latest;
+      const change = prev.price ? Math.round(((latest.price - prev.price) / prev.price) * 1000) / 10 : 0;
+      return { crop, change, delta: Math.abs(Math.round(latest.price - prev.price)), mandi: latest.mandi };
+    });
+    return rows
+      .sort((a, b) => a.change - b.change)
+      .slice(0, 3)
+      .map((r) => ({
+        crop: r.crop,
+        timing: r.change < -2 ? 'Now' : r.change < 0 ? 'Soon' : 'Hold',
+        reason:
+          r.change < 0
+            ? `Price easing ${Math.abs(r.change)}% vs last reading`
+            : `Price firming ${r.change}% — buy before it climbs`,
+        savings: `₹${r.delta.toLocaleString('en-IN')}/q`,
+        color: r.change < -2 ? 'emerald' : r.change < 0 ? 'amber' : 'red',
+      }));
+  }, [version]);
+
   const cropKey = crops.join('|');
 
   const [priceSeries, setPriceSeries] = useState<Record<string, any>[]>([]);
@@ -267,11 +299,10 @@ const BuyerAiInsights: React.FC = () => {
           <h3 className="text-sm font-semibold text-[#18221C]">Best Time to Purchase</h3>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {[
-            { crop: 'Wheat', timing: 'Now', reason: 'Seasonal low — 12% increase expected', savings: '₹300/q', color: 'emerald' },
-            { crop: 'Pomegranate', timing: 'Late Sept', reason: 'Peak harvest — 8-10% price drop', savings: '₹600/q', color: 'amber' },
-            { crop: 'Grapes', timing: 'Urgent', reason: 'Supply shortage — 25% drop expected', savings: '₹500/q', color: 'red' },
-          ].map(item => (
+          {purchaseTiming.length === 0 && (
+            <p className="text-xs text-[#687268]">No market readings available yet.</p>
+          )}
+          {purchaseTiming.map(item => (
             <div key={item.crop} className="p-3 rounded-lg bg-white border border-emerald-100">
               <div className="flex items-center justify-between mb-1">
                 <span className="text-sm font-medium text-[#18221C]">{item.crop}</span>

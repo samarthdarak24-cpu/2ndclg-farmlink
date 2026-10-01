@@ -1,759 +1,803 @@
-import React, { useMemo, useState, useCallback } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-  Plus, X, Check, Clock, TrendingUp, ChevronRight, MessageSquare,
-  MapPin, Package, Calendar, RefreshCw, Sparkles, Inbox,
+  Plus, X, Check, Clock, MapPin, Package, Calendar, RefreshCw,
+  Sparkles, Inbox, AlertTriangle, Layers, ChevronRight, Truck,
 } from 'lucide-react';
-import { db, emit, nextId } from '../../system/store';
+import { httpRequirements } from '../../system/http';
 import { useSystem } from '../../system/SystemContext';
-import { useBuyerRequirements, type RfqRow, type OfferRow } from './buyerLive';
-import { currentBuyerId } from './buyerLive';
-import {
-  CheckAllBar, CheckAllCheckbox, CheckAllStatus, Checkbox, useSelection,
-} from '../selection';
+import { emit } from '../../system/store';
+import { Loading } from '../ui/Loading';
+import { ErrorState } from '../ui/ErrorState';
+import { toast as toastBus } from './ui';
+
+// ---------------------------------------------------------------------------
+// Buyer procurement requirements + AI supplier matching + bulk procurement.
+//
+// Every value on this screen comes from the backend. Matching scores, the
+// per-factor breakdowns and the aggregation proposals are computed by
+// `server/src/services/matching.service.ts` and persisted in the database —
+// nothing here is invented in the browser.
+// ---------------------------------------------------------------------------
 
 const EASE = [0.16, 1, 0.3, 1] as [number, number, number, number];
 
 const container = {
   hidden: { opacity: 0 },
-  show: { opacity: 1, transition: { staggerChildren: 0.06, delayChildren: 0.04 } },
+  show: { opacity: 1, transition: { staggerChildren: 0.05, delayChildren: 0.03 } },
 };
 const item = {
   hidden: { opacity: 0, y: 14 },
-  show: { opacity: 1, y: 0, transition: { duration: 0.45, ease: EASE } },
+  show: { opacity: 1, y: 0, transition: { duration: 0.4, ease: EASE } },
 };
-const lift = { y: -3, transition: { duration: 0.2, ease: EASE } };
 
-const CROPS = ['Tomato', 'Onion', 'Wheat', 'Pomegranate', 'Potato', 'Soybean', 'Cotton'];
+const CROPS = ['Tomato', 'Onion', 'Grapes', 'Pomegranate', 'Wheat', 'Chilli', 'Potato', 'Banana', 'Soybean', 'Cotton'];
+const GRADES = ['A+', 'A', 'B', 'C'];
+const LOCATIONS = [
+  'Pune, Maharashtra', 'Mumbai, Maharashtra', 'Nashik, Maharashtra',
+  'Ahmednagar, Maharashtra', 'Solapur, Maharashtra', 'Sangli, Maharashtra',
+  'Kolhapur, Maharashtra', 'Nagpur, Maharashtra',
+];
 
-const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
-const qty = (n: number) => Math.round(n).toLocaleString('en-IN');
+const inr = (n: number) => `₹${Math.round(n || 0).toLocaleString('en-IN')}`;
+const qty = (n: number) => Math.round(n || 0).toLocaleString('en-IN');
+
+// Status → chip styling. Covers the full backend enum.
+const STATUS_META: Record<string, { label: string; cls: string }> = {
+  DRAFT: { label: 'Draft', cls: 'bg-slate-100 text-slate-700 border-slate-200' },
+  OPEN: { label: 'Open', cls: 'bg-blue-50 text-blue-700 border-blue-200' },
+  MATCHING: { label: 'Matching', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
+  PROPOSALS_AVAILABLE: { label: 'Proposals Ready', cls: 'bg-lime-50 text-lime-800 border-lime-200' },
+  ACCEPTED: { label: 'Accepted', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  PARTIALLY_FULFILLED: { label: 'Partly Fulfilled', cls: 'bg-orange-50 text-orange-700 border-orange-200' },
+  FULFILLED: { label: 'Fulfilled', cls: 'bg-emerald-100 text-emerald-800 border-emerald-300' },
+  CANCELLED: { label: 'Cancelled', cls: 'bg-rose-50 text-rose-700 border-rose-200' },
+  EXPIRED: { label: 'Expired', cls: 'bg-slate-100 text-slate-500 border-slate-200' },
+};
+
+const statusOf = (s: string) => STATUS_META[s] ?? { label: s, cls: 'bg-slate-100 text-slate-700 border-slate-200' };
+
+const scoreTone = (score: number) =>
+  score >= 85 ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+    : score >= 65 ? 'text-amber-700 bg-amber-50 border-amber-200'
+      : 'text-slate-600 bg-slate-50 border-slate-200';
+
+const inputCls = 'h-11 w-full rounded-xl border border-border bg-white px-3 text-sm focus:outline-none focus:border-brand-fresh';
 
 const EMPTY_FORM = {
-  crop: '',
+  cropName: '',
   variety: '',
   quantity: '',
-  unit: 'KG',
+  unit: 'kg',
   qualityRequired: 'A',
-  targetPrice: '',
-  deliveryLocation: '',
-  deliveryDate: '',
-  recurring: false,
+  minPrice: '',
+  maxPrice: '',
+  deliveryLocation: 'Pune, Maharashtra',
+  deliveryWindow: '09:00-18:00',
+  deadline: '',
   packaging: '',
-  description: '',
+  minShelfLifeDays: '',
+  requirements: '',
 };
+
+type View = 'requirements' | 'matches' | 'proposals';
 
 const BuyerRequirements: React.FC = () => {
   const { version } = useSystem();
-  const { rfqs, offers } = useBuyerRequirements();
 
-  const [showCreateForm, setShowCreateForm] = useState(false);
-  const [selectedRfq, setSelectedRfq] = useState<RfqRow | null>(null);
-  const [formData, setFormData] = useState(EMPTY_FORM);
+  const [requirements, setRequirements] = useState<any[]>([]);
+  const [stats, setStats] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [view, setView] = useState<View>('requirements');
+  const [active, setActive] = useState<any | null>(null);
+  const [matches, setMatches] = useState<any[]>([]);
+  const [plan, setPlan] = useState<any>(null);
+  const [proposals, setProposals] = useState<any[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const [showForm, setShowForm] = useState(false);
+  const [form, setForm] = useState(EMPTY_FORM);
   const [formError, setFormError] = useState('');
-  const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
-  // Accept / reject / negotiate are UI-level decisions for now; they are held
-  // here so the buyer's review state survives re-renders.
-  const [reviewState, setReviewState] = useState<Record<string, OfferRow['status']>>({});
+  // -------------------------------------------------------------- data load
+  const loadList = useCallback(async () => {
+    const res: any = await httpRequirements.list();
+    if (res?.success) {
+      setRequirements(res.data?.requirements ?? []);
+      setError(null);
+    } else {
+      setError(res?.message ?? 'Unable to load your requirements.');
+    }
+  }, []);
 
-  const offersWithState = useMemo(
-    () => offers.map((o) => ({ ...o, status: reviewState[o.id] ?? o.status })),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [offers, reviewState, version],
-  );
+  const loadHub = useCallback(async () => {
+    const res: any = await httpRequirements.procurement();
+    if (res?.success) setStats(res.data?.stats ?? null);
+  }, []);
 
-  const stats = useMemo(() => {
-    const open = rfqs.filter((r) => r.status === 'OPEN').length;
-    const pending = offersWithState.filter((o) => o.status === 'PENDING').length;
-    const accepted = offersWithState.filter((o) => o.status === 'ACCEPTED').length;
-    const avg = offersWithState.length
-      ? Math.round(offersWithState.reduce((s, o) => s + o.matchScore, 0) / offersWithState.length)
-      : 0;
-    return { open, total: offersWithState.length, pending, accepted, avg };
-  }, [rfqs, offersWithState]);
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    (async () => {
+      await Promise.all([loadList(), loadHub()]);
+      if (alive) setLoading(false);
+    })();
+    return () => { alive = false; };
+  }, [loadList, loadHub, version]);
 
-  // Check-all selection over the published RFQs. Every RFQ is selectable so a
-  // buyer can pause, close or re-broadcast a batch in one action.
-  const rfqIds = useMemo(() => rfqs.map((r) => r.id), [rfqs]);
-  const {
-    selected: selectedIds,
-    selectedSet,
-    summary,
-    toggle: toggleOne,
-    toggleAll,
-    clear: clearSelection,
-    invert: invertSelection,
-  } = useSelection({ ids: rfqIds });
+  // ------------------------------------------------------------- create RFQ
+  const submit = async () => {
+    setFormError('');
+    if (!form.cropName) return setFormError('Select a crop.');
+    const quantity = Number(form.quantity);
+    if (!Number.isFinite(quantity) || quantity <= 0) return setFormError('Enter a quantity greater than zero.');
+    if (!form.deliveryLocation) return setFormError('Enter a delivery location.');
 
-  const handleRfqCheck = useCallback(
-    (id: string, next: boolean) => {
-      if (next !== selectedSet.has(id)) toggleOne(id);
-    },
-    [selectedSet, toggleOne],
-  );
+    const minPrice = form.minPrice === '' ? null : Number(form.minPrice);
+    const maxPrice = form.maxPrice === '' ? null : Number(form.maxPrice);
+    if (minPrice != null && maxPrice != null && minPrice > maxPrice) {
+      return setFormError('Minimum price cannot exceed the maximum price.');
+    }
 
-  const notify = (text: string) => {
-    setToast({ id: Date.now(), text });
-    window.setTimeout(() => setToast(null), 2600);
-  };
+    setSubmitting(true);
+    const res: any = await httpRequirements.create({
+      cropName: form.cropName,
+      variety: form.variety || undefined,
+      quantity,
+      unit: form.unit,
+      qualityRequired: form.qualityRequired,
+      minPrice,
+      maxPrice,
+      deliveryLocation: form.deliveryLocation,
+      deliveryDistrict: form.deliveryLocation.split(',')[0]?.trim(),
+      deliveryWindow: form.deliveryWindow || undefined,
+      deadline: form.deadline || null,
+      packaging: form.packaging || undefined,
+      minShelfLifeDays: form.minShelfLifeDays === '' ? null : Number(form.minShelfLifeDays),
+      requirements: form.requirements || undefined,
+      status: 'OPEN',
+    });
 
-  const handleCreateRfq = () => {
-    if (!formData.crop || !formData.quantity || !formData.targetPrice) {
-      setFormError('Crop, quantity and target price are required.');
+    if (!res?.success) {
+      setSubmitting(false);
+      setFormError(res?.message ?? 'Could not publish the requirement.');
       return;
     }
-    const id = nextId('RFQ');
-    db.requirements.push({
-      id,
-      buyerId: currentBuyerId(),
-      buyerName: 'FreshRoots',
-      buyerLocation: formData.deliveryLocation || 'Mumbai APMC',
-      crop: formData.crop,
-      variety: formData.variety || 'Any',
-      quantity: Number(formData.quantity),
-      unit: formData.unit,
-      quality: formData.qualityRequired,
-      maxPrice: Number(formData.targetPrice),
-      deliveryDate: formData.deliveryDate,
-      deliveryLocation: formData.deliveryLocation || 'Mumbai APMC',
-      packaging: formData.packaging,
-      recurring: formData.recurring,
-      description: formData.description,
-      status: 'Open',
-      postedDate: new Date().toISOString().slice(0, 10),
-    });
+
+    // Publish then immediately run matching, so the buyer lands on real
+    // proposals instead of a dead "open" row.
+    const created = res.data;
+    await httpRequirements.match(created.id);
+    await Promise.all([loadList(), loadHub()]);
     emit();
-    setFormData(EMPTY_FORM);
-    setFormError('');
-    setShowCreateForm(false);
-    notify('Requirement published — matching FPOs have been notified.');
+    setSubmitting(false);
+    setShowForm(false);
+    setForm(EMPTY_FORM);
+    setView('requirements');
+    toastBus.success(`Requirement ${created.requirementCode} published — suppliers matched.`);
   };
 
-  const setOfferStatus = (offerId: string, status: OfferRow['status'], message: string) => {
-    setReviewState((prev) => ({ ...prev, [offerId]: status }));
-    notify(message);
+  // ------------------------------------------------------------- open detail
+  const openRequirement = useCallback(async (r: any) => {
+    setActive(r);
+    setView('matches');
+    setBusy('detail');
+    const [m, p] = await Promise.all([
+      httpRequirements.getMatches(r.id),
+      httpRequirements.getProposals(r.id),
+    ]);
+    if (m?.success) {
+      setMatches(m.data?.matches ?? []);
+      setPlan(m.data?.plan ?? null);
+    } else {
+      setMatches([]);
+      setPlan(null);
+    }
+    setProposals(p?.success ? (p.data?.proposals ?? []) : []);
+    setBusy(null);
+  }, []);
+
+  const refreshMatches = async () => {
+    if (!active) return;
+    setBusy('match');
+    const res: any = await httpRequirements.match(active.id);
+    if (res?.success) {
+      setMatches(res.data?.matches ?? []);
+      setPlan(res.data?.plan ?? null);
+      toastBus.success(`${res.data?.matches?.length ?? 0} supplier(s) matched.`);
+      await loadList();
+    } else {
+      toastBus.error(res?.message ?? 'Matching failed.');
+    }
+    setBusy(null);
   };
 
-  const rfqOffers = selectedRfq
-    ? offersWithState.filter((o) => o.rfqId === selectedRfq.id)
-    : [];
+  const buildProposal = async () => {
+    if (!active) return;
+    setBusy('proposal');
+    const res: any = await httpRequirements.createProposal(active.id, {
+      notes: 'Auto-aggregated from the highest-scoring verified suppliers.',
+    });
+    if (res?.success) {
+      setProposals((prev) => [res.data, ...prev]);
+      setView('proposals');
+      toastBus.success(
+        res.data.supplierCount > 1
+          ? `Aggregated proposal built across ${res.data.supplierCount} suppliers.`
+          : `Proposal built from ${res.data.allocations?.[0]?.supplierName ?? 'supplier'}.`,
+      );
+      await loadList();
+    } else {
+      toastBus.error(res?.message ?? 'Could not build a proposal.');
+    }
+    setBusy(null);
+  };
+
+  const acceptProposal = async (proposalId: string) => {
+    setBusy('accept:' + proposalId);
+    const res: any = await httpRequirements.acceptProposal(proposalId);
+    setBusy(null);
+    if (!res?.success) {
+      toastBus.error(res?.message ?? 'Could not accept the proposal.');
+      return;
+    }
+    const n = res.data?.allocations?.length ?? 0;
+    toastBus.success(
+      `Order ${res.data.order.orderNumber} created — ${n} supplier allocation${n === 1 ? '' : 's'}, ${inr(res.data.summary.total)} total.`,
+    );
+    await Promise.all([loadList(), loadHub()]);
+    if (active) await openRequirement(active);
+    emit();
+  };
+
+  const cancelRequirement = async (r: any) => {
+    setBusy('cancel:' + r.id);
+    const res: any = await httpRequirements.cancel(r.id);
+    setBusy(null);
+    if (res?.success) {
+      toastBus.success('Requirement cancelled.');
+      await Promise.all([loadList(), loadHub()]);
+      emit();
+    } else {
+      toastBus.error(res?.message ?? 'Could not cancel.');
+    }
+  };
+
+  const summary = useMemo(() => ({
+    open: requirements.filter((r) => r.status === 'OPEN').length,
+    proposalsReady: requirements.filter((r) => r.status === 'PROPOSALS_AVAILABLE').length,
+    accepted: requirements.filter((r) => ['ACCEPTED', 'PARTIALLY_FULFILLED', 'FULFILLED'].includes(r.status)).length,
+    total: requirements.length,
+  }), [requirements]);
+
+  // ------------------------------------------------------------------ render
+  if (loading) {
+    return (
+      <div className="p-6">
+        <Loading text="Loading your procurement requirements…" />
+      </div>
+    );
+  }
+
+  if (error && !requirements.length) {
+    return (
+      <div className="p-6">
+        <ErrorState
+          message={`Unable to load requirements — ${error}`}
+          onRetry={() => { setLoading(true); loadList().finally(() => setLoading(false)); }}
+        />
+      </div>
+    );
+  }
 
   return (
-    <motion.div variants={container} initial="hidden" animate="show" className="space-y-6">
-      {/* Header */}
-      <motion.div variants={item} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <motion.div variants={container} initial="hidden" animate="show" className="space-y-5">
+      {/* ------------------------------------------------------------ header */}
+      <motion.div variants={item} className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h2 className="text-xl font-bold text-foreground">Procurement Requirements</h2>
-          <p className="text-sm text-foreground-secondary mt-0.5">
-            Publish RFQs and review quotations matched against live FPO stock
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-brand-primary">
+            <Layers className="h-4 w-4" /> Bulk procurement
+          </div>
+          <h1 className="mt-2 font-display text-2xl font-bold text-foreground">Procurement Requirements</h1>
+          <p className="mt-1 text-sm text-foreground-secondary">
+            Post demand and let AI supplier matching find the best supply — from one supplier or aggregated across many.
           </p>
         </div>
-        <motion.button
-          whileHover={lift}
-          whileTap={{ scale: 0.97 }}
-          onClick={() => setShowCreateForm(true)}
-          className="h-10 px-4 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary shadow-sm flex items-center gap-2 self-start"
+        <button
+          onClick={() => { setShowForm(true); setFormError(''); }}
+          className="inline-flex h-11 items-center gap-2 rounded-xl bg-brand-deep px-5 text-sm font-semibold text-white transition-colors hover:bg-[#1c2e24]"
         >
-          <Plus className="w-4 h-4" /> Create Requirement
-        </motion.button>
+          <Plus className="h-4 w-4" /> New Requirement
+        </button>
       </motion.div>
 
-      {/* Stats */}
-      <motion.div variants={container} className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {[
-          { label: 'Active RFQs', value: stats.open, icon: Package, tone: 'text-brand-primary' },
-          { label: 'Matched Offers', value: stats.total, icon: Inbox, tone: 'text-foreground' },
-          { label: 'Pending Review', value: stats.pending, icon: Clock, tone: 'text-amber-600' },
-          { label: 'Avg Match Score', value: `${stats.avg}%`, icon: TrendingUp, tone: 'text-emerald-600' },
-        ].map((s) => (
-          <motion.div
-            key={s.label}
-            variants={item}
-            whileHover={lift}
-            className="rounded-2xl border border-border/70 bg-white p-4 shadow-card"
+      {/* ------------------------------------------------------------- stats */}
+      <motion.div variants={item} className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard label="Open requirements" value={summary.open} icon={<Clock className="h-4 w-4" />} />
+        <StatCard label="Proposals ready" value={summary.proposalsReady} icon={<Sparkles className="h-4 w-4" />} accent />
+        <StatCard label="Accepted" value={summary.accepted} icon={<Check className="h-4 w-4" />} />
+        <StatCard label="Total procured" value={`${qty(stats?.totalProcured ?? 0)} kg`} icon={<Package className="h-4 w-4" />} />
+      </motion.div>
+
+      {/* --------------------------------------------------------- tab switch */}
+      <motion.div variants={item} className="flex w-fit gap-1 rounded-2xl border border-border bg-white p-1">
+        {([
+          ['requirements', 'Requirements', requirements.length],
+          ['matches', 'AI Matching', matches.length],
+          ['proposals', 'Proposals', proposals.length],
+        ] as const).map(([key, label, count]) => (
+          <button
+            key={key}
+            onClick={() => { if (key !== 'requirements' && !active) return; setView(key as View); }}
+            disabled={key !== 'requirements' && !active}
+            className={`rounded-xl px-4 py-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+              view === key ? 'bg-brand-deep text-white' : 'text-foreground-secondary hover:bg-background-secondary'
+            }`}
           >
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs text-foreground-secondary">{s.label}</span>
-              <s.icon className={`w-4 h-4 ${s.tone}`} />
-            </div>
-            <div className={`text-xl font-bold font-mono ${s.tone}`}>{s.value}</div>
-          </motion.div>
+            {label} {count > 0 && <span className="ml-1 opacity-70">{count}</span>}
+          </button>
         ))}
       </motion.div>
 
-      {/* Active Requirements */}
-      <motion.section variants={item} className="rounded-2xl border border-border/70 bg-white shadow-card overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-border/60">
-          <div>
-            <h3 className="text-sm font-semibold text-foreground">Active Requirements</h3>
-            <p className="text-xs text-foreground-muted mt-0.5">
-              {rfqs.length} published · {stats.open} open for quotation
-            </p>
-          </div>
-          <CheckAllCheckbox
-            summary={summary}
-            onToggleAll={toggleAll}
-            noun="requirements"
-            testId="requirements-check-all"
-          />
-        </div>
-
-        {/* Check-all selection state: raw tri-state, counts and live ids. */}
-        <div className="px-5 pt-4">
-          <CheckAllStatus
-            summary={summary}
-            selectedIds={selectedIds}
-            idPrefix="requirements-check-all"
-            testId="requirements-check-all-status"
-          />
-        </div>
-
-        <div className="px-5 pt-3">
-          <CheckAllBar
-            summary={summary}
-            noun="requirement"
-            onClear={clearSelection}
-            onInvert={invertSelection}
-            idPrefix="requirements-check-all"
-            testId="requirements-check-all-bar"
-            actions={
-              <button
-                onClick={() => { notify(`Closing ${summary.count} requirement(s)`); clearSelection(); }}
-                className="h-8 rounded-lg bg-brand-deep px-3 text-xs font-medium text-white hover:bg-brand-primary"
-                data-testid="requirements-bulk-close"
-              >
-                Close selected
-              </button>
-            }
-          />
-        </div>
-
-        <div className="divide-y divide-border/50">
-          {rfqs.length === 0 ? (
-            <div className="px-5 py-12 text-center">
-              <Package className="w-8 h-8 mx-auto mb-2 text-foreground-muted opacity-40" />
-              <p className="text-sm text-foreground-secondary">No requirements yet.</p>
-              <p className="text-xs text-foreground-muted mt-1">
-                Publish an RFQ and FPOs with matching stock will be able to quote.
-              </p>
-            </div>
-          ) : (
-            rfqs.map((rfq, i) => {
-              const checked = selectedSet.has(rfq.id);
-              return (
-              <motion.div
-                key={rfq.id}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: Math.min(i, 8) * 0.04, duration: 0.4, ease: EASE }}
-                className={`px-5 py-4 transition-colors ${checked ? 'bg-brand-subtle/60' : 'hover:bg-background-secondary/60'}`}
-                data-testid="requirement-row"
-                data-row-id={rfq.id}
-                data-checked={checked ? 'true' : 'false'}
-              >
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex items-start gap-3 min-w-0">
-                    <Checkbox
-                      checked={checked}
-                      onChange={(next) => handleRfqCheck(rfq.id, next)}
-                      label={`Select requirement ${rfq.id}`}
-                      testId={`requirement-check-${rfq.id}`}
-                      className="mt-0.5"
-                    />
-                    <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h4 className="text-sm font-semibold text-foreground">
-                        {rfq.crop} <span className="text-foreground-secondary font-normal">— {rfq.variety}</span>
-                      </h4>
-                      <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 ring-1 ring-sky-200">
-                        {rfq.id}
-                      </span>
-                      {rfq.recurring && (
-                        <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-brand-subtle text-brand-deep ring-1 ring-brand-fresh/30 flex items-center gap-1">
-                          <RefreshCw className="w-2.5 h-2.5" /> Recurring
-                        </span>
-                      )}
-                    </div>
-                    {rfq.description && (
-                      <p className="text-xs text-foreground-secondary mt-1 line-clamp-1">{rfq.description}</p>
-                    )}
-                  </div>
-                  <span
-                    className={`text-[10px] font-medium px-2 py-0.5 rounded-full shrink-0 ${
-                      rfq.status === 'OPEN'
-                        ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
-                        : rfq.status === 'QUOTED'
-                          ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200'
-                          : 'bg-slate-50 text-slate-600 ring-1 ring-slate-200'
-                    }`}
+      <AnimatePresence mode="wait">
+        {/* ================================================== REQUIREMENTS */}
+        {view === 'requirements' && (
+          <motion.div key="reqs" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-3">
+            {requirements.length === 0 ? (
+              <EmptyBlock
+                text="No procurement requirements yet"
+                hint="Post your first requirement and AI matching will find suppliers immediately."
+                actionLabel="Create Requirement"
+                onAction={() => setShowForm(true)}
+              />
+            ) : (
+              requirements.map((r) => {
+                const meta = statusOf(r.status);
+                const live = ['OPEN', 'MATCHING', 'PROPOSALS_AVAILABLE'].includes(r.status);
+                return (
+                  <motion.div
+                    key={r.id}
+                    variants={item}
+                    className="rounded-2xl border border-border bg-white p-4 transition-shadow hover:shadow-md"
                   >
-                    {rfq.status}
-                  </span>
-                </div>
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${meta.cls}`}>{meta.label}</span>
+                          <span className="font-mono text-[11px] text-foreground-muted">{r.requirementCode}</span>
+                        </div>
+                        <h3 className="mt-2 font-display text-lg font-bold text-foreground">
+                          {qty(r.quantity)} {r.unit} {r.cropName}
+                          {r.variety ? <span className="text-sm font-normal text-foreground-secondary"> · {r.variety}</span> : null}
+                        </h3>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-foreground-secondary">
+                          <span className="inline-flex items-center gap-1"><MapPin className="h-3 w-3" />{r.deliveryLocation}</span>
+                          <span className="inline-flex items-center gap-1"><Check className="h-3 w-3" />Grade {r.qualityRequired}</span>
+                          {r.minPrice != null && r.maxPrice != null && (
+                            <span className="font-semibold text-foreground">{inr(r.minPrice)}–{inr(r.maxPrice)}/{r.unit}</span>
+                          )}
+                          {r.deadline && (
+                            <span className="inline-flex items-center gap-1"><Calendar className="h-3 w-3" />by {r.deadline}</span>
+                          )}
+                        </div>
+                      </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-3 mt-3">
-                  <div>
-                    <span className="text-[10px] text-foreground-muted block">Quantity</span>
-                    <span className="text-xs font-mono font-medium text-foreground">{qty(rfq.quantity)} {rfq.unit}</span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-foreground-muted block">Target Price</span>
-                    <span className="text-xs font-mono font-medium text-brand-primary">{inr(rfq.targetPrice)}/q</span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-foreground-muted block">Delivery</span>
-                    <span className="text-xs font-mono font-medium text-foreground">{rfq.deliveryDate || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-foreground-muted block">Matches</span>
-                    <span className="text-xs font-mono font-medium text-foreground">{rfq.responses}</span>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between mt-3 pt-3 border-t border-border/50">
-                  <div className="flex items-center gap-2 text-xs text-foreground-secondary min-w-0">
-                    <MapPin className="w-3 h-3 shrink-0" />
-                    <span className="truncate">{rfq.deliveryLocation}</span>
-                  </div>
-                  <button
-                    onClick={() => setSelectedRfq(rfq)}
-                    className="text-xs text-brand-primary font-medium flex items-center gap-1 hover:underline shrink-0"
-                  >
-                    View Offers <ChevronRight className="w-3 h-3" />
-                  </button>
-                </div>
-                </div>
-              </motion.div>
-              );
-            })
-          )}
-        </div>
-      </motion.section>
-
-      {/* Matched Quotations */}
-      <motion.section variants={item} className="rounded-2xl border border-border/70 bg-white shadow-card overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-border/60">
-          <div>
-            <h3 className="text-sm font-semibold text-foreground">Matched Quotations</h3>
-            <p className="text-xs text-foreground-muted mt-0.5">
-              Live lots from FPOs and farmers that answer your open RFQs
-            </p>
-          </div>
-          <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 ring-1 ring-violet-200 flex items-center gap-1">
-            <Sparkles className="w-3 h-3" /> AI matched
-          </span>
-        </div>
-
-        <div className="divide-y divide-border/50">
-          {offersWithState.length === 0 ? (
-            <div className="px-5 py-12 text-center">
-              <Inbox className="w-8 h-8 mx-auto mb-2 text-foreground-muted opacity-40" />
-              <p className="text-sm text-foreground-secondary">No matching lots yet.</p>
-              <p className="text-xs text-foreground-muted mt-1">
-                Offers appear automatically when a listing matches your crop, price and quality.
-              </p>
-            </div>
-          ) : (
-            offersWithState.map((offer, i) => (
-              <motion.div
-                key={offer.id}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: Math.min(i, 8) * 0.04, duration: 0.4, ease: EASE }}
-                className="px-5 py-4"
-              >
-                <div className="flex items-start justify-between gap-4 mb-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h4 className="text-sm font-semibold text-foreground">{offer.sellerName}</h4>
-                      <span
-                        className={`text-[10px] font-medium px-2 py-0.5 rounded-full ring-1 ${
-                          offer.matchScore >= 90
-                            ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
-                            : offer.matchScore >= 75
-                              ? 'bg-amber-50 text-amber-700 ring-amber-200'
-                              : 'bg-slate-50 text-slate-600 ring-slate-200'
-                        }`}
-                      >
-                        {offer.matchScore}% Match
-                      </span>
-                      {offer.status !== 'PENDING' && (
-                        <span
-                          className={`text-[10px] font-medium px-2 py-0.5 rounded-full ring-1 ${
-                            offer.status === 'ACCEPTED'
-                              ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
-                              : offer.status === 'NEGOTIATING'
-                                ? 'bg-sky-50 text-sky-700 ring-sky-200'
-                                : 'bg-rose-50 text-rose-700 ring-rose-200'
-                          }`}
+                      <div className="flex shrink-0 items-center gap-2">
+                        {live && (
+                          <button
+                            onClick={() => cancelRequirement(r)}
+                            disabled={busy === 'cancel:' + r.id}
+                            className="h-9 rounded-lg border border-border px-3 text-xs font-semibold text-foreground-secondary hover:bg-background-secondary disabled:opacity-50"
+                          >
+                            {busy === 'cancel:' + r.id ? 'Cancelling…' : 'Cancel'}
+                          </button>
+                        )}
+                        <button
+                          onClick={() => openRequirement(r)}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand-deep px-3.5 text-xs font-semibold text-white hover:bg-[#1c2e24]"
                         >
-                          {offer.status}
-                        </span>
-                      )}
+                          View matches <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
-                    <p className="text-xs text-foreground-secondary mt-0.5">
-                      {offer.sellerLocation} · {offer.crop} · RFQ {offer.rfqId}
+                  </motion.div>
+                );
+              })
+            )}
+          </motion.div>
+        )}
+
+        {/* ======================================================= MATCHING */}
+        {view === 'matches' && (
+          <motion.div key="matches" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-4">
+            {active && (
+              <div className="rounded-2xl border border-brand-fresh/30 bg-brand-fresh/5 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-[0.14em] text-brand-primary">Matching against</p>
+                    <p className="mt-1 font-display text-base font-bold text-foreground">
+                      {qty(active.quantity)} {active.unit} {active.cropName} · Grade {active.qualityRequired} · {active.deliveryLocation}
                     </p>
                   </div>
-                  <span className="text-sm font-mono font-bold text-brand-primary shrink-0">
-                    {inr(offer.pricePerUnit)}/q
-                  </span>
+                  <button
+                    onClick={refreshMatches}
+                    disabled={busy === 'match'}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-white px-3.5 text-xs font-semibold hover:bg-background-secondary disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${busy === 'match' ? 'animate-spin' : ''}`} /> Re-run matching
+                  </button>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-3">
-                  <div>
-                    <span className="text-[10px] text-foreground-muted block">Quantity</span>
-                    <span className="text-xs font-mono font-medium text-foreground">{qty(offer.quantity)} {offer.unit}</span>
+                {plan && (
+                  <div className="mt-3 grid grid-cols-2 gap-3 border-t border-brand-fresh/20 pt-3 sm:grid-cols-4">
+                    <MiniStat label="Suppliers found" value={matches.length} />
+                    <MiniStat label="Plan type" value={plan.kind === 'MULTI_SUPPLIER' ? 'Multi-supplier' : 'Single supplier'} />
+                    <MiniStat label="Coverage" value={`${plan.coveragePct}%`} />
+                    <MiniStat label="Shortfall" value={plan.shortfall > 0 ? `${qty(plan.shortfall)} ${active.unit}` : 'None'} />
                   </div>
-                  <div>
-                    <span className="text-[10px] text-foreground-muted block">Quality</span>
-                    <span className="text-xs font-mono font-medium text-foreground">Grade {offer.quality}</span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-foreground-muted block">Delivery</span>
-                    <span className="text-xs font-mono font-medium text-foreground">{offer.deliveryDate || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-foreground-muted block">Listed</span>
-                    <span className="text-xs font-mono font-medium text-foreground">{offer.submittedAt || '—'}</span>
-                  </div>
-                </div>
-
-                {offer.notes && (
-                  <p className="text-xs text-foreground-secondary mt-3 italic">“{offer.notes}”</p>
                 )}
+              </div>
+            )}
 
-                <div className="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-border/50">
-                  <motion.button
-                    whileTap={{ scale: 0.97 }}
-                    onClick={() => setOfferStatus(offer.id, 'ACCEPTED', `Offer from ${offer.sellerName} accepted.`)}
-                    className="h-8 px-4 rounded-lg bg-brand-deep text-white text-xs font-medium hover:bg-brand-primary flex items-center gap-1.5"
-                  >
-                    <Check className="w-3 h-3" /> Accept
-                  </motion.button>
-                  <motion.button
-                    whileTap={{ scale: 0.97 }}
-                    onClick={() => setOfferStatus(offer.id, 'NEGOTIATING', 'Negotiation request sent.')}
-                    className="h-8 px-4 rounded-lg border border-border text-xs font-medium text-foreground hover:border-brand-fresh flex items-center gap-1.5"
-                  >
-                    <MessageSquare className="w-3 h-3" /> Negotiate
-                  </motion.button>
-                  <motion.button
-                    whileTap={{ scale: 0.97 }}
-                    onClick={() => setOfferStatus(offer.id, 'REJECTED', 'Offer rejected.')}
-                    className="h-8 px-4 rounded-lg border border-border text-xs font-medium text-rose-600 hover:border-rose-300 flex items-center gap-1.5"
-                  >
-                    <X className="w-3 h-3" /> Reject
-                  </motion.button>
-                </div>
-              </motion.div>
-            ))
-          )}
-        </div>
-      </motion.section>
+            {busy === 'detail' ? (
+              <Loading text="Scoring suppliers…" />
+            ) : matches.length === 0 ? (
+              <EmptyBlock
+                text="No eligible suppliers matched"
+                hint="No active listing can serve this requirement right now. Widen the price band or the delivery window and re-run matching."
+                actionLabel="Re-run matching"
+                onAction={refreshMatches}
+              />
+            ) : (
+              <div className="space-y-3">
+                {matches.map((m) => <MatchCard key={m.id} match={m} />)}
+              </div>
+            )}
 
-      {/* Create Requirement Modal */}
-      <AnimatePresence>
-        {showCreateForm && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setShowCreateForm(false)}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm"
-          >
-            <motion.div
-              initial={{ opacity: 0, y: 24, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 16, scale: 0.98 }}
-              transition={{ duration: 0.3, ease: EASE }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-lg bg-white rounded-2xl shadow-float max-h-[90vh] overflow-y-auto"
-            >
-              <div className="flex items-center justify-between px-5 py-4 border-b border-border/60">
-                <h3 className="text-base font-semibold text-foreground">Create Procurement Requirement</h3>
+            {matches.length > 0 && (
+              <div className="flex justify-end">
                 <button
-                  onClick={() => setShowCreateForm(false)}
-                  className="w-8 h-8 rounded-full bg-background-secondary grid place-items-center text-foreground-secondary hover:bg-border/40"
+                  onClick={buildProposal}
+                  disabled={busy === 'proposal'}
+                  className="inline-flex h-11 items-center gap-2 rounded-xl bg-brand-deep px-5 text-sm font-semibold text-white hover:bg-[#1c2e24] disabled:opacity-60"
                 >
-                  <X className="w-4 h-4" />
+                  <Layers className={`h-4 w-4 ${busy === 'proposal' ? 'animate-pulse' : ''}`} />
+                  {busy === 'proposal' ? 'Building proposal…' : 'Build procurement proposal'}
                 </button>
               </div>
+            )}
+          </motion.div>
+        )}
 
-              <div className="px-5 py-5 space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs text-foreground-secondary block mb-1">Crop *</label>
-                    <select
-                      value={formData.crop}
-                      onChange={(e) => setFormData({ ...formData, crop: e.target.value })}
-                      className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
-                    >
-                      <option value="">Select crop</option>
-                      {CROPS.map((c) => <option key={c}>{c}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="text-xs text-foreground-secondary block mb-1">Variety</label>
-                    <input
-                      value={formData.variety}
-                      onChange={(e) => setFormData({ ...formData, variety: e.target.value })}
-                      placeholder="e.g. Hybrid Roma"
-                      className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs text-foreground-secondary block mb-1">Quantity (kg) *</label>
-                    <input
-                      type="number"
-                      value={formData.quantity}
-                      onChange={(e) => setFormData({ ...formData, quantity: e.target.value })}
-                      placeholder="5000"
-                      className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs text-foreground-secondary block mb-1">Quality Required</label>
-                    <select
-                      value={formData.qualityRequired}
-                      onChange={(e) => setFormData({ ...formData, qualityRequired: e.target.value })}
-                      className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
-                    >
-                      <option value="A+">A+ (Premium)</option>
-                      <option value="A">A (Standard)</option>
-                      <option value="B">B (Basic)</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs text-foreground-secondary block mb-1">Target Price (₹/q) *</label>
-                    <input
-                      type="number"
-                      value={formData.targetPrice}
-                      onChange={(e) => setFormData({ ...formData, targetPrice: e.target.value })}
-                      placeholder="2800"
-                      className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs text-foreground-secondary block mb-1">Delivery Date</label>
-                    <input
-                      type="date"
-                      value={formData.deliveryDate}
-                      onChange={(e) => setFormData({ ...formData, deliveryDate: e.target.value })}
-                      className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs text-foreground-secondary block mb-1">Delivery Location</label>
-                    <input
-                      value={formData.deliveryLocation}
-                      onChange={(e) => setFormData({ ...formData, deliveryLocation: e.target.value })}
-                      placeholder="Mumbai APMC"
-                      className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs text-foreground-secondary block mb-1">Packaging</label>
-                    <input
-                      value={formData.packaging}
-                      onChange={(e) => setFormData({ ...formData, packaging: e.target.value })}
-                      placeholder="20kg Crates"
-                      className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
-                    />
-                  </div>
-                </div>
-
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={formData.recurring}
-                    onChange={(e) => setFormData({ ...formData, recurring: e.target.checked })}
-                    className="w-4 h-4 rounded border-border text-brand-primary focus:ring-brand-primary"
-                  />
-                  <span className="text-sm text-foreground">Recurring order</span>
-                </label>
-
-                <div>
-                  <label className="text-xs text-foreground-secondary block mb-1">Description</label>
-                  <textarea
-                    value={formData.description}
-                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                    placeholder="Additional requirements or notes..."
-                    className="w-full h-20 px-3 py-2 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh resize-none"
-                  />
-                </div>
-
-                {formError && (
-                  <p className="text-xs text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">{formError}</p>
-                )}
-
-                <div className="rounded-xl bg-brand-subtle px-3 py-2.5 text-xs text-brand-deep flex items-start gap-2">
-                  <TrendingUp className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>Your RFQ is matched against live FPO and farmer stock on price, quantity coverage and grade.</span>
-                </div>
-
-                <div className="flex gap-2 pt-1">
-                  <button
-                    onClick={() => { setShowCreateForm(false); setFormError(''); }}
-                    className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground hover:border-brand-fresh"
-                  >
-                    Cancel
-                  </button>
-                  <motion.button
-                    whileTap={{ scale: 0.98 }}
-                    onClick={handleCreateRfq}
-                    className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary"
-                  >
-                    Publish RFQ
-                  </motion.button>
-                </div>
-              </div>
-            </motion.div>
+        {/* ====================================================== PROPOSALS */}
+        {view === 'proposals' && (
+          <motion.div key="props" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-3">
+            {proposals.length === 0 ? (
+              <EmptyBlock
+                text="No proposals yet"
+                hint="Build a proposal from the AI Matching tab — it will aggregate the best suppliers automatically."
+              />
+            ) : (
+              proposals.map((p) => <ProposalCard key={p.id} proposal={p} busy={busy} onAccept={acceptProposal} />)
+            )}
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* RFQ Offers Modal */}
+      {/* ------------------------------------------------------------- modal */}
       <AnimatePresence>
-        {selectedRfq && (
+        {showForm && (
           <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setSelectedRfq(null)}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 pt-10"
+            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            onClick={() => setShowForm(false)}
           >
             <motion.div
-              initial={{ opacity: 0, y: 24, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 16, scale: 0.98 }}
-              transition={{ duration: 0.3, ease: EASE }}
+              className="w-full max-w-2xl rounded-3xl bg-white p-6 shadow-2xl"
+              initial={{ scale: 0.96, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 12 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-2xl bg-white rounded-2xl shadow-float max-h-[90vh] overflow-y-auto"
             >
-              <div className="flex items-start justify-between px-5 py-4 border-b border-border/60">
+              <div className="flex items-start justify-between">
                 <div>
-                  <h3 className="text-base font-semibold text-foreground">Offers for {selectedRfq.crop}</h3>
-                  <p className="text-xs text-foreground-secondary mt-0.5">
-                    {selectedRfq.id} · {qty(selectedRfq.quantity)} {selectedRfq.unit} · Target {inr(selectedRfq.targetPrice)}/q
+                  <h2 className="font-display text-xl font-bold text-foreground">New Procurement Requirement</h2>
+                  <p className="mt-1 text-sm text-foreground-secondary">
+                    Describe what you need — AI matching finds suppliers the moment you publish.
                   </p>
                 </div>
-                <button
-                  onClick={() => setSelectedRfq(null)}
-                  className="w-8 h-8 rounded-full bg-background-secondary grid place-items-center text-foreground-secondary hover:bg-border/40"
-                >
-                  <X className="w-4 h-4" />
+                <button onClick={() => setShowForm(false)} className="rounded-lg p-1.5 hover:bg-background-secondary">
+                  <X className="h-5 w-5" />
                 </button>
               </div>
 
-              <div className="px-5 py-5 space-y-3">
-                {rfqOffers.length === 0 ? (
-                  <div className="text-center py-10">
-                    <Clock className="w-8 h-8 mx-auto mb-2 text-foreground-muted opacity-40" />
-                    <p className="text-sm text-foreground-secondary">No matching lots yet.</p>
-                    <p className="text-xs text-foreground-muted mt-1">
-                      Offers appear as soon as an FPO lists {selectedRfq.crop} within your target price.
-                    </p>
-                  </div>
-                ) : (
-                  rfqOffers.map((offer) => (
-                    <div key={offer.id} className="rounded-xl border border-border/70 p-4">
-                      <div className="flex items-center justify-between gap-3 mb-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <h4 className="text-sm font-semibold text-foreground truncate">{offer.sellerName}</h4>
-                          <span
-                            className={`text-[10px] font-medium px-2 py-0.5 rounded-full ring-1 shrink-0 ${
-                              offer.matchScore >= 90
-                                ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
-                                : 'bg-amber-50 text-amber-700 ring-amber-200'
-                            }`}
-                          >
-                            {offer.matchScore}% Match
-                          </span>
-                        </div>
-                        <span className="text-sm font-mono font-bold text-brand-primary shrink-0">
-                          {inr(offer.pricePerUnit)}/q
-                        </span>
-                      </div>
+              <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Field label="Crop *">
+                  <select value={form.cropName} onChange={(e) => setForm({ ...form, cropName: e.target.value })} className={inputCls}>
+                    <option value="">Select crop…</option>
+                    {CROPS.map((c) => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                </Field>
+                <Field label="Variety">
+                  <input value={form.variety} onChange={(e) => setForm({ ...form, variety: e.target.value })} placeholder="e.g. Nashik Red" className={inputCls} />
+                </Field>
+                <Field label="Quantity *">
+                  <input type="number" min="1" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} placeholder="10000" className={inputCls} />
+                </Field>
+                <Field label="Unit">
+                  <select value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} className={inputCls}>
+                    <option value="kg">kg</option>
+                    <option value="qtl">quintal</option>
+                    <option value="ton">tonne</option>
+                  </select>
+                </Field>
+                <Field label="Required grade">
+                  <select value={form.qualityRequired} onChange={(e) => setForm({ ...form, qualityRequired: e.target.value })} className={inputCls}>
+                    {GRADES.map((g) => <option key={g} value={g}>Grade {g}</option>)}
+                  </select>
+                </Field>
+                <Field label="Minimum shelf life (days)">
+                  <input type="number" min="0" value={form.minShelfLifeDays} onChange={(e) => setForm({ ...form, minShelfLifeDays: e.target.value })} placeholder="5" className={inputCls} />
+                </Field>
+                <Field label="Budget from (₹ per unit)">
+                  <input type="number" min="0" value={form.minPrice} onChange={(e) => setForm({ ...form, minPrice: e.target.value })} placeholder="32" className={inputCls} />
+                </Field>
+                <Field label="Budget to (₹ per unit)">
+                  <input type="number" min="0" value={form.maxPrice} onChange={(e) => setForm({ ...form, maxPrice: e.target.value })} placeholder="38" className={inputCls} />
+                </Field>
+                <Field label="Delivery location *">
+                  <select value={form.deliveryLocation} onChange={(e) => setForm({ ...form, deliveryLocation: e.target.value })} className={inputCls}>
+                    {LOCATIONS.map((l) => <option key={l} value={l}>{l}</option>)}
+                  </select>
+                </Field>
+                <Field label="Delivery window">
+                  <input value={form.deliveryWindow} onChange={(e) => setForm({ ...form, deliveryWindow: e.target.value })} placeholder="09:00-18:00" className={inputCls} />
+                </Field>
+                <Field label="Required by">
+                  <input type="date" value={form.deadline} onChange={(e) => setForm({ ...form, deadline: e.target.value })} className={inputCls} />
+                </Field>
+                <Field label="Packaging">
+                  <input value={form.packaging} onChange={(e) => setForm({ ...form, packaging: e.target.value })} placeholder="10kg crates" className={inputCls} />
+                </Field>
+                <div className="sm:col-span-2">
+                  <Field label="Additional requirements">
+                    <textarea rows={3} value={form.requirements} onChange={(e) => setForm({ ...form, requirements: e.target.value })} placeholder="Verified quality, firm fruit, cold chain required…" className={inputCls} />
+                  </Field>
+                </div>
+              </div>
 
-                      <div className="grid grid-cols-3 gap-2 text-xs mb-2">
-                        <div>
-                          <span className="text-foreground-muted">Qty:</span>{' '}
-                          <span className="font-mono text-foreground">{qty(offer.quantity)} {offer.unit}</span>
-                        </div>
-                        <div>
-                          <span className="text-foreground-muted">Grade:</span>{' '}
-                          <span className="font-mono text-foreground">{offer.quality}</span>
-                        </div>
-                        <div>
-                          <span className="text-foreground-muted">Delivery:</span>{' '}
-                          <span className="font-mono text-foreground">{offer.deliveryDate || '—'}</span>
-                        </div>
-                      </div>
+              {formError && (
+                <div className="mt-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> {formError}
+                </div>
+              )}
 
-                      {offer.notes && (
-                        <p className="text-xs text-foreground-secondary italic mb-3">“{offer.notes}”</p>
-                      )}
-
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          onClick={() => {
-                            setOfferStatus(offer.id, 'ACCEPTED', `Offer from ${offer.sellerName} accepted.`);
-                            setSelectedRfq(null);
-                          }}
-                          className="h-8 px-4 rounded-lg bg-brand-deep text-white text-xs font-medium hover:bg-brand-primary"
-                        >
-                          Accept
-                        </button>
-                        <button
-                          onClick={() => setOfferStatus(offer.id, 'NEGOTIATING', 'Negotiation request sent.')}
-                          className="h-8 px-4 rounded-lg border border-border text-xs font-medium text-foreground hover:border-brand-fresh"
-                        >
-                          Negotiate
-                        </button>
-                        <button
-                          onClick={() => setOfferStatus(offer.id, 'REJECTED', 'Offer rejected.')}
-                          className="h-8 px-4 rounded-lg border border-border text-xs font-medium text-rose-600 hover:border-rose-300"
-                        >
-                          Reject
-                        </button>
-                      </div>
-                    </div>
-                  ))
-                )}
+              <div className="mt-6 flex justify-end gap-3">
+                <button onClick={() => setShowForm(false)} className="h-11 rounded-xl border border-border px-5 text-sm font-semibold hover:bg-background-secondary">
+                  Cancel
+                </button>
+                <button
+                  onClick={submit}
+                  disabled={submitting}
+                  className="inline-flex h-11 items-center gap-2 rounded-xl bg-brand-deep px-5 text-sm font-semibold text-white hover:bg-[#1c2e24] disabled:opacity-60"
+                >
+                  {submitting ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                  {submitting ? 'Publishing & matching…' : 'Publish & Find Suppliers'}
+                </button>
               </div>
             </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Toast */}
-      <AnimatePresence>
-        {toast && (
-          <motion.div
-            key={toast.id}
-            initial={{ opacity: 0, y: 24, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 12, scale: 0.98 }}
-            transition={{ duration: 0.28, ease: EASE }}
-            className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[60] px-4 py-2.5 rounded-xl bg-brand-deep text-white text-sm shadow-float flex items-center gap-2"
-          >
-            <Check className="w-4 h-4 text-brand-fresh" /> {toast.text}
           </motion.div>
         )}
       </AnimatePresence>
     </motion.div>
   );
 };
+
+// ---------------------------------------------------------------------------
+// Sub-components
+// ---------------------------------------------------------------------------
+
+const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
+  <label className="block">
+    <span className="mb-1.5 block text-xs font-semibold text-foreground-secondary">{label}</span>
+    {children}
+  </label>
+);
+
+const StatCard: React.FC<{ label: string; value: React.ReactNode; icon: React.ReactNode; accent?: boolean }> = ({ label, value, icon, accent }) => (
+  <div className={`rounded-2xl border p-4 ${accent ? 'border-brand-fresh/40 bg-brand-fresh/5' : 'border-border bg-white'}`}>
+    <div className="flex items-center justify-between">
+      <span className="text-xs font-semibold text-foreground-secondary">{label}</span>
+      <span className="text-brand-primary">{icon}</span>
+    </div>
+    <p className="mt-2 font-display text-2xl font-bold text-foreground">{value}</p>
+  </div>
+);
+
+const MiniStat: React.FC<{ label: string; value: React.ReactNode }> = ({ label, value }) => (
+  <div>
+    <p className="text-[11px] font-semibold uppercase tracking-wide text-foreground-muted">{label}</p>
+    <p className="mt-0.5 text-sm font-bold text-foreground">{value}</p>
+  </div>
+);
+
+/** One scored supplier, with the full why-matched explanation. */
+const MatchCard: React.FC<{ match: any }> = ({ match }) => {
+  const [open, setOpen] = useState(false);
+  const breakdown = match.scoreBreakdown ?? {};
+  const reasons: string[] = Array.isArray(match.reasons) ? match.reasons : [];
+
+  const factors: Array<[string, number]> = [
+    ['Quantity', breakdown.quantity ?? 0],
+    ['Quality', breakdown.quality ?? 0],
+    ['Price', breakdown.price ?? 0],
+    ['Distance', breakdown.distance ?? 0],
+    ['Delivery', breakdown.delivery ?? 0],
+    ['Reliability', breakdown.reliability ?? 0],
+  ];
+
+  return (
+    <div className="rounded-2xl border border-border bg-white p-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full border border-border bg-background-secondary px-2.5 py-0.5 text-[11px] font-bold text-foreground-secondary">
+              {match.supplierType}
+            </span>
+            <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${scoreTone(match.matchScore)}`}>
+              {Math.round(match.matchScore)}% match
+            </span>
+            <span className="rounded-full border border-border px-2.5 py-0.5 text-[11px] font-semibold text-foreground-secondary">
+              Grade {match.qualityGrade}
+            </span>
+          </div>
+          <h4 className="mt-2 font-display text-base font-bold text-foreground">{match.supplierName}</h4>
+          <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-foreground-secondary">
+            <span className="inline-flex items-center gap-1"><Package className="h-3 w-3" />{qty(match.availableQuantity)} kg available</span>
+            <span className="font-semibold text-foreground">₹{match.pricePerUnit}/kg</span>
+            <span className="inline-flex items-center gap-1"><MapPin className="h-3 w-3" />{Math.round(match.distanceKm)} km</span>
+            <span className="inline-flex items-center gap-1"><Truck className="h-3 w-3" />~{match.deliveryEstimateDays} day(s)</span>
+          </div>
+        </div>
+        <button
+          onClick={() => setOpen((v) => !v)}
+          className="h-9 shrink-0 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-background-secondary"
+        >
+          {open ? 'Hide' : 'Why matched?'}
+        </button>
+      </div>
+
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }}
+            className="overflow-hidden"
+          >
+            <div className="mt-4 grid grid-cols-1 gap-4 border-t border-border pt-4 sm:grid-cols-2">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wide text-foreground-muted">Score breakdown</p>
+                <div className="mt-2 space-y-1.5">
+                  {factors.map(([label, value]) => (
+                    <div key={label} className="flex items-center gap-2">
+                      <span className="w-20 shrink-0 text-[11px] text-foreground-secondary">{label}</span>
+                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-background-secondary">
+                        <div
+                          className="h-full rounded-full bg-brand-fresh"
+                          style={{ width: `${Math.round((value as number) * 100)}%` }}
+                        />
+                      </div>
+                      <span className="w-9 shrink-0 text-right text-[11px] font-semibold text-foreground-secondary">
+                        {Math.round((value as number) * 100)}%
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wide text-foreground-muted">Why this supplier</p>
+                <ul className="mt-2 space-y-1.5">
+                  {reasons.map((r, i) => (
+                    <li key={i} className="flex items-start gap-1.5 text-xs text-foreground-secondary">
+                      <Check className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600" /> {r}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};
+
+/** A procurement proposal — single-supplier or a multi-supplier aggregation. */
+const ProposalCard: React.FC<{ proposal: any; busy: string | null; onAccept: (id: string) => void }> = ({ proposal, busy, onAccept }) => {
+  const isMulti = proposal.kind === 'MULTI_SUPPLIER';
+  const allocations: any[] = proposal.allocations ?? [];
+  const accepted = proposal.status !== 'PROPOSED';
+
+  return (
+    <div className="rounded-2xl border border-border bg-white p-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+              isMulti ? 'border-amber-200 bg-amber-50 text-amber-700' : 'border-blue-200 bg-blue-50 text-blue-700'
+            }`}>
+              {isMulti ? `Multi-supplier x${proposal.supplierCount}` : 'Single supplier'}
+            </span>
+            <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+              accepted ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-50 text-slate-600'
+            }`}>
+              {proposal.status}
+            </span>
+            <span className="font-mono text-[11px] text-foreground-muted">{proposal.proposalCode}</span>
+          </div>
+          <h4 className="mt-2 font-display text-base font-bold text-foreground">
+            {qty(proposal.totalQuantity)} kg across {proposal.supplierCount} supplier{proposal.supplierCount === 1 ? '' : 's'}
+          </h4>
+          <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-foreground-secondary">
+            <span className="font-semibold text-foreground">{inr(proposal.totalValue)}</span>
+            <span>Coverage {proposal.coveragePct}%</span>
+          </div>
+        </div>
+        <button
+          onClick={() => onAccept(proposal.id)}
+          disabled={accepted || busy === 'accept:' + proposal.id}
+          className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl bg-brand-deep px-4 text-sm font-semibold text-white hover:bg-[#1c2e24] disabled:opacity-50"
+        >
+          {busy === 'accept:' + proposal.id ? 'Reserving…' : accepted ? 'Accepted' : 'Accept & Reserve'}
+        </button>
+      </div>
+
+      {allocations.length > 0 && (
+        <div className="mt-4 overflow-x-auto rounded-xl border border-border">
+          <table className="w-full min-w-[560px] text-left text-xs">
+            <thead className="bg-background-secondary text-foreground-secondary">
+              <tr>
+                <th className="px-3 py-2 font-semibold">Supplier</th>
+                <th className="px-3 py-2 font-semibold">Quantity</th>
+                <th className="px-3 py-2 font-semibold">Price</th>
+                <th className="px-3 py-2 font-semibold">Grade</th>
+                <th className="px-3 py-2 font-semibold">Pickup</th>
+                <th className="px-3 py-2 font-semibold">Score</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {allocations.map((a) => (
+                <tr key={a.id} className="text-foreground">
+                  <td className="px-3 py-2 font-medium">{a.supplierName}</td>
+                  <td className="px-3 py-2">{qty(a.quantity)} kg</td>
+                  <td className="px-3 py-2">₹{a.pricePerUnit}/kg</td>
+                  <td className="px-3 py-2">{a.qualityGrade}</td>
+                  <td className="px-3 py-2 text-foreground-secondary">{a.pickupLocation}</td>
+                  <td className="px-3 py-2 font-semibold">{Math.round(a.matchScore)}%</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const EmptyBlock: React.FC<{ text: string; hint?: string; actionLabel?: string; onAction?: () => void }> = ({ text, hint, actionLabel, onAction }) => (
+  <div className="rounded-2xl border border-dashed border-border bg-white/60 p-10 text-center">
+    <Inbox className="mx-auto h-9 w-9 text-foreground-muted" />
+    <p className="mt-3 font-semibold text-foreground">{text}</p>
+    {hint && <p className="mx-auto mt-1 max-w-md text-sm text-foreground-secondary">{hint}</p>}
+    {actionLabel && onAction && (
+      <button
+        onClick={onAction}
+        className="mt-4 inline-flex h-10 items-center gap-2 rounded-xl bg-brand-deep px-4 text-sm font-semibold text-white hover:bg-[#1c2e24]"
+      >
+        <Plus className="h-4 w-4" /> {actionLabel}
+      </button>
+    )}
+  </div>
+);
 
 export default BuyerRequirements;

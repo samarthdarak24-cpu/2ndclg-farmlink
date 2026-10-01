@@ -30,6 +30,18 @@ import { AppModeProvider } from './system/AppModeContext';
 import { LoginPage } from './pages/LoginPage';
 import { whenReady } from './system/store';
 import { syncOnce } from './system/backend-sync';
+import { RoleRoute, type GuardRole } from './system/RouteGuards';
+import {
+  FpoLotsPage, FpoCertificatesPage, FpoRequirementsPage, FpoTraceabilityPage, FpoReportsPage,
+  BuyerMatchesPage, BuyerBidsPage, BuyerEscrowPage, BuyerLogisticsPage,
+  BuyerOrderDetailPage, BuyerRequirementDetailPage,
+  AdminQualityPage, AdminTraceabilityPage, AdminAuditPage,
+} from './pages/NewRoutes';
+
+/** Lowercase URL prefix → the role the section belongs to. */
+const SECTION_ROLE: Record<'farmer' | 'fpo' | 'buyer' | 'admin', GuardRole> = {
+  farmer: 'FARMER', fpo: 'FPO', buyer: 'BUYER', admin: 'ADMIN',
+};
 
 const ScrollToTop: React.FC = () => {
   const { pathname, state } = useLocation();
@@ -69,21 +81,32 @@ const subRoutes: Record<string, { seg: string; label: string }[]> = {
   ],
   fpo: [
     { seg: 'farmers', label: 'Farmers' }, { seg: 'produce', label: 'Produce' },
-    { seg: 'stock-hub', label: 'Stock Hub' }, { seg: 'inventory', label: 'Inventory' },
+    { seg: 'stock-hub', label: 'Stock Hub' }, { seg: 'lots', label: 'Aggregated Lots' },
+    { seg: 'inventory', label: 'Inventory' },
     { seg: 'orders', label: 'Orders' }, { seg: 'buyers', label: 'Buyers' },
-    { seg: 'marketplace', label: 'Marketplace' }, { seg: 'quality', label: 'Quality' },
+    { seg: 'marketplace', label: 'Marketplace' },
+    { seg: 'requirements', label: 'Buyer Requirements' },
+    { seg: 'quality', label: 'Quality' }, { seg: 'certificates', label: 'Certificates' },
     { seg: 'payments', label: 'Payments' }, { seg: 'logistics', label: 'Logistics' },
-    { seg: 'analytics', label: 'Analytics' }, { seg: 'ai-insights', label: 'AI Insights' },
+    { seg: 'traceability', label: 'Traceability' },
+    { seg: 'analytics', label: 'Analytics' }, { seg: 'reports', label: 'Reports' },
+    { seg: 'ai-insights', label: 'AI Insights' },
     { seg: 'schemes', label: 'Schemes' }, { seg: 'assistant', label: 'AI Assistant' },
+    { seg: 'settings', label: 'Settings' },
     { seg: 'blockchain', label: 'Blockchain' },
   ],
   buyer: [
     { seg: 'marketplace', label: 'Marketplace' }, { seg: 'orders', label: 'Orders' },
     { seg: 'suppliers', label: 'Suppliers' }, { seg: 'procurement', label: 'Procurement Hub' },
-    { seg: 'requirements', label: 'Requirements' }, { seg: 'quality', label: 'Quality' },
-    { seg: 'payments', label: 'Payments' }, { seg: 'traceability', label: 'Traceability' },
+    { seg: 'requirements', label: 'Requirements' }, { seg: 'matches', label: 'Supplier Matches' },
+    { seg: 'bids', label: 'Supplier Bids' },
+    { seg: 'quality', label: 'Quality' }, { seg: 'traceability', label: 'Traceability' },
+    { seg: 'payments', label: 'Payments' }, { seg: 'escrow', label: 'Escrow' },
+    { seg: 'logistics', label: 'Logistics' },
+    { seg: 'analytics', label: 'Analytics' },
     { seg: 'ai-insights', label: 'AI Insights' }, { seg: 'schemes', label: 'Schemes' },
     { seg: 'assistant', label: 'AI Assistant' }, { seg: 'blockchain', label: 'Blockchain' },
+    { seg: 'settings', label: 'Settings' },
   ],
   admin: [
     { seg: 'users', label: 'Users' }, { seg: 'farmers', label: 'Farmers' },
@@ -91,9 +114,11 @@ const subRoutes: Record<string, { seg: string; label: string }[]> = {
     { seg: 'produce', label: 'Produce' }, { seg: 'orders', label: 'Orders' },
     { seg: 'payments', label: 'Payments' }, { seg: 'settlements', label: 'Settlements' },
     { seg: 'verification', label: 'Verification' },
+    { seg: 'quality', label: 'Quality Analytics' },
+    { seg: 'traceability', label: 'Traceability' }, { seg: 'audit', label: 'Audit Trail' },
     { seg: 'reports', label: 'Reports' }, { seg: 'schemes', label: 'Schemes' },
     { seg: 'analytics', label: 'Analytics' }, { seg: 'mandi', label: 'Live Mandi' },
-    { seg: 'blockchain', label: 'Blockchain' },
+    { seg: 'blockchain', label: 'Blockchain' }, { seg: 'settings', label: 'Settings' },
   ],
 };
 
@@ -272,26 +297,38 @@ export const AppContent: React.FC = () => {
     fpo: {
       farmers: <FpoPages.Farmers />, produce: <FpoPages.Produce />,
       'stock-hub': <FpoPages.Aggregation />,
+      lots: <FpoLotsPage />,
       orders: <FpoPages.Orders />, buyers: <FpoPages.Buyers />,
       analytics: <FpoPages.Analytics />,
       schemes: <FpoPages.Schemes />, assistant: <FpoPages.Assistant />,
       marketplace: <FpoPages.Marketplace />,
       inventory: <FpoPages.Inventory />,
+      requirements: <FpoRequirementsPage />,
       quality: <FpoPages.Quality />,
+      certificates: <FpoCertificatesPage />,
       payments: <FpoPages.Payments />,
       logistics: <FpoPages.Logistics />,
+      traceability: <FpoTraceabilityPage />,
+      reports: <FpoReportsPage />,
       'ai-insights': <FpoPages.AiInsights />,
+      settings: <FpoPages.Settings />,
       blockchain: <FpoPages.Blockchain />,
     },
     buyer: {
       marketplace: <BuyerPages.Marketplace />, orders: <BuyerPages.Orders />, suppliers: <BuyerPages.Suppliers />,
       procurement: <BuyerPages.Procurement />,
       requirements: <BuyerPages.Requirements />,
+      matches: <BuyerMatchesPage />,
+      bids: <BuyerBidsPage />,
       quality: <BuyerPages.Quality />,
       payments: <BuyerPages.Payments />,
+      escrow: <BuyerEscrowPage />,
+      logistics: <BuyerLogisticsPage />,
       traceability: <BuyerPages.Traceability />,
+      analytics: <BuyerAnalyticsDashboard />,
       'ai-insights': <BuyerPages.AiInsights />,
       schemes: <BuyerPages.Schemes />, assistant: <BuyerPages.Assistant />,
+      settings: <BuyerPages.Settings />,
       blockchain: <BuyerPages.Blockchain />,
     },
     admin: {
@@ -300,8 +337,12 @@ export const AppContent: React.FC = () => {
       produce: <AdminPages.Produce />, orders: <AdminPages.Orders />,
       payments: <AdminPages.Payments />, settlements: <AdminPages.Settlements />,
       verification: <AdminPages.Verification />,
+      quality: <AdminQualityPage />,
+      traceability: <AdminTraceabilityPage />,
+      audit: <AdminAuditPage />,
       reports: <AdminPages.Reports />, schemes: <AdminPages.Schemes />, analytics: <AdminPages.Analytics />,
       mandi: <AdminPages.MarketPrices />, blockchain: <AdminPages.Blockchain />,
+      settings: <AdminPages.Settings />,
     },
   };
   const placeholderRoutes = (['farmer', 'fpo', 'buyer', 'admin'] as const).flatMap((role) =>
@@ -309,7 +350,11 @@ export const AppContent: React.FC = () => {
       <Route
         key={`${role}-${seg}`}
         path={`/${role}/${seg}`}
-        element={routeMap[role]?.[seg] ?? (role === 'farmer' && seg === 'demand' ? <DemandForecastPage /> : <DashboardPlaceholder role={role} title={label} />)}
+        element={
+          <RoleRoute allow={SECTION_ROLE[role]}>
+            {routeMap[role]?.[seg] ?? (role === 'farmer' && seg === 'demand' ? <DemandForecastPage /> : <DashboardPlaceholder role={role} title={label} />)}
+          </RoleRoute>
+        }
       />
     ))
   );
@@ -333,10 +378,17 @@ export const AppContent: React.FC = () => {
           <Route path="/register" element={<CompleteRegisterPage />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
 
-          <Route path="/farmer/dashboard" element={<LiveFarmerDashboard />} />
-          <Route path="/fpo/dashboard" element={<FpoAnalyticsDashboard />} />
-          <Route path="/buyer/dashboard" element={<BuyerAnalyticsDashboard />} />
-          <Route path="/admin/dashboard" element={<AdminDashboard />} />
+          <Route path="/farmer/dashboard" element={<RoleRoute allow="FARMER"><LiveFarmerDashboard /></RoleRoute>} />
+          <Route path="/fpo/dashboard" element={<RoleRoute allow="FPO"><FpoAnalyticsDashboard /></RoleRoute>} />
+          <Route path="/buyer/dashboard" element={<RoleRoute allow="BUYER"><BuyerAnalyticsDashboard /></RoleRoute>} />
+          <Route path="/admin/dashboard" element={<RoleRoute allow="ADMIN"><AdminDashboard /></RoleRoute>} />
+
+          {/* Detail routes (path params) — the generated single-segment routes below cannot express these. */}
+          <Route path="/buyer/orders/:id" element={<RoleRoute allow="BUYER"><BuyerOrderDetailPage /></RoleRoute>} />
+          <Route path="/buyer/requirements/:id" element={<RoleRoute allow="BUYER"><BuyerRequirementDetailPage /></RoleRoute>} />
+
+          {/* Spec alias: /farmer/quality is the documented path; /farmer/quality-verify is kept for existing links. */}
+          <Route path="/farmer/quality" element={<RoleRoute allow="FARMER"><FarmerPages.Quality /></RoleRoute>} />
 
           {placeholderRoutes}
 

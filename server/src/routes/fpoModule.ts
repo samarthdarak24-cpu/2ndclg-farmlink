@@ -310,19 +310,34 @@ fpoModuleRouter.get(
     });
     const cropMap = new Map(crops.map((c) => [c.id, c.name]));
 
+    // Derive a real pooled value from the crop's latest market (mandi) modal
+    // price x batch quantity, so the "Pool value" card is data-backed rather
+    // than a hardcoded 0. Aggregation batches store quantity in quintals and
+    // mandi modal prices are quoted per quintal.
+    const mps = await prisma.marketPrice.findMany({
+      where: { cropId: { in: crops.map((c) => c.id) } },
+      select: { cropId: true, modalPrice: true, date: true },
+      orderBy: { date: 'desc' },
+    });
+    const priceMap = new Map<string, number>();
+    for (const m of mps) if (!priceMap.has(m.cropId)) priceMap.set(m.cropId, m.modalPrice);
+
     res.json(
       ok({
-        batches: batches.map((b) => ({
-          id: b.id,
-          batchCode: b.batchCode,
-          status: b.verified ? 'GRADED' : 'LISTED',
-          value: 0,
-          createdAt: b.createdAt,
-          supplier: null,
-          items: [{ crop: cropMap.get(b.cropId) ?? 'Unknown', quantity: b.quantity }],
-          totalQuantity: b.quantity,
-          qualityGrade: b.qualityGrade ?? 'B',
-        })),
+        batches: batches.map((b) => {
+          const price = priceMap.get(b.cropId) ?? 0;
+          return {
+            id: b.id,
+            batchCode: b.batchCode,
+            status: b.verified ? 'GRADED' : 'LISTED',
+            value: Math.round(Number(b.quantity) * price),
+            createdAt: b.createdAt,
+            supplier: null,
+            items: [{ crop: cropMap.get(b.cropId) ?? 'Unknown', quantity: b.quantity }],
+            totalQuantity: b.quantity,
+            qualityGrade: b.qualityGrade ?? 'B',
+          };
+        }),
         total: batches.length,
       })
     );

@@ -4,6 +4,8 @@
 // When the backend is unavailable, operations gracefully fall back.
 // ============================================================================
 
+import { handleUnauthorized } from './session-expiry';
+
 const API_BASE = '/api';
 
 interface ApiResponse<T = unknown> {
@@ -34,9 +36,17 @@ export function setAuthToken(token: string | null) {
 }
 
 export function getAuthToken(): string | null {
-  if (!authToken) {
-    // Prefer kn_token, fall back to the kisanexus_token key written by api-client login
+  // Read localStorage on EVERY call — deliberately not memoised.
+  //
+  // This used to cache the value in a module variable and only re-read it when
+  // the cache was empty. So once a token was loaded, clearing the session
+  // (logout, or a 401 handled elsewhere) left this still returning the dead
+  // token, and every later request went out with it and 401'd again. That is
+  // what made a single page view fire /api/logistics/shipments over and over.
+  try {
     authToken = localStorage.getItem('kn_token') || localStorage.getItem('kisanexus_token');
+  } catch {
+    authToken = null;
   }
   return authToken;
 }
@@ -82,7 +92,13 @@ async function request<T>(
     const data = await res.json() as ApiResponse<T>;
 
     if (!res.ok) {
-      // The backend responded with an error — this also covers 401/403 when the
+      // A 401 is not "backend unavailable" — it means the stored token was
+      // refused. Clear it (and leave any protected page) before falling back,
+      // otherwise the page renders mock numbers under a dead session and keeps
+      // re-requesting forever.
+      if (res.status === 401) handleUnauthorized();
+
+      // The backend responded with an error — this also covers 403 when the
       // logged-in session isn't carrying a valid backend token (common in local
       // dev / demo mode). Degrade gracefully to the mock fallback dispatcher so
       // the UI still renders data instead of hard-failing.
@@ -99,7 +115,18 @@ async function request<T>(
       };
     }
 
-    return data;
+    // Normalise the success shape. Most handlers answer with the documented
+    // `{ success, data }` envelope, but a number of older ones return the bare
+    // payload — an array of batches, a single order, a `{ listings, total }`
+    // page. Those used to render as *empty* rather than broken: the caller's
+    // `if (!resp.success)` guard saw `undefined`, took the failure branch, and
+    // then rendered nothing because `message` was undefined too. Wrapping the
+    // bare payload in the envelope here makes every endpoint usable whichever
+    // shape it happens to return. Mirrors `unwrap()` on the strict path.
+    if (data && typeof data === 'object' && typeof (data as ApiResponse<T>).success === 'boolean') {
+      return data;
+    }
+    return { success: true, data: data as unknown as T, timestamp: new Date().toISOString() };
   } catch (err) {
     try {
       const { fallbackDispatcher } = await import('./fallbackDispatcher');
@@ -120,6 +147,69 @@ const post = <T>(path: string, body?: unknown) => request<T>('POST', path, body)
 const patch = <T>(path: string, body?: unknown) => request<T>('PATCH', path, body);
 const put = <T>(path: string, body?: unknown) => request<T>('PUT', path, body);
 const del = <T>(path: string) => request<T>('DELETE', path);
+
+// ============================================================================
+// STRICT READS — no mock fallback.
+//
+// `request()` above degrades to `fallbackDispatcher` whenever the backend is
+// unreachable or answers 4xx/5xx. That keeps the older demo screens populated
+// when nothing is running, but it means a broken endpoint can still render
+// plausible-looking numbers that were never in the database — the exact
+// "React → mock → fake dashboard" path this project is meant to avoid.
+//
+// The new data screens call `strictGet`/`strictPost` instead: they either return
+// real database-backed rows or throw, so the page can show a genuine error
+// state with a Retry button. Nothing in this file is invented.
+// ============================================================================
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+function authHeaders(): Record<string, string> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = getAuthToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  return headers;
+}
+
+/** Unwraps `{success, data}`; bare arrays/objects (a few legacy routes) pass through. */
+function unwrap<T>(parsed: unknown): T {
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && 'success' in (parsed as object)) {
+    return (parsed as { data?: T }).data as T;
+  }
+  return parsed as T;
+}
+
+async function strictRequest<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method,
+    headers: authHeaders(),
+    body: body === undefined ? undefined : JSON.stringify(body),
+    credentials: 'include',
+  });
+
+  const text = await res.text();
+  let parsed: unknown = null;
+  try { parsed = text ? JSON.parse(text) : null; } catch { /* non-JSON error body */ }
+
+  if (!res.ok) {
+    // A rejected session must clear itself, otherwise the page keeps retrying
+    // with a token the server has already refused (endless 401s, no data).
+    if (res.status === 401) handleUnauthorized();
+    const msg = (parsed as any)?.message || (parsed as any)?.error || `Request failed (HTTP ${res.status})`;
+    throw new ApiError(String(msg), res.status);
+  }
+  return unwrap<T>(parsed);
+}
+
+export const strictGet = <T>(path: string) => strictRequest<T>('GET', path);
+export const strictPost = <T>(path: string, body?: unknown) => strictRequest<T>('POST', path, body);
 
 // ============================================================================
 // AUTH
@@ -358,15 +448,16 @@ export const httpAI = {
     // The assistant endpoint answers flat ({success, reply, navigateTo, ...})
     // rather than wrapping its payload in `data`, so normalise it into the
     // standard envelope that every other httpAI caller returns.
+    const flat = res as any;
     return {
       success: true,
       data: {
-        reply: res.reply ?? res.data?.reply ?? '',
-        navigateTo: res.navigateTo ?? res.data?.navigateTo ?? null,
-        lang: res.lang ?? lang,
-        assistantName: res.assistantName ?? 'Saathi',
+        reply: flat.reply ?? res.data?.reply ?? '',
+        navigateTo: flat.navigateTo ?? res.data?.navigateTo ?? null,
+        lang: flat.lang ?? lang,
+        assistantName: flat.assistantName ?? 'Saathi',
       },
-      timestamp: res.timestamp ?? new Date().toISOString(),
+      timestamp: flat.timestamp ?? new Date().toISOString(),
     } as ApiResponse<{
       reply: string;
       navigateTo: string | null;
@@ -537,6 +628,16 @@ export const httpFpo = {
 // ============================================================================
 export const httpAdmin = {
   getOverview: () => get<any>('/admin/overview'),
+  getListings: (params?: { status?: string; crop?: string; q?: string; page?: number; limit?: number }) => {
+    const q = new URLSearchParams();
+    if (params?.status) q.set('status', params.status);
+    if (params?.crop) q.set('crop', params.crop);
+    if (params?.q) q.set('q', params.q);
+    if (params?.page) q.set('page', String(params.page));
+    if (params?.limit) q.set('limit', String(params.limit));
+    const qs = q.toString();
+    return get<any>(`/admin/listings${qs ? `?${qs}` : ''}`);
+  },
   // `limit` was accepted but never sent, so every call silently fell back to
   // the server's default page of 20 — 47 of 67 users never reached the screen.
   getUsers: (params?: { role?: string; status?: string; page?: number; limit?: number }) => {
@@ -576,6 +677,93 @@ export const httpAdmin = {
 export const httpCrops = {
   getAll: () => get<any>('/crops'),
 };
+
+// ============================================================================
+// BUYER REQUIREMENTS / AI MATCHING / BULK PROCUREMENT
+// ============================================================================
+export const httpRequirements = {
+  /** Create a procurement requirement (RFQ). */
+  create: (data: {
+    cropName: string; variety?: string; quantity: number; unit?: string;
+    qualityRequired?: string; minPrice?: number | null; maxPrice?: number | null;
+    deliveryLocation: string; deliveryDistrict?: string; deliveryWindow?: string;
+    deadline?: string | null; packaging?: string; minShelfLifeDays?: number | null;
+    requirements?: string; status?: string;
+  }) => post<any>('/buyer/requirements', data),
+
+  list: (params?: { status?: string; crop?: string }) => {
+    const q = new URLSearchParams();
+    if (params?.status) q.set('status', params.status);
+    if (params?.crop) q.set('crop', params.crop);
+    const qs = q.toString();
+    return get<any>(`/buyer/requirements${qs ? `?${qs}` : ''}`);
+  },
+
+  get: (id: string) => get<any>(`/buyer/requirements/${id}`),
+
+  update: (id: string, data: any) => patch<any>(`/buyer/requirements/${id}`, data),
+
+  cancel: (id: string) => del<any>(`/buyer/requirements/${id}`),
+
+  /** Recompute + persist ranked supplier matches. */
+  match: (id: string) => post<any>(`/buyer/requirements/${id}/match`, {}),
+
+  /** Read persisted matches without recomputing. */
+  getMatches: (id: string) => get<any>(`/buyer/requirements/${id}/matches`),
+
+  /** Build a procurement proposal (auto-aggregated when no allocations sent). */
+  createProposal: (id: string, data?: { notes?: string; allocations?: any[] }) =>
+    post<any>(`/buyer/requirements/${id}/proposals`, data ?? {}),
+
+  getProposals: (id: string) => get<any>(`/buyer/requirements/${id}/proposals`),
+
+  /** Accept a proposal → reserve inventory + create the procurement order(s). */
+  acceptProposal: (proposalId: string) => post<any>(`/buyer/proposals/${proposalId}/accept`, {}),
+
+  rejectProposal: (proposalId: string, reason?: string) =>
+    post<any>(`/buyer/proposals/${proposalId}/reject`, { reason }),
+
+  /** Procurement hub aggregate for the buyer dashboard. */
+  procurement: () => get<any>('/buyer/procurement'),
+
+  /** Open requirements visible to suppliers (FPO / farmer demand board). */
+  openBoard: () => get<any>('/requirements/open'),
+
+  /** Ad-hoc matching with no persisted requirement. */
+  previewMatch: (data: {
+    cropName: string; quantity: number; qualityRequired?: string;
+    minPrice?: number | null; maxPrice?: number | null;
+    deliveryLocation?: string; deadline?: string | null;
+  }) => post<any>('/matching/preview', data),
+};
+
+// ============================================================================
+// SMART LOGISTICS
+// ============================================================================
+export const httpLogistics = {
+  dashboard: () => get<any>('/logistics/dashboard'),
+  shipments: (params?: { status?: string }) => {
+    const q = new URLSearchParams();
+    if (params?.status) q.set('status', params.status);
+    const qs = q.toString();
+    return get<any>(`/logistics/shipments${qs ? `?${qs}` : ''}`);
+  },
+  shipment: (id: string) => get<any>(`/logistics/shipments/${id}`),
+  createShipment: (data: { orderId: string; scheduledFor?: string; vehicleId?: string; dropLocation?: string }) =>
+    post<any>('/logistics/shipments', data),
+  updateShipmentStatus: (id: string, status: string, note?: string) =>
+    patch<any>(`/logistics/shipments/${id}/status`, { status, note }),
+  optimizeShipment: (id: string) => post<any>(`/logistics/shipments/${id}/optimize`, {}),
+  vehicles: () => get<any>('/logistics/vehicles'),
+  planRoute: (data: {
+    vehicleId?: string; capacityKg?: number;
+    start?: { name: string; lat: number; lng: number };
+    stops: Array<{ shipmentId?: string; stopType: 'PICKUP' | 'DELIVERY'; name: string; lat: number; lng: number; loadDeltaKg: number; perishability?: number; timeWindow?: string }>;
+    persist?: boolean;
+  }) => post<any>('/logistics/routes/plan', data),
+  getRoute: (id: string) => get<any>(`/logistics/routes/${id}`),
+};
+
 
 export const httpMandi = {
   getPrices: (params?: { commodity?: string; state?: string; market?: string }) => {

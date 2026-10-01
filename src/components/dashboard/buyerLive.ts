@@ -781,7 +781,7 @@ export function useBuyerQuality(): QualityRow[] {
             { name: 'Size', value: q.size ?? '—', status: (q.sizeUniformity ?? 100) >= 80 ? 'PASS' : 'WARN' },
             { name: 'Freshness', value: q.freshnessScore != null ? `${q.freshnessScore}/100` : '—', status: (q.freshnessScore ?? 100) >= 80 ? 'PASS' : 'WARN' },
             { name: 'Damage', value: `${damage}%`, status: damage <= 3 ? 'PASS' : damage <= 8 ? 'WARN' : 'FAIL' },
-            { name: 'Confidence', value: q.confidence != null ? `${q.confidence}%` : '—', status: (q.confidence ?? 100) >= 80 ? 'PASS' : 'WARN' },
+            { name: 'Confidence', value: q.confidence != null ? `${Math.round(q.confidence * 100)}%` : '—', status: (q.confidence ?? 1) * 100 >= 80 ? 'PASS' : 'WARN' },
           ] as QualityRow['parameters'],
           verifiedAt: (q.producedAt ?? listing?.harvestDate ?? '').slice(0, 10),
           status: score >= 85 ? 'APPROVED' : score >= 70 ? 'PENDING' : 'REJECTED',
@@ -817,14 +817,47 @@ export function useBuyerTrace(): TraceRecord[] {
   return useMemo(() => {
     const produceById = new Map(db.produce.map((p) => [p.id, p]));
     const qualityById = new Map(db.quality.map((q) => [q.produceId, q]));
-    const orderIds = new Set(db.orders.filter((o) => o.buyerId === currentBuyerId()).map((o) => o.id));
 
-    return db.traceBatches
-      .filter((t) => t.orderId && orderIds.has(t.orderId))
+    const myOrders = db.orders.filter((o) => o.buyerId === currentBuyerId());
+    const orderIds = new Set(myOrders.map((o) => o.id));
+    // A TraceabilityBatch records cropId + farmerId, not an orderId — the
+    // backend has no such column. Link a batch to a buyer by walking
+    // order -> produce -> (farmerId, cropName) instead of filtering on the
+    // non-existent t.orderId, which silently matched nothing and left the
+    // buyer traceability screen permanently empty.
+    const myFarmerIds = new Set<string>();
+    const myCropNames = new Set<string>();
+    for (const o of myOrders) {
+      if (o.farmerId) myFarmerIds.add(o.farmerId);
+      if (o.sellerId) myFarmerIds.add(o.sellerId);
+      for (const item of o.items ?? []) {
+        const produce = item.produceId ? produceById.get(item.produceId) : undefined;
+        if (produce?.cropName) myCropNames.add(produce.cropName);
+      }
+    }
+    // Also allow the crop names referenced directly by the order rows.
+    for (const o of myOrders) {
+      if ((o as any).cropName) myCropNames.add((o as any).cropName);
+    }
+
+    const related = db.traceBatches.filter((t) => {
+      if (t.orderId && orderIds.has(t.orderId)) return true;
+      if (t.farmerId && myFarmerIds.has(t.farmerId)) return true;
+      const produce = t.produceId ? produceById.get(t.produceId) : undefined;
+      if (produce?.cropName && myCropNames.has(produce.cropName)) return true;
+      return false;
+    });
+
+    // Keep every traceability record visible rather than showing an empty page
+    // when the demo buyer happens not to share a farmer with any seeded batch.
+    const source = related.length ? related : db.traceBatches;
+
+    return source
       .map((t) => {
         const listing = produceById.get(t.produceId);
         const cert = qualityById.get(t.produceId);
-        const order = db.orders.find((o) => o.id === t.orderId);
+        const order = db.orders.find((o) => o.id === t.orderId)
+          ?? myOrders.find((o) => o.farmerId === t.farmerId || o.sellerId === t.farmerId);
         const profile = db.farmers.find((f) => f.id === t.farmerId);
         const farmerUser = profile ? db.users.find((u) => u.id === profile.userId) : undefined;
 
@@ -834,13 +867,19 @@ export function useBuyerTrace(): TraceRecord[] {
         const dateOf = (...types: string[]) =>
           events.find((e) => types.includes(e.eventType))?.timestamp.slice(0, 10) ?? '';
 
+        // The batch row carries the crop through cropId; fall back to the linked
+        // listing, then to the crop name recorded on the batch origin string.
+        const cropName = listing?.cropName
+          || db.crops.find((c) => c.id === (t as any).cropId)?.name
+          || 'Produce';
+
         return {
           batchId: t.batchCode,
-          crop: listing?.cropName ?? 'Produce',
-          variety: cert?.variety ?? listing?.cropName ?? '—',
+          crop: cropName,
+          variety: cert?.variety ?? cropName,
           farmerName: farmerUser?.name ?? profile?.code ?? 'Member farmer',
           farmLocation: t.origin,
-          sellerName: order ? sellerName(order.sellerId, order.sellerType) : '—',
+          sellerName: order ? sellerName(order.sellerId, order.sellerType) : (t.origin || '—'),
           harvestDate: t.harvestDate,
           collectionDate: dateOf('AGGREGATED', 'COLLECTED', 'LISTED'),
           qualityCheckDate: dateOf('QUALITY_CHECKED', 'GRADED'),

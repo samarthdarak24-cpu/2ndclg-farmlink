@@ -276,12 +276,31 @@ export const ProducePage: React.FC = () => {
     setShowAddProduce(false);
   };
 
-  const handleDelete = (id: string) => {
-    const idx = db.produce.findIndex((p) => p.id === id);
-    if (idx >= 0) db.produce.splice(idx, 1);
+  const handleDelete = async (id: string) => {
+    // Persist the delete on the backend, then re-sync so the store reflects the
+    // server (this previously only spliced the in-memory store — the listing
+    // reappeared on the next sync and other roles never saw the change).
+    try {
+      await httpFarmer.deleteProduce(id);
+    } catch { /* a failed delete is reconciled by the sync below */ }
     setDeleteConfirm(null);
     if (selectedProduce?.id === id) closeDetail();
+    await syncNow();
   };
+
+  // Suggested price band derived from the latest mandi rate for the chosen crop.
+  // Replaces the previous hardcoded "₹2,750–₹2,850/q" literal so the hint tracks
+  // the real seeded market data.
+  const suggestedBand = useMemo(() => {
+    const crop = (produceForm.cropName || '').toLowerCase();
+    if (!crop) return null;
+    const rows = db.marketPrices
+      .filter((m) => m.crop.toLowerCase() === crop)
+      .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    const latest = rows[rows.length - 1];
+    if (!latest?.price) return null;
+    return { low: Math.round(latest.price * 0.97), high: Math.round(latest.price * 1.03), mandi: latest.mandi };
+  }, [produceForm.cropName, version]);
 
   // Rendered in EVERY branch below.
   //
@@ -309,7 +328,7 @@ export const ProducePage: React.FC = () => {
             <div><label className="text-xs text-[#687268] block mb-1">Quality Grade</label><select value={produceForm.qualityGrade} onChange={(e) => setProduceForm({ ...produceForm, qualityGrade: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]"><option>A</option><option>B</option><option>C</option></select></div>
             <div><label className="text-xs text-[#687268] block mb-1">Expected Price (₹/q)</label><input type="number" min="1" value={produceForm.expectedPrice} onChange={(e) => setProduceForm({ ...produceForm, expectedPrice: e.target.value })} placeholder="2800" className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]" /></div>
           </div>
-          <div className="rounded-xl bg-[#EEF3E8] p-3 text-xs text-[#3F6B3F] flex items-center gap-2"><BarChart3 className="w-4 h-4 shrink-0" /> AI suggested price: ₹2,750–₹2,850/q based on current Nashik mandi rates.</div>
+          <div className="rounded-xl bg-[#EEF3E8] p-3 text-xs text-[#3F6B3F] flex items-center gap-2"><BarChart3 className="w-4 h-4 shrink-0" /> {suggestedBand ? `AI suggested price: ₹${suggestedBand.low.toLocaleString('en-IN')}–₹${suggestedBand.high.toLocaleString('en-IN')}/q based on current ${suggestedBand.mandi} mandi rates.` : 'AI suggested price: pick a crop to see the live mandi-based range.'}</div>
           {produceFormError && <p className="text-sm text-red-600">{produceFormError}</p>}
           <div className="flex gap-2">
             <button disabled={savingProduce} onClick={() => saveProduce('DRAFT')} className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C] disabled:opacity-50">{savingProduce ? 'Saving...' : 'Save Draft'}</button>

@@ -25,7 +25,7 @@ import type {
   Order, OrderItem, OrderStatus, Payment, ProduceListing, FarmerProfile,
   Fpo, Crop, MarketPrice, AppNotification, NotificationType, TraceabilityBatch,
   TraceabilityEvent, TraceEvent, QualityAssessment, User, Role,
-  BlockchainRecord, EscrowTransaction, Requirement,
+  BlockchainRecord, EscrowTransaction, Requirement, Shipment,
 } from './types';
 
 const API = '/api';
@@ -181,8 +181,10 @@ function dayOrEmpty(v: unknown): string {
 
 /** Replace a table's contents wholesale, then let the store flush once. */
 function replaceTable<T>(table: T[], rows: T[]) {
+  // `table` is a PArr table instance; mutating its length directly bypasses the
+  // emit hook so a 20-table sync doesn't fire 20 separate React renders.
   table.length = 0;
-  table.push(...rows);
+  if (rows.length) Array.prototype.push.apply(table as any, rows as any);
 }
 
 // ---------------------------------------------------------------------------
@@ -203,6 +205,17 @@ export interface SyncResult {
 export async function syncFromBackend(): Promise<SyncResult> {
   const counts: Record<string, number> = {};
   const errors: string[] = [];
+
+  // Nothing to sync without a session.
+  //
+  // This runs on EVERY page via <BackendSync />, including the public landing
+  // and login pages. Probing /auth/me while signed out guaranteed a 401, which
+  // the browser logs to the console as a red network error — the "HTTP 401"
+  // that made a perfectly healthy app look broken. A missing token already
+  // answers the question, so don't ask.
+  if (!token()) {
+    return { ok: false, role: null, counts, errors: ['No session token'] };
+  }
 
   // ---- who am I -----------------------------------------------------------
   const me = await apiGet<any>('/auth/me');
@@ -346,7 +359,23 @@ export async function syncFromBackend(): Promise<SyncResult> {
   if (Array.isArray(listings)) {
     const mapped: ProduceListing[] = listings.map((l: any) => {
       const farmerName = l.farmer?.user?.name ?? l.farmer?.name ?? '';
-      const isFpo = Boolean(l.fpoId);
+
+      // Whether this is FPO stock or an individual farmer's listing must be
+      // decided by the SELLER'S ROLE, never by the mere presence of `fpoId`.
+      //
+      // The demo fixtures stamp `fpoId` onto farmer-owned rows too (sometimes an
+      // FPO *code* like "FPO-…7474zy", sometimes an FPO user id), and
+      // `Boolean(l.fpoId)` therefore classified every listing as FPO stock. The
+      // sync then wrote `farmerId: ''`, so a farmer's own crops disappeared from
+      // My Produce and the page showed "No produce added yet" despite the store
+      // holding all 15 rows.
+      // FPO when the seller's account says so, or when the payload has no
+      // farmer profile at all but does carry an fpoId (pure
+      // collective/institutional stock). A farmer-owned row keeps farmerId even
+      // though the fixtures also stamp an fpoId on it.
+      const sellerRole = String(l.farmer?.user?.role ?? '').toUpperCase();
+      const isFpo = sellerRole === 'FPO' || (!l.farmerId && Boolean(l.fpoId));
+
       // An FPO listing points at the FPO's *user* id via farmer.userId; a farmer
       // listing points at the FarmerProfile id. Resolve to the id the store
       // uses for each so nothing downstream has to guess.
@@ -608,6 +637,19 @@ export async function syncFromBackend(): Promise<SyncResult> {
       certificateId: s.certificate?.certificateNumber,
       blockchainHash: s.certificate?.verificationHash,
       producedAt: day(s.createdAt),
+      // Per-parameter metrics live on the scan's result row. They were not
+      // carried across at all, so every quality card rendered Colour / Size /
+      // Freshness as "—" and Damage as 0% even though the backend had graded
+      // them. `damage` on the result is a 0–100 soundness score (higher is
+      // better), whereas the UI shows damage as a percentage of affected
+      // produce, hence the inversion.
+      color: s.result?.color != null ? `${Math.round(Number(s.result.color))}/100` : undefined,
+      colorQuality: s.result?.color != null ? Number(s.result.color) : undefined,
+      size: s.result?.size != null ? `${Math.round(Number(s.result.size))}/100` : undefined,
+      sizeUniformity: s.result?.size != null ? Number(s.result.size) : undefined,
+      freshnessScore: s.result?.freshness != null ? Number(s.result.freshness) : undefined,
+      damagePercent: s.result?.damage != null ? Math.max(0, 100 - Number(s.result.damage)) : 0,
+      appearanceScore: s.result?.appearance != null ? Number(s.result.appearance) : undefined,
     })) as QualityAssessment[]);
     counts.quality = db.quality.length;
   }
@@ -635,9 +677,14 @@ export async function syncFromBackend(): Promise<SyncResult> {
       id: b.id,
       batchCode: b.batchCode,
       produceId: '',
+      // cropId is what actually links a batch to a crop; orderId does not exist
+      // on TraceabilityBatch, so carry the real key through instead.
+      cropId: b.cropId ?? '',
       farmerId: b.farmerId ?? '',
       fpoId: b.fpoId ?? undefined,
       orderId: b.orderId ?? undefined,
+      quantity: Number(b.quantity ?? 0),
+      unit: b.unit ?? 'qtl',
       harvestDate: day(b.harvestDate),
       origin: b.origin ?? '',
       destination: b.destination ?? '',
@@ -745,8 +792,96 @@ export async function syncFromBackend(): Promise<SyncResult> {
     }
   }
 
+  // ---- procurement requirements (RFQs) ------------------------------------
+  // The board is role-split on the server: buyers see their own RFQs
+  // (`/buyer/requirements`), while farmers/FPOs/admin browse the shared demand
+  // board (`/requirements/open`). Calling the buyer endpoint as a farmer returns
+  // 403 and used to log a failed request on every single dashboard route, so we
+  // pick the endpoint that matches the caller.
+  const reqPath = role === 'BUYER' ? '/buyer/requirements' : '/requirements/open';
+  const reqs = await apiGet<any>(reqPath);
+  const reqList = reqs?.requirements ?? reqs ?? [];
+  if (Array.isArray(reqList) && reqList.length) {
+    replaceTable(db.requirements, reqList.map((r: any) => ({
+      id: r.requirementCode ?? r.id,
+      buyerId: r.buyerId ?? '',
+      // `/requirements/open` exposes `companyName` on a flat `buyer` select,
+      // the buyer endpoint nests `buyer.user.name` — accept both.
+      buyerName: r.buyer?.companyName ?? r.buyer?.businessName ?? r.buyer?.user?.name ?? r.buyerName ?? 'Buyer',
+      buyerLocation: r.deliveryLocation ?? r.buyer?.location ?? r.buyer?.district ?? 'Maharashtra',
+      crop: r.cropName ?? r.crop?.name ?? 'Produce',
+      variety: r.variety ?? '',
+      quantity: Number(r.quantity ?? 0),
+      unit: String(r.unit ?? 'KG').toUpperCase(),
+      quality: r.qualityRequired ?? r.minGrade ?? 'A',
+      maxPrice: Number(r.maxPrice ?? r.targetPrice ?? 0),
+      deliveryDate: day(r.deliveryDate ?? r.requiredBy ?? r.deadline ?? r.createdAt),
+      deliveryLocation: r.deliveryLocation ?? r.dropLocation ?? '',
+      packaging: r.packaging ?? undefined,
+      recurring: Boolean(r.recurring),
+      description: r.notes ?? r.additionalRequirements ?? r.description ?? '',
+      status: normalizeRequirementStatus(r.status),
+      postedDate: day(r.createdAt),
+    })) as Requirement[]);
+    counts.requirements = db.requirements.length;
+  }
+
+  // ---- shipments (orders in motion) ---------------------------------------
+  const ship = await apiGet<any>('/logistics/shipments');
+  const shipList = ship?.shipments ?? ship ?? [];
+  if (Array.isArray(shipList)) {
+    replaceTable(db.shipments, shipList.map((s: any) => ({
+      id: s.id,
+      orderId: s.orderId,
+      pickupLocation: s.pickupName ?? '',
+      deliveryLocation: s.dropName ?? '',
+      status: normalizeShipmentStatus(s.status),
+      estimatedDelivery: day(s.scheduledFor ?? s.createdAt),
+      actualDelivery: s.deliveredAt ? day(s.deliveredAt) : undefined,
+    })));
+    counts.shipments = db.shipments.length;
+  }
+
   emit();
   return { ok: true, role, counts, errors };
+}
+
+/** Backend requirement lifecycle → the UI's three-state chip. */
+function normalizeRequirementStatus(s: unknown): Requirement['status'] {
+  switch (String(s ?? '').toUpperCase()) {
+    case 'OPEN':
+    case 'MATCHING':
+      return 'Open';
+    case 'PROPOSALS_AVAILABLE':
+    case 'ACCEPTED':
+    case 'FULFILLED':
+      return 'Quoted';
+    case 'EXPIRED':
+    case 'CANCELLED':
+    case 'CLOSED':
+      return 'Closed';
+    default:
+      return 'Open';
+  }
+}
+
+/** Backend ShipmentStatus → the UI's ShipmentStatus union. */
+function normalizeShipmentStatus(s: unknown): Shipment['status'] {
+  switch (String(s ?? '').toUpperCase()) {
+    case 'DELIVERED':
+      return 'DELIVERED';
+    case 'IN_TRANSIT':
+    case 'AT_RISK':
+    case 'PICKED_UP':
+      return 'IN_TRANSIT';
+    case 'OUT_FOR_DELIVERY':
+      return 'OUT_FOR_DELIVERY';
+    case 'PICKUP_SCHEDULED':
+    case 'PLANNED':
+      return 'PENDING';
+    default:
+      return 'PENDING';
+  }
 }
 
 /**

@@ -18,10 +18,11 @@ import { decorateOrder, fpoOrderScope, resolveCropName, resolveSellerLocation, r
 import { getActorIds } from '../system/session';
 import {
   httpFarmer, httpMarketplace, httpOrders, httpPayments,
-  httpAI, httpTrace, httpSchemes, httpAdmin, httpBuyer, httpFpo, httpMandi, httpCrops,
+  httpAI, httpTrace, httpSchemes, httpAdmin, httpBuyer, httpFpo, httpMandi, httpCrops, httpEscrow, httpLogistics,
 } from '../system/http';
 import { syncNow } from '../system/backend-sync';
 import { CropQualityPage } from './CropQualityPage';
+import { SettingsPage } from './SettingsPage';
 import { BlockchainVerifyPage } from './BlockchainVerifyPage';
 import { PaymentsPage } from '../components/dashboard/PaymentsPage';
 import { ProducePage } from '../components/dashboard/ProducePage';
@@ -201,7 +202,9 @@ const FarmerMarketplacePage: React.FC = () => {
         qtyLabel: `${(buyerOrders.length * 0.5 + 1).toFixed(1)} tonnes`,
         pricePerQtl: 2750,
         priceLabel: '₹2,750/quintal',
-        match: 90 + Math.floor(Math.random() * 10),
+        // Match % is derived from this buyer's real order history with the
+        // farmer (repeat buyers rank higher) rather than a random number.
+        match: Math.min(99, 72 + buyerOrders.length * 4),
         totalSpent,
       };
     }).filter((b) => {
@@ -219,7 +222,7 @@ const FarmerMarketplacePage: React.FC = () => {
   const opportunities = useMemo(() => {
     const q = search.trim().toLowerCase();
     return db.requirements
-      .filter((r) => r.status === 'OPEN')
+      .filter((r) => r.status === 'Open')
       .map((r) => {
         const mandi = [...db.marketPrices]
           .filter((m) => m.crop.toLowerCase() === r.crop.toLowerCase())
@@ -255,7 +258,7 @@ const FarmerMarketplacePage: React.FC = () => {
   // growing, otherwise the most heavily traded crop in the price feed.
   const insight = useMemo(() => {
     const targetCrop = myListings[0]?.cropName
-      ?? [...db.requirements].filter((r) => r.status === 'OPEN')[0]?.crop
+      ?? [...db.requirements].filter((r) => r.status === 'Open')[0]?.crop
       ?? 'Tomato';
     const rows = db.marketPrices
       .filter((m) => m.crop.toLowerCase() === targetCrop.toLowerCase())
@@ -284,7 +287,7 @@ const FarmerMarketplacePage: React.FC = () => {
       .filter((o) => !['CANCELLED', 'PENDING'].includes(o.status))
       .reduce((s, o) => s + o.totalAmount, 0);
     const interestedBuyers = new Set(
-      db.requirements.filter((r) => r.status === 'OPEN').map((r) => r.buyerId)
+      db.requirements.filter((r) => r.status === 'Open').map((r) => r.buyerId)
     ).size;
     return [
       { label: 'Active Listings', value: String(myListings.length), icon: Package },
@@ -429,7 +432,7 @@ const FarmerMarketplacePage: React.FC = () => {
 
       {/* Bottom section */}
       <div className="grid lg:grid-cols-3 gap-4 mt-7">
-        <div className="lg:col-span-2 rounded-2xl border border-border bg-white p-5 shadow-card">
+        <div className="lg:col-span-2 min-w-0 rounded-2xl border border-border bg-white p-5 shadow-card">
           <div className="flex items-center justify-between mb-4">
             <div>
               <h2 className="font-display font-bold text-lg text-foreground">Market Opportunities</h2>
@@ -473,7 +476,7 @@ const FarmerMarketplacePage: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex flex-col gap-4">
+        <div className="flex min-w-0 flex-col gap-4">
           <div className="rounded-2xl border border-border bg-white p-4 shadow-card">
             <div className="flex items-center justify-between mb-3">
               <h2 className="font-display font-bold text-sm text-foreground">My Active Listings</h2>
@@ -595,9 +598,16 @@ const FarmerFarmPage: React.FC = () => {
       totalAcreage: f.landArea,
       soilType: f.soilType || 'Not specified',
       irrigationType: f.irrigationType || 'Not specified',
-      farmCrops: db.produce
-        .filter((p) => p.farmerId === actor.farmerId && p.cropName)
-        .map((p) => ({ id: p.cropId, cropName: p.cropName })),
+      farmCrops: (() => {
+        const seen = new Set<string>();
+        const out: any[] = [];
+        for (const p of db.produce.filter((x) => x.farmerId === actor.farmerId && x.cropName)) {
+          if (seen.has(p.cropName)) continue;
+          seen.add(p.cropName);
+          out.push({ id: p.cropId, cropName: p.cropName });
+        }
+        return out;
+      })(),
     }));
     return {
       profile: profileData,
@@ -653,13 +663,13 @@ const FarmerFarmPage: React.FC = () => {
           </div>
         )}>
           <div className="space-y-3">
-            <Field label="Farmer Code"><input value={profile?.code} disabled className="w-full h-11 px-3 rounded-xl border border-border bg-background-secondary/60" /></Field>
+            <Field label="Farmer Code"><input value={profile?.code ?? ''} disabled className="w-full h-11 px-3 rounded-xl border border-border bg-background-secondary/60" /></Field>
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Village"><input value={edit ? (form.village ?? profile?.village) : profile?.village} onChange={(e) => setForm({ ...form, village: e.target.value })} className="w-full h-11 px-3 rounded-xl border border-border bg-white" /></Field>
-              <Field label="District"><input value={edit ? (form.district ?? profile?.district) : profile?.district} onChange={(e) => setForm({ ...form, district: e.target.value })} className="w-full h-11 px-3 rounded-xl border border-border bg-white" /></Field>
+              <Field label="Village"><input value={edit ? (form.village ?? profile?.village ?? '') : (profile?.village ?? '')} onChange={(e) => setForm({ ...form, village: e.target.value })} className="w-full h-11 px-3 rounded-xl border border-border bg-white" /></Field>
+              <Field label="District"><input value={edit ? (form.district ?? profile?.district ?? '') : (profile?.district ?? '')} onChange={(e) => setForm({ ...form, district: e.target.value })} className="w-full h-11 px-3 rounded-xl border border-border bg-white" /></Field>
             </div>
             <Field label="State">
-              <select value={edit ? (form.state ?? profile?.state) : profile?.state} onChange={(e) => setForm({ ...form, state: e.target.value })} className="w-full h-11 px-3 rounded-xl border border-border bg-white">
+              <select value={edit ? (form.state ?? profile?.state ?? '') : (profile?.state ?? '')} onChange={(e) => setForm({ ...form, state: e.target.value })} className="w-full h-11 px-3 rounded-xl border border-border bg-white">
                 {states.map((s) => <option key={s}>{s}</option>)}
               </select>
             </Field>
@@ -772,7 +782,7 @@ const CROP_IMAGES: Record<string, string> = {
   Tomato: 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=200&q=80',
   Onion: 'https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?auto=format&fit=crop&w=200&q=80',
   Wheat: 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=200&q=80',
-  Pomegranate: 'https://images.unsplash.com/photo-1541344999736-4a98982f3427?auto=format&fit=crop&w=200&q=80',
+  Pomegranate: 'https://images.unsplash.com/photo-1615485290382-441e4d049cb5?auto=format&fit=crop&w=200&q=80',
   Potato: 'https://images.unsplash.com/photo-1518977676601-b53f82aba655?auto=format&fit=crop&w=200&q=80',
   Soybean: 'https://images.unsplash.com/photo-1599599810769-bcde5a160d32?auto=format&fit=crop&w=200&q=80',
   Cotton: 'https://images.unsplash.com/photo-1615485500704-8e990f9900f7?auto=format&fit=crop&w=200&q=80',
@@ -1552,7 +1562,7 @@ const FarmerPricePredictionPage: React.FC = () => {
 // ====================== SCHEMES PAGE (shared) ======================
 const schemes_filter = ['All', 'FARMER', 'FPO', 'BUYER', 'STATE', 'CROP'] as const;
 
-const SchemesPage: React.FC<{ role: 'FARMER' | 'FPO' | 'BUYER' }> = ({ role }) => {
+const SchemesPage: React.FC<{ role: 'FARMER' | 'FPO' | 'BUYER' | 'ADMIN' }> = ({ role }) => {
   const [schemes, setSchemes] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -2190,7 +2200,7 @@ const BuyerOrdersPage: React.FC = () => {
     setError('');
     try {
       if (action === 'cancel') {
-        await apiSetOrderStatus(id, 'CANCELLED');
+        await httpOrders.cancelOrder(id);
       } else if (action === 'pay') {
         // Charge the buyer and lock the funds in escrow.
         const res: any = await httpOrders.payOrder(id, 'UPI');
@@ -3259,7 +3269,7 @@ const AdminUsersPage: React.FC = () => {
     load();
   };
 
-  const updateStatusBulk = async (ids: string[], status: string) => {
+  const updateStatusBulk = async (ids: readonly string[], status: string) => {
     setBulkNotice(`Updating ${ids.length} user${ids.length === 1 ? '' : 's'}...`);
     let ok = 0;
     for (const id of ids) {
@@ -3713,51 +3723,95 @@ const AdminSettlementsPage: React.FC = () => {
 // ====================== ADMIN VERIFICATION PAGE ======================
 const AdminVerificationPage: React.FC = () => {
   const [pending, setPending] = useState<any[]>([]);
+  const [verified, setVerified] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [notice, setNotice] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
-    const resp = await httpAdmin.getPendingVerifications();
+    setNotice('');
+    const [vResp, uResp] = await Promise.all([
+      httpAdmin.getPendingVerifications(),
+      httpAdmin.getUsers({ role: 'FARMER', limit: 200 }),
+    ]);
     setLoading(false);
-    if (!resp.success) { setError(resp.message); return; }
-    setPending(resp.data || []);
+    if (!vResp.success) { setError(vResp.message); return; }
+    setPending(vResp.data || []);
+    if (uResp.success) {
+      setVerified((uResp.data?.users ?? []).filter((u: any) => u.role === 'FARMER' && u.status === 'ACTIVE').slice(0, 8));
+    }
   }, []);
 
   useEffect(() => { load(); }, [load]);
 
-  const handleVerify = async (id: string, action: 'approve' | 'reject') => {
-    await httpAdmin.verifyFarmer(id, action);
+  const handleVerify = async (f: any, action: 'approve' | 'reject') => {
+    setBusy(f.id);
+    setNotice('');
+    const resp = await httpAdmin.verifyFarmer(f.id, action);
+    setBusy(null);
+    if (!resp.success) { setNotice(resp.message || 'Action failed.'); return; }
+    setNotice(`${f.user?.name ?? f.farmerId} ${action === 'approve' ? 'approved' : 'rejected'} — profile updated.`);
     load();
   };
 
   return (
     <DashboardLayout role="admin">
       <h1 className="font-display font-bold text-2xl text-foreground">Verification Queue</h1>
-      <p className="text-foreground-secondary text-sm">Pending farmer KYC and land record verification.</p>
+      <p className="text-foreground-secondary text-sm">Farmer KYC and land-record review. Approvals unlock marketplace listing privileges.</p>
 
       {loading && <Loading />}
       {error && <ErrorState message={error} onRetry={load} />}
       {!loading && !error && (
-        <div className="space-y-3 mt-5">
-          {pending.length === 0 ? <Empty text="No pending verifications." />
-            : pending.map((f: any) => (
-              <div key={f.id} className="rounded-2xl border border-amber-200 bg-amber-50/30 p-5">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <div className="font-semibold text-foreground">{f.user?.name || f.id}</div>
-                    <div className="text-xs text-foreground-secondary mt-1">{f.user?.email} · {f.user?.phone}</div>
-                    <div className="text-xs text-foreground-secondary">{f.village}, {f.district}, {f.state}</div>
-                  </div>
-                  <div className="flex gap-2">
-                    <Button variant="lime" onClick={() => handleVerify(f.id, 'approve')}><Check className="w-3.5 h-3.5" /> Approve</Button>
-                    <Button variant="danger" onClick={() => handleVerify(f.id, 'reject')}><X className="w-3.5 h-3.5" /> Reject</Button>
+        <>
+          {notice && <div className="mt-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800" data-testid="verify-notice">{notice}</div>}
+
+          <div className="grid sm:grid-cols-3 gap-4 mt-5">
+            <div className="rounded-2xl bg-white border border-border p-5"><div className="text-2xl font-display font-extrabold text-brand-deep">{pending.length}</div><div className="text-xs text-foreground-secondary mt-1">Awaiting review</div></div>
+            <div className="rounded-2xl bg-white border border-border p-5"><div className="text-2xl font-display font-extrabold text-green-600">{verified.length}+</div><div className="text-xs text-foreground-secondary mt-1">Verified farmers</div></div>
+            <div className="rounded-2xl bg-white border border-border p-5"><div className="text-2xl font-display font-extrabold text-amber-600">{pending.filter((f: any) => (f.totalLandArea ?? 0) > 0).length}</div><div className="text-xs text-foreground-secondary mt-1">With land records attached</div></div>
+          </div>
+
+          <div className="space-y-3 mt-5">
+            {pending.length === 0 ? <Empty text="No pending verifications — the queue is clear." />
+              : pending.map((f: any) => (
+                <div key={f.id} className="rounded-2xl border border-amber-200 bg-amber-50/30 p-5">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <div className="font-semibold text-foreground">{f.user?.name || f.farmerId || f.id}</div>
+                      <div className="text-xs text-foreground-secondary mt-1">{f.user?.email} · {f.user?.phone ?? 'no phone'}</div>
+                      <div className="text-xs text-foreground-secondary">{f.village}, {f.district}, {f.state}</div>
+                      <div className="mt-2 flex flex-wrap gap-2 text-[11px]">
+                        <span className="rounded-full border border-border bg-white px-2 py-0.5 font-mono">{f.farmerId ?? '—'}</span>
+                        <span className="rounded-full border border-border bg-white px-2 py-0.5">Land: {f.totalLandArea ?? '—'} {f.landUnit ?? 'acres'}</span>
+                        <span className="rounded-full border border-border bg-white px-2 py-0.5">Applied {new Date(f.createdAt).toLocaleDateString('en-IN')}</span>
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      <Button variant="lime" loading={busy === f.id} onClick={() => handleVerify(f, 'approve')}><Check className="w-3.5 h-3.5" /> Approve</Button>
+                      <Button variant="danger" loading={busy === f.id} onClick={() => handleVerify(f, 'reject')}><X className="w-3.5 h-3.5" /> Reject</Button>
+                    </div>
                   </div>
                 </div>
+              ))}
+          </div>
+
+          {verified.length > 0 && (
+            <div className="mt-7">
+              <h2 className="font-display font-bold text-lg text-foreground">Recently verified</h2>
+              <p className="text-xs text-foreground-secondary">A sample of farmers already approved to trade.</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {verified.map((u: any) => (
+                  <span key={u.id} className="inline-flex items-center gap-1.5 rounded-full border border-border bg-white px-3 py-1.5 text-xs">
+                    <span className="h-2 w-2 rounded-full bg-green-500" />{u.name}
+                  </span>
+                ))}
               </div>
-            ))}
-        </div>
+            </div>
+          )}
+        </>
       )}
     </DashboardLayout>
   );
@@ -4193,7 +4247,9 @@ const FpoLogisticsPage: React.FC = () => {
     setActionLoading(null);
   };
 
-  const activeShipments = orders.filter((o: any) => ['CONFIRMED', 'PROCESSING', 'PACKED', 'SHIPPED', 'IN_TRANSIT', 'OUT_FOR_DELIVERY'].includes(o.status));
+  // ESCROW_FUNDED is the post-payment "paid, awaiting fulfilment" state the
+  // procurement flow lands on — without it here a paid order had no ship button.
+  const activeShipments = orders.filter((o: any) => ['CONFIRMED', 'ESCROW_FUNDED', 'PROCESSING', 'PACKED', 'SHIPPED', 'IN_TRANSIT', 'OUT_FOR_DELIVERY'].includes(o.status));
   const deliveredOrders = orders.filter((o: any) => ['DELIVERED', 'COMPLETED'].includes(o.status));
 
   // Selection covers the shipments the active tab is showing; `allIds` spans
@@ -4213,11 +4269,23 @@ const FpoLogisticsPage: React.FC = () => {
     setBulkNotice(`${ok} of ${picked.length} shipment${picked.length === 1 ? '' : 's'} marked ${status}.`);
   };
 
-  const transportPartners = [
-    { name: 'AgriFresh Transport', phone: '+91 98765 43210', vehicles: 12, rating: 4.7 },
-    { name: 'Kisan Logistics', phone: '+91 87654 32109', vehicles: 8, rating: 4.3 },
-    { name: 'FastHaul Cargo', phone: '+91 76543 21098', vehicles: 15, rating: 4.5 },
-  ];
+  // Transport partners are the platform's real vehicle fleet (driver + vehicle),
+  // fetched from the backend rather than a hardcoded demo list.
+  const [transportPartners, setTransportPartners] = useState<any[]>([]);
+  useEffect(() => {
+    let alive = true;
+    httpLogistics.vehicles()
+      .then((res: any) => {
+        const list = res?.data?.vehicles ?? res?.vehicles ?? [];
+        if (alive) setTransportPartners(list.map((v: any) => ({
+          id: v.id, name: v.driverName, phone: v.driverPhone, registration: v.registration,
+          type: v.type, capacityKg: v.capacityKg, refrigerated: v.refrigerated,
+          status: v.status, baseLocation: v.baseLocation,
+        })));
+      })
+      .catch(() => { if (alive) setTransportPartners([]); });
+    return () => { alive = false; };
+  }, [version]);
 
   // ETA comes from the shipment record when one exists; otherwise it is derived
   // deterministically from the order id so it stays stable across re-renders.
@@ -4395,25 +4463,19 @@ const FpoLogisticsPage: React.FC = () => {
 
       {tab === 'partners' && (
         <div className="mt-5 grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {transportPartners.length === 0 && <Empty text="No vehicles registered yet." />}
           {transportPartners.map((p: any) => (
-            <div key={p.name} className="rounded-2xl border border-border bg-white p-4">
+            <div key={p.id} className="rounded-2xl border border-border bg-white p-4">
               <div className="flex items-start justify-between">
                 <div className="w-10 h-10 rounded-full bg-brand-subtle flex items-center justify-center">
                   <Truck className="w-5 h-5 text-brand-deep" />
                 </div>
-                <span className="px-2 py-0.5 rounded-full bg-green-50 text-green-700 text-[11px] font-semibold">Active</span>
+                <span className="px-2 py-0.5 rounded-full bg-green-50 text-green-700 text-[11px] font-semibold">{p.status ?? 'AVAILABLE'}</span>
               </div>
               <div className="font-semibold text-foreground mt-3">{p.name}</div>
-              <div className="text-xs text-foreground-secondary mt-0.5">{p.vehicles} vehicles</div>
-              <div className="flex items-center gap-1 mt-2">
-                <div className="flex items-center gap-0.5">
-                  {[1, 2, 3, 4, 5].map((s) => (
-                    <div key={s} className={`w-3 h-3 rounded-full ${s <= Math.round(p.rating) ? 'bg-brand-fresh' : 'bg-border'}`} />
-                  ))}
-                </div>
-                <span className="text-[10px] text-foreground-muted">{p.rating}</span>
-              </div>
-              <div className="text-xs text-foreground-muted mt-2">{p.phone}</div>
+              <div className="text-xs text-foreground-secondary mt-0.5">{p.registration} · {p.type}</div>
+              <div className="text-xs text-foreground-secondary mt-1">Capacity {Number(p.capacityKg ?? 0).toLocaleString('en-IN')} kg{p.refrigerated ? ' · refrigerated' : ''}</div>
+              <div className="text-xs text-foreground-muted mt-2">{p.phone || p.baseLocation}</div>
               <Button variant="lime" className="w-full mt-3 text-xs py-2"><Phone className="w-3 h-3" /> Contact</Button>
             </div>
           ))}
@@ -4710,30 +4772,111 @@ const AdminBuyersPage: React.FC = () => {
 // ====================== ADMIN PRODUCE PAGE ======================
 const AdminProducePage: React.FC = () => {
   const [data, setData] = useState<any>(null);
+  const [listings, setListings] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [status, setStatus] = useState('ALL');
+  const [query, setQuery] = useState('');
 
-  useEffect(() => {
-    httpAdmin.getOverview().then((r) => {
-      setLoading(false);
-      if (r.success) setData(r.data);
-      else setError(r.message);
-    });
-  }, []);
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    const [ov, ls] = await Promise.all([
+      httpAdmin.getOverview(),
+      httpAdmin.getListings({ status, q: query || undefined, limit: 100 }),
+    ]);
+    setLoading(false);
+    if (ov.success) setData(ov.data);
+    else setError(ov.message);
+    if (ls.success) setListings(ls.data?.listings || []);
+  }, [status, query]);
 
-  if (loading) return <DashboardLayout role="admin"><Loading text="Loading..." /></DashboardLayout>;
-  if (error) return <DashboardLayout role="admin"><ErrorState message={error} /></DashboardLayout>;
+  useEffect(() => { load(); }, [load]);
+
+  if (loading && !data) return <DashboardLayout role="admin"><Loading text="Loading produce..." /></DashboardLayout>;
+  if (error) return <DashboardLayout role="admin"><ErrorState message={error} onRetry={load} /></DashboardLayout>;
+
+  const unitKg = (l: any) => (l.unit === 'qtl' ? Number(l.availableQuantity ?? 0) * 100 : Number(l.availableQuantity ?? 0));
+  const totalKg = listings.reduce((s, l) => s + unitKg(l), 0);
+  const statuses = ['ALL', 'ACTIVE', 'DRAFT', 'SOLD_OUT', 'CANCELLED'];
 
   return (
     <DashboardLayout role="admin">
-      <h1 className="font-display font-bold text-2xl text-foreground">Produce</h1>
-      <p className="text-foreground-secondary text-sm">All marketplace produce listings across the platform.</p>
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+        <div>
+          <h1 className="font-display font-bold text-2xl text-foreground">Produce</h1>
+          <p className="text-foreground-secondary text-sm">All marketplace produce listings across the platform.</p>
+        </div>
+        <Button variant="soft" onClick={load}><RefreshCw className="w-4 h-4" /> Refresh</Button>
+      </div>
 
       <div className="grid sm:grid-cols-4 gap-4 mt-5">
-        <div className="rounded-2xl bg-white border border-border p-5"><div className="text-2xl font-display font-extrabold text-brand-deep">{data.totalListings ?? 0}</div><div className="text-xs text-foreground-secondary mt-1">Total Listings</div></div>
-        <div className="rounded-2xl bg-white border border-border p-5"><div className="text-2xl font-display font-extrabold text-green-600">{data.activeListings ?? 0}</div><div className="text-xs text-foreground-secondary mt-1">Active</div></div>
-        <div className="rounded-2xl bg-white border border-border p-5"><div className="text-2xl font-display font-extrabold text-red-500">{data.soldOut ?? 0}</div><div className="text-xs text-foreground-secondary mt-1">Sold Out</div></div>
-        <div className="rounded-2xl bg-white border border-border p-5"><div className="text-2xl font-display font-extrabold text-brand-deep">{data.totalQuantity ?? 0} KG</div><div className="text-xs text-foreground-secondary mt-1">Total Qty</div></div>
+        <div className="rounded-2xl bg-white border border-border p-5"><div className="text-2xl font-display font-extrabold text-brand-deep">{data?.totalListings ?? 0}</div><div className="text-xs text-foreground-secondary mt-1">Total Listings</div></div>
+        <div className="rounded-2xl bg-white border border-border p-5"><div className="text-2xl font-display font-extrabold text-green-600">{data?.activeListings ?? 0}</div><div className="text-xs text-foreground-secondary mt-1">Active</div></div>
+        <div className="rounded-2xl bg-white border border-border p-5"><div className="text-2xl font-display font-extrabold text-red-500">{data?.soldOut ?? 0}</div><div className="text-xs text-foreground-secondary mt-1">Sold Out</div></div>
+        <div className="rounded-2xl bg-white border border-border p-5"><div className="text-2xl font-display font-extrabold text-brand-deep">{(totalKg / 1000).toFixed(1)} t</div><div className="text-xs text-foreground-secondary mt-1">Available ({listings.length} shown)</div></div>
+      </div>
+
+      <div className="flex flex-col sm:flex-row gap-3 mt-5">
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search crop or location..."
+          className="flex-1 h-11 px-4 rounded-xl border border-border bg-white text-sm"
+          data-testid="admin-produce-search"
+        />
+        <div className="flex gap-2 flex-wrap">
+          {statuses.map((s) => (
+            <button key={s} onClick={() => setStatus(s)} data-testid={`admin-produce-status-${s}`} className={`px-4 py-2 rounded-full text-sm ${status === s ? 'bg-brand-deep text-white' : 'bg-white border border-border text-foreground-secondary'}`}>
+              {s === 'ALL' ? 'All' : s.replace('_', ' ')}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="mt-5 rounded-2xl border border-border bg-white overflow-hidden">
+        {listings.length === 0 ? (
+          <div className="p-8"><Empty text="No listings match this filter." /></div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-background-secondary text-foreground-secondary text-xs uppercase">
+                <tr>
+                  <th className="text-left px-4 py-3 font-semibold">Crop</th>
+                  <th className="text-left px-4 py-3 font-semibold">Seller</th>
+                  <th className="text-left px-4 py-3 font-semibold">Location</th>
+                  <th className="text-right px-4 py-3 font-semibold">Available</th>
+                  <th className="text-right px-4 py-3 font-semibold">Price</th>
+                  <th className="text-center px-4 py-3 font-semibold">Grade</th>
+                  <th className="text-center px-4 py-3 font-semibold">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {listings.map((l) => (
+                  <tr key={l.id} className="border-t border-border hover:bg-background-secondary/50" data-testid={`admin-produce-row-${l.cropName}`}>
+                    <td className="px-4 py-3">
+                      <div className="font-semibold text-foreground">{l.cropName}</div>
+                      {l.variety && <div className="text-xs text-foreground-muted">{l.variety}</div>}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="text-foreground">{l.sellerName}</div>
+                      <div className="text-xs text-foreground-muted">{l.sellerType}{l.sellerCode ? ` · ${l.sellerCode}` : ''}</div>
+                    </td>
+                    <td className="px-4 py-3 text-foreground-secondary">{l.location || '—'}</td>
+                    <td className="px-4 py-3 text-right font-mono text-foreground">{l.availableQuantity} {l.unit}</td>
+                    <td className="px-4 py-3 text-right font-mono text-brand-deep">₹{l.expectedPrice}/{l.unit}</td>
+                    <td className="px-4 py-3 text-center">
+                      <span className="px-2 py-0.5 rounded-full bg-brand-fresh/15 text-brand-primary text-xs font-semibold">{l.qualityGrade}</span>
+                    </td>
+                    <td className="px-4 py-3 text-center">
+                      <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${l.status === 'ACTIVE' ? 'bg-green-50 text-green-700' : l.status === 'SOLD_OUT' ? 'bg-red-50 text-red-600' : 'bg-gray-100 text-gray-600'}`}>{l.status}</span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </DashboardLayout>
   );
@@ -4811,24 +4954,36 @@ const AdminAnalyticsPage: React.FC = () => {
 // ====================== ADMIN REPORTS PAGE ======================
 const AdminReportsPage: React.FC = () => {
   const [data, setData] = useState<any>(null);
+  const [esc, setEsc] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    httpAdmin.getOverview().then((r) => {
-      setLoading(false);
-      if (r.success) setData(r.data);
-      else setError(r.message);
-    });
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    const [o, e] = await Promise.all([
+      httpAdmin.getOverview(),
+      httpEscrow.listDisputes(),
+    ]);
+    setLoading(false);
+    if (!o.success) { setError(o.message); return; }
+    setData(o.data);
+    if (e.success) setEsc(Array.isArray(e.data) ? e.data : []);
   }, []);
 
-  if (loading) return <DashboardLayout role="admin"><Loading text="Loading reports..." /></DashboardLayout>;
-  if (error) return <DashboardLayout role="admin"><ErrorState message={error} /></DashboardLayout>;
+  useEffect(() => { load(); }, [load]);
+
+  if (loading) return <DashboardLayout role="admin"><Loading text="Building reports..." /></DashboardLayout>;
+  if (error) return <DashboardLayout role="admin"><ErrorState message={error} onRetry={load} /></DashboardLayout>;
+
+  const byStatus: any[] = Object.entries(data.ordersByStatus ?? {}).map(([status, count]) => ({ status, count: Number(count) }));
+  const maxStatus = Math.max(1, ...byStatus.map((s) => s.count));
+  const disputes: any[] = Array.isArray(esc) ? esc : [];
 
   return (
     <DashboardLayout role="admin">
       <h1 className="font-display font-bold text-2xl text-foreground">Platform Reports</h1>
-      <p className="text-foreground-secondary text-sm">Platform-wide operational summary.</p>
+      <p className="text-foreground-secondary text-sm">Operational summary across users, orders, supply and disputes.</p>
 
       <div className="grid sm:grid-cols-4 gap-4 mt-5">
         <div className="rounded-2xl bg-white border border-border p-5"><div className="text-2xl font-display font-extrabold text-brand-deep">{data.totalFarmers ?? 0}</div><div className="text-xs text-foreground-secondary mt-1">Farmers</div></div>
@@ -4837,10 +4992,67 @@ const AdminReportsPage: React.FC = () => {
         <div className="rounded-2xl bg-white border border-border p-5"><div className="text-2xl font-display font-extrabold text-brand-deep">₹{((data.totalGMV ?? 0) / 100000).toFixed(2)}L</div><div className="text-xs text-foreground-secondary mt-1">Total GMV</div></div>
       </div>
 
-      <div className="grid sm:grid-cols-3 gap-4 mt-5">
+      <div className="grid sm:grid-cols-4 gap-4 mt-5">
         <div className="rounded-2xl bg-white border border-border p-5"><div className="text-lg font-display font-bold text-brand-deep">{data.totalOrders ?? 0}</div><div className="text-xs text-foreground-secondary mt-1">Total Orders</div></div>
         <div className="rounded-2xl bg-white border border-border p-5"><div className="text-lg font-display font-bold text-green-600">{data.completedOrders ?? 0}</div><div className="text-xs text-foreground-secondary mt-1">Completed</div></div>
         <div className="rounded-2xl bg-white border border-border p-5"><div className="text-lg font-display font-bold text-amber-600">{data.pendingOrders ?? 0}</div><div className="text-xs text-foreground-secondary mt-1">Pending</div></div>
+        <div className="rounded-2xl bg-white border border-border p-5"><div className="text-lg font-display font-bold text-red-600">{data.closedOrders ?? 0}</div><div className="text-xs text-foreground-secondary mt-1">Closed / cancelled</div></div>
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-2 mt-6">
+        <Panel title="Orders by status" subtitle="Live distribution across the 21-state order lifecycle">
+          {byStatus.length === 0 ? <Empty text="No orders yet." /> : (
+            <div className="space-y-2.5">
+              {byStatus.sort((a, b) => b.count - a.count).map((s) => (
+                <div key={s.status} className="flex items-center gap-3">
+                  <span className="w-40 shrink-0 text-xs font-semibold text-foreground">{s.status}</span>
+                  <div className="h-3 flex-1 overflow-hidden rounded-full bg-background-secondary">
+                    <div className="h-full rounded-full bg-brand-deep" style={{ width: `${Math.round((s.count / maxStatus) * 100)}%` }} />
+                  </div>
+                  <span className="w-8 text-right font-mono text-xs text-foreground-secondary">{s.count}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Panel>
+
+        <Panel title="Supply & settlement" subtitle="Marketplace inventory and pending payment position">
+          <div className="space-y-3 text-sm">
+            <div className="flex justify-between"><span className="text-foreground-secondary">Active listings</span><span className="font-mono font-bold">{data.activeListings ?? 0}</span></div>
+            <div className="flex justify-between"><span className="text-foreground-secondary">Total listings</span><span className="font-mono font-bold">{data.totalListings ?? 0}</span></div>
+            <div className="flex justify-between"><span className="text-foreground-secondary">Sold out</span><span className="font-mono font-bold">{data.soldOut ?? 0}</span></div>
+            <div className="flex justify-between"><span className="text-foreground-secondary">Quantity listed (kg)</span><span className="font-mono font-bold">{(data.totalQuantityKg ?? 0).toLocaleString('en-IN')}</span></div>
+            <div className="flex justify-between border-t border-border/60 pt-3"><span className="text-foreground-secondary">Pending payments</span><span className="font-mono font-bold text-amber-600">₹{(data.pendingPayments ?? 0).toLocaleString('en-IN')}</span></div>
+          </div>
+        </Panel>
+      </div>
+
+      <div className="mt-6">
+        <Panel title="Dispute summary" subtitle="Escalations raised through the escrow workflow">
+          {disputes.length === 0 ? <Empty text="No disputes recorded." /> : (
+            <div className="space-y-3">
+              {disputes.map((d) => (
+                <div key={d.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border p-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold text-foreground">{d.reason}</span>
+                      <span className="rounded-full border border-border bg-background-secondary px-2 py-0.5 text-[10px] font-bold">{d.status}</span>
+                      {d.resolution && <span className="rounded-full border border-border bg-white px-2 py-0.5 text-[10px]">{d.resolution}</span>}
+                    </div>
+                    <div className="text-xs text-foreground-secondary mt-1">{d.order?.orderNumber ?? d.orderId} · raised by {d.raisedByRole}</div>
+                  </div>
+                  {(d.refundAmount || d.releaseAmount) && (
+                    <div className="text-xs font-mono text-foreground-secondary">
+                      {d.refundAmount ? `refund ₹${Number(d.refundAmount).toLocaleString('en-IN')}` : ''}
+                      {d.refundAmount && d.releaseAmount ? ' · ' : ''}
+                      {d.releaseAmount ? `release ₹${Number(d.releaseAmount).toLocaleString('en-IN')}` : ''}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </Panel>
       </div>
     </DashboardLayout>
   );
@@ -4978,7 +5190,9 @@ const FpoProducePage: React.FC = () => {
                               CV score {q.qualityScore ?? q.score ?? '—'}/100 · {q.certificateId}
                             </div>
                           </div>
-                          <span className="text-xs font-mono text-brand-deep">{q.confidence}% confidence</span>
+                          <span className="text-xs font-mono text-brand-deep">
+                            {q.confidence != null ? `${Math.round(q.confidence * 100)}%` : '—'} confidence
+                          </span>
                         </div>
                       ))
                   )}
@@ -5078,7 +5292,7 @@ const BuyerProcurementPage: React.FC = () => {
   const activeSubscriptions = subscriptions.filter((s: any) => s.status === 'ACTIVE');
   const upcomingDeliveries = subscriptions.filter((s: any) => s.nextDelivery).slice(0, 3);
 
-  const totalProcurementValue = highVolume.reduce((s, r) => s + ((r.expectedPrice || 0) * (r.availableQuantity || r.requiredQuantity || 0) / 100), 0)
+  const totalProcurementValue = highVolume.reduce((s, r: any) => s + ((r.expectedPrice || 0) * (r.availableQuantity || r.requiredQuantity || 0) / 100), 0)
     + subscriptions.reduce((s, sub) => s + ((sub.quantity || 0) / 100) * (sub.pricePerQtl || 0), 0);
 
   const handleSubmitRFQ = async () => {
@@ -5382,8 +5596,8 @@ export const FarmerPages = {
   Assistant: () => <AssistantPage role="FARMER" />,
   Analytics: FarmerAnalyticsPage,
   Profile: FarmerFarmPage,
-  Settings: () => <Placeholder role="farmer" title="Settings" />,
-  Blockchain: BlockchainVerifyPage,
+  Settings: () => <SettingsPage role="farmer" />,
+  Blockchain: () => <BlockchainVerifyPage role="farmer" />,
 };
 
 // ====================== FPO & BUYER WRAPPERS ======================
@@ -5428,7 +5642,8 @@ export const FpoPages = {
   AiInsights: FpoAiInsightsWrapper,
   Schemes: () => <SchemesPage role="FPO" />,
   Assistant: () => <AssistantPage role="FPO" />,
-  Blockchain: BlockchainVerifyPage,
+  Settings: () => <SettingsPage role="fpo" />,
+  Blockchain: () => <BlockchainVerifyPage role="fpo" />,
 };
 
 export const BuyerPages = {
@@ -5447,7 +5662,8 @@ export const BuyerPages = {
   Assistant: () => <AssistantPage role="BUYER" />,
   Analytics: BuyerAnalyticsPage,
   MarketPrices: BuyerLiveMandiPage,
-  Blockchain: BlockchainVerifyPage,
+  Settings: () => <SettingsPage role="buyer" />,
+  Blockchain: () => <BlockchainVerifyPage role="buyer" />,
 };
 
 export const AdminPages = {
@@ -5462,8 +5678,9 @@ export const AdminPages = {
   Settlements: AdminSettlementsPage,
   Verification: AdminVerificationPage,
   Reports: AdminReportsPage,
-  Schemes: () => <SchemesPage role="FARMER" />,
+  Schemes: () => <SchemesPage role="ADMIN" />,
   Analytics: AdminAnalyticsPage,
   MarketPrices: AdminLiveMandiPage,
-  Blockchain: BlockchainVerifyPage,
+  Settings: () => <SettingsPage role="admin" />,
+  Blockchain: () => <BlockchainVerifyPage role="admin" />,
 };

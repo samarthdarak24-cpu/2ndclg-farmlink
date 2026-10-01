@@ -91,10 +91,43 @@ class FarmilinkDB extends Dexie {
 const dexie = new FarmilinkDB();
 
 // ---- persistent array: pushes/splices auto-schedule a flush ----
+//
+// IMPORTANT: every method that *derives* a new array (filter/map/slice/concat/
+// flatMap/sort/reverse/...) must return a PLAIN Array, not another PArr.
+//
+// Array subclasses propagate their species, so `db.orders.filter(...)` used to
+// hand back a PArr. Any later `.push()` on that derived array then fired
+// afterChange() → emit() → SystemProvider setVersion → re-render → the same
+// derived array was rebuilt and pushed to again: an infinite render loop that
+// crashed the browser tab (it took out every /buyer/* route, because
+// buyerLive.ts derives `activity` from db.orderHistory and then pushes onto it).
+//
+// Mutation hooks therefore only apply to the real table instances, which are
+// exactly the ones created by makeDb(). `isTable` marks them.
 class PArr<T extends object> extends Array<T> {
-  constructor(public table: keyof typeof TABLE_NAMES) { super(); }
-  push(...items: T[]): number { const r = Array.prototype.push.apply(this, items as any); afterChange(this.table); return r; }
-  splice(start: number, deleteCount?: number, ...items: T[]): T[] { const r = Array.prototype.splice.apply(this, [start, deleteCount ?? 0, ...items] as any); afterChange(this.table); return r; }
+  /** True only for the canonical per-table arrays held on `db`. */
+  isTable = false;
+  constructor(public table: keyof typeof TABLE_NAMES) {
+    super();
+    this.isTable = true;
+  }
+
+  private derived(): void { this.isTable = false; }
+
+  push(...items: T[]): number {
+    const r = Array.prototype.push.apply(this, items as any);
+    if (this.isTable) afterChange(this.table);
+    return r;
+  }
+
+  splice(start: number, deleteCount?: number, ...items: T[]): T[] {
+    const r = Array.prototype.splice.apply(this, [start, deleteCount ?? 0, ...items] as any);
+    if (this.isTable) afterChange(this.table);
+    return r;
+  }
+
+  // Species hook: force all derived arrays to be plain Arrays.
+  static get [Symbol.species]() { return Array; }
 }
 const TABLE_NAMES = {
   users: 'users', farmers: 'farmers', farms: 'farms', fpos: 'fpos', fpoFarmers: 'fpoFarmers',
@@ -158,6 +191,14 @@ function scheduleFlush() {
 const listeners = new Set<() => void>();
 export function subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; }
 export function emit() { listeners.forEach((fn) => fn()); scheduleFlush(); }
+
+// Expose the authoritative store instance for automated UI verification.
+// Re-importing this file from an evaluate() context resolves through Vite to a
+// *different* module record with its own (empty) `db`, which made every
+// table look empty to the sweep. Tests must read `window.__knDb` instead.
+if (typeof window !== 'undefined') {
+  (window as any).__knDb = db;
+}
 
 // ---- id helper ----
 let counter = 1000;
@@ -263,7 +304,7 @@ const CROP_META: Record<string, CropMeta> = {
   C01: { name: 'Tomato', category: 'Vegetables', variety: 'Hybrid Roma', color: 'Deep Red', size: 'Medium-Large', img: 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=600&q=80' },
   C02: { name: 'Onion', category: 'Vegetables', variety: 'Nashik Red', color: 'Red', size: '50-70mm', img: 'https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?auto=format&fit=crop&w=600&q=80' },
   C03: { name: 'Wheat', category: 'Grains', variety: 'Sharbati', color: 'Golden', size: 'Uniform', img: 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=600&q=80' },
-  C04: { name: 'Pomegranate', category: 'Cash Crops', variety: 'Bhagwa', color: 'Deep Red', size: 'Large (250g+)', img: 'https://images.unsplash.com/photo-1541344999736-4a98982f3427?auto=format&fit=crop&w=600&q=80' },
+  C04: { name: 'Pomegranate', category: 'Cash Crops', variety: 'Bhagwa', color: 'Deep Red', size: 'Large (250g+)', img: 'https://images.unsplash.com/photo-1615485290382-441e4d049cb5?auto=format&fit=crop&w=600&q=80' },
   C05: { name: 'Potato', category: 'Vegetables', variety: 'Kufri Jyoti', color: 'Light Brown', size: '40-60mm', img: 'https://images.unsplash.com/photo-1518977676601-b53f82aba655?auto=format&fit=crop&w=600&q=80' },
   C06: { name: 'Soybean', category: 'Grains', variety: 'JS-9304', color: 'Yellow', size: 'Uniform', img: 'https://images.unsplash.com/photo-1599940824399-b87987ceb72a?auto=format&fit=crop&w=600&q=80' },
   C07: { name: 'Cotton', category: 'Cash Crops', variety: 'Bt Cotton', color: 'White', size: 'Long staple', img: 'https://images.unsplash.com/photo-1606041008023-472dfb5e530f?auto=format&fit=crop&w=600&q=80' },
@@ -392,13 +433,30 @@ const SHIPMENT_FOR: Partial<Record<OrderStatus, ShipmentStatus>> = {
 
 const ESCROW_FOR: Record<OrderStatus, EscrowStatus> = {
   PENDING: 'INITIATED',
+  PENDING_PAYMENT: 'INITIATED',
+  PAYMENT_PROCESSING: 'INITIATED',
+  ESCROW_FUNDED: 'HELD',
   ACCEPTED: 'HELD',
   CONFIRMED: 'HELD',
+  QUALITY_VERIFIED: 'HELD',
+  PREPARING: 'HELD',
   PROCESSING: 'HELD',
+  PICKUP_SCHEDULED: 'HELD',
+  READY_FOR_DISPATCH: 'HELD',
   READY_FOR_PICKUP: 'HELD',
+  PACKED: 'HELD',
   SHIPPED: 'HELD',
-  DELIVERED: 'RELEASED',
+  IN_TRANSIT: 'HELD',
+  OUT_FOR_DELIVERY: 'HELD',
+  DELIVERED: 'DELIVERY_VERIFIED',
+  BUYER_CONFIRMATION: 'HELD',
+  PAYMENT_RELEASED: 'RELEASED',
+  COMPLETED: 'RELEASED',
+  DISPUTED: 'DISPUTED',
+  UNDER_REVIEW: 'DISPUTED',
+  RESOLVED: 'RELEASED',
   CANCELLED: 'REFUNDED',
+  REFUNDED: 'REFUNDED',
 };
 
 function addDays(iso: string, days: number): string {

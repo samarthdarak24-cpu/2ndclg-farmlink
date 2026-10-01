@@ -27,7 +27,7 @@
 // ============================================================================
 
 import { Router } from 'express';
-import { prisma } from '../lib/prisma.js';
+import { prisma, PUBLIC_USER_SELECT } from '../lib/prisma.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { asyncHandler, ok, fail } from '../config/response.js';
 import { escrowService } from '../services/escrow.service.js';
@@ -72,7 +72,7 @@ async function fpoOrderWhere(userId: string) {
 
 const ORDER_INCLUDE = {
   buyer: true,
-  farmer: { include: { user: true } },
+  farmer: { include: { user: { select: PUBLIC_USER_SELECT } } },
   items: { include: { crop: true, listing: true } },
   payment: true,
   escrow: true,
@@ -118,7 +118,7 @@ router.get('/marketplace', authMiddleware, asyncHandler(async (req: any, res) =>
   const [listings, total] = await Promise.all([
     prisma.produceListing.findMany({
       where,
-      include: { farmer: { include: { user: true } }, crop: true },
+      include: { farmer: { include: { user: { select: PUBLIC_USER_SELECT } } }, crop: true },
       orderBy: { createdAt: 'desc' },
       skip: (Number(page) - 1) * take,
       take,
@@ -141,7 +141,7 @@ router.get('/marketplace/:id', authMiddleware, asyncHandler(async (req: any, res
   const listing = await prisma.produceListing.findUnique({
     where: { id: req.params.id },
     include: {
-      farmer: { include: { user: true } },
+      farmer: { include: { user: { select: PUBLIC_USER_SELECT } } },
       crop: true,
       qualityScans: { include: { result: true, certificate: true } },
     },
@@ -551,7 +551,7 @@ router.get('/buyer/marketplace', authMiddleware, asyncHandler(async (req: any, r
   const [listings, total] = await Promise.all([
     prisma.produceListing.findMany({
       where,
-      include: { farmer: { include: { user: true } }, crop: true },
+      include: { farmer: { include: { user: { select: PUBLIC_USER_SELECT } } }, crop: true },
       orderBy: { createdAt: 'desc' },
       skip: (Number(page) - 1) * take,
       take,
@@ -569,7 +569,7 @@ router.get('/buyer/marketplace', authMiddleware, asyncHandler(async (req: any, r
 router.get('/buyer/marketplace/:id', authMiddleware, asyncHandler(async (req: any, res) => {
   const listing = await prisma.produceListing.findUnique({
     where: { id: req.params.id },
-    include: { farmer: { include: { user: true } }, crop: true },
+    include: { farmer: { include: { user: { select: PUBLIC_USER_SELECT } } }, crop: true },
   });
   if (!listing) return res.status(404).json(fail('Listing not found', 'NOT_FOUND'));
   res.json(ok(listing));
@@ -587,7 +587,7 @@ router.get('/buyer/suppliers', authMiddleware, asyncHandler(async (req: any, res
 
   const listings = await prisma.produceListing.findMany({
     where,
-    include: { farmer: { include: { user: true } }, crop: true },
+    include: { farmer: { include: { user: { select: PUBLIC_USER_SELECT } } }, crop: true },
   });
 
   // Group by seller (farmer profile id, or FPO user id when fpoId is set).
@@ -650,7 +650,7 @@ router.get('/buyer/payments', authMiddleware, asyncHandler(async (req: any, res)
 
   const payments = await prisma.payment.findMany({
     where,
-    include: { order: { include: { farmer: { include: { user: true } }, items: { include: { crop: true } } } } },
+    include: { order: { include: { farmer: { include: { user: { select: PUBLIC_USER_SELECT } } }, items: { include: { crop: true } } } } },
     orderBy: { createdAt: 'desc' },
   });
 

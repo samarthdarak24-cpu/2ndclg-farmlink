@@ -139,16 +139,33 @@ export async function setOrderStatus(orderId: string, status: OrderStatus, note?
   const order = db.orders.find((o) => o.id === orderId);
   if (!order) return err('Order not found', 'NOT_FOUND');
   const valid: Record<OrderStatus, OrderStatus[]> = {
-    PENDING: ['ACCEPTED', 'CANCELLED'],
+    PENDING: ['ACCEPTED', 'CONFIRMED', 'CANCELLED'],
+    PENDING_PAYMENT: ['ESCROW_FUNDED', 'PAYMENT_PROCESSING', 'CANCELLED'],
+    PAYMENT_PROCESSING: ['ESCROW_FUNDED', 'CANCELLED'],
+    ESCROW_FUNDED: ['CONFIRMED', 'PROCESSING', 'SHIPPED', 'CANCELLED'],
     ACCEPTED: ['CONFIRMED', 'PROCESSING', 'CANCELLED'],
     // Sellers may dispatch straight from confirmed/processing (packing happens
     // off-platform), so SHIPPED is reachable without passing through every step.
-    CONFIRMED: ['PROCESSING', 'SHIPPED', 'CANCELLED'],
-    PROCESSING: ['READY_FOR_PICKUP', 'SHIPPED', 'CANCELLED'],
+    CONFIRMED: ['PROCESSING', 'QUALITY_VERIFIED', 'PREPARING', 'PICKUP_SCHEDULED', 'SHIPPED', 'CANCELLED'],
+    QUALITY_VERIFIED: ['PREPARING', 'PROCESSING', 'CANCELLED'],
+    PREPARING: ['PROCESSING', 'READY_FOR_DISPATCH', 'PACKED', 'SHIPPED', 'CANCELLED'],
+    PROCESSING: ['READY_FOR_PICKUP', 'READY_FOR_DISPATCH', 'PACKED', 'SHIPPED', 'CANCELLED'],
+    PICKUP_SCHEDULED: ['SHIPPED', 'CANCELLED'],
+    READY_FOR_DISPATCH: ['SHIPPED', 'CANCELLED'],
     READY_FOR_PICKUP: ['SHIPPED', 'CANCELLED'],
-    SHIPPED: ['DELIVERED'],
-    DELIVERED: ['COMPLETED'],
+    PACKED: ['SHIPPED', 'CANCELLED'],
+    SHIPPED: ['IN_TRANSIT', 'OUT_FOR_DELIVERY', 'DELIVERED'],
+    IN_TRANSIT: ['OUT_FOR_DELIVERY', 'DELIVERED'],
+    OUT_FOR_DELIVERY: ['DELIVERED'],
+    DELIVERED: ['BUYER_CONFIRMATION', 'COMPLETED'],
+    BUYER_CONFIRMATION: ['PAYMENT_RELEASED', 'COMPLETED'],
+    PAYMENT_RELEASED: ['COMPLETED'],
+    COMPLETED: [],
+    DISPUTED: ['UNDER_REVIEW', 'RESOLVED', 'CANCELLED', 'REFUNDED'],
+    UNDER_REVIEW: ['RESOLVED', 'DISPUTED'],
+    RESOLVED: ['COMPLETED', 'CANCELLED'],
     CANCELLED: [],
+    REFUNDED: [],
   };
   if (!valid[order.status].includes(status)) return err(`Cannot move ${order.status} → ${status}`, 'INVALID_TRANSITION');
   order.status = status;

@@ -213,8 +213,8 @@ export const FarmerAIIntelligencePage: React.FC = () => {
               {getTrendIcon(stats.pricePrediction.change > 0 ? 'UP' : 'DOWN')}
             </div>
             <p className="text-xs text-blue-700 mb-1 font-medium">Price Prediction</p>
-            <p className="text-2xl font-bold text-foreground mb-1">₹{stats.pricePrediction.expectedPrice}/kg</p>
-            <p className="text-xs text-blue-600">+₹{stats.pricePrediction.change}/kg • {stats.pricePrediction.period}</p>
+            <p className="text-2xl font-bold text-foreground mb-1">₹{stats.pricePrediction.expectedPrice}/qtl</p>
+            <p className="text-xs text-blue-600">{stats.pricePrediction.change > 0 ? '+' : ''}{stats.pricePrediction.change}% • {stats.pricePrediction.period}</p>
           </div>
 
           <div className="bg-gradient-to-br from-purple-50 to-pink-50 rounded-2xl border border-purple-200 p-5">
@@ -346,7 +346,9 @@ export const FarmerAIIntelligencePage: React.FC = () => {
                 <div>
                   <p className="text-sm font-medium text-blue-900 mb-1">AI Analysis</p>
                   <p className="text-sm text-blue-700">{demandForecast.insights}</p>
-                  <p className="text-xs text-blue-600 mt-2">Confidence: {demandForecast.confidence}% • AI Estimate</p>
+                  <p className="text-xs text-blue-600 mt-2">
+                    Confidence: {demandForecast.confidence}% • based on {demandForecast.samplesUsed} order record{demandForecast.samplesUsed === 1 ? '' : 's'}
+                  </p>
                 </div>
               </div>
             </div>
@@ -415,11 +417,11 @@ export const FarmerAIIntelligencePage: React.FC = () => {
             <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 mb-6">
               <div className="bg-background rounded-xl p-4">
                 <p className="text-xs text-foreground-secondary mb-1">Current Price</p>
-                <p className="text-2xl font-bold text-foreground">₹{pricePrediction.currentPrice}/kg</p>
+                <p className="text-2xl font-bold text-foreground">₹{pricePrediction.currentPrice}/qtl</p>
               </div>
               <div className="bg-gradient-to-br from-blue-50 to-indigo-50 rounded-xl p-4 border border-blue-200">
                 <p className="text-xs text-blue-700 mb-1 font-medium">Predicted Price</p>
-                <p className="text-2xl font-bold text-foreground">₹{pricePrediction.predictedPrice}/kg</p>
+                <p className="text-2xl font-bold text-foreground">₹{pricePrediction.predictedPrice}/qtl</p>
               </div>
               <div className="bg-background rounded-xl p-4">
                 <p className="text-xs text-foreground-secondary mb-1">Expected Change</p>
@@ -432,7 +434,7 @@ export const FarmerAIIntelligencePage: React.FC = () => {
               </div>
               <div className="bg-background rounded-xl p-4">
                 <p className="text-xs text-foreground-secondary mb-1">Price Range</p>
-                <p className="text-lg font-bold text-foreground">₹{pricePrediction.minPrice} - ₹{pricePrediction.maxPrice}</p>
+                <p className="text-lg font-bold text-foreground">₹{pricePrediction.minPrice} - ₹{pricePrediction.maxPrice}/qtl</p>
               </div>
             </div>
 
@@ -442,7 +444,9 @@ export const FarmerAIIntelligencePage: React.FC = () => {
                 <div>
                   <p className="text-sm font-medium text-green-900 mb-1">AI Recommendation</p>
                   <p className="text-sm text-green-700">{pricePrediction.recommendation}</p>
-                  <p className="text-xs text-green-600 mt-2">Confidence: {pricePrediction.confidence}% • AI Estimate</p>
+                  <p className="text-xs text-green-600 mt-2">
+                    Confidence: {pricePrediction.confidence}% • based on {pricePrediction.samples} mandi price record{pricePrediction.samples === 1 ? '' : 's'}
+                  </p>
                 </div>
               </div>
             </div>

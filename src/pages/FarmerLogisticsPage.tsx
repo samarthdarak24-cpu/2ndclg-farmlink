@@ -1,19 +1,33 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Truck, Package, Clock, TrendingDown, MapPin, Navigation, Phone, Star, ChevronRight, Loader2, AlertCircle, CheckCircle2, Route } from 'lucide-react';
+import { Truck, Package, Clock, TrendingDown, MapPin, Navigation, Phone, Star, ChevronRight, Loader2, AlertCircle, CheckCircle2, Route, Radio, Info } from 'lucide-react';
 import { useToast, Modal } from '../components/dashboard/ui';
 import { CheckAllBar, CheckAllCheckbox, CheckAllStatus, Checkbox } from '../components/selection/CheckboxUI';
 import { useSelection } from '../components/selection/useSelection';
-import { 
-  getLogisticsStats, 
-  getActiveShipments, 
-  getShipmentDetails, 
-  optimizeRoute, 
+import { ErrorState } from '../components/ui/ErrorState';
+import {
+  getLogisticsStats,
+  getActiveShipments,
+  getShipmentDetails,
+  optimizeRoute,
   getDeliveryHistory,
+  advanceShipmentStatus,
+  AVG_SPEED_KMPH,
+  costPerKm,
   type Shipment,
+  type ShipmentStatus,
   type RouteOptimization,
   type LogisticsStats,
   type DeliveryHistory
 } from '../system/logistics-service';
+
+/** Next legal step for the operator, mirroring the backend state machine. */
+const NEXT_STATUS: Partial<Record<ShipmentStatus, { to: ShipmentStatus; label: string }>> = {
+  PLANNED: { to: 'PICKUP_SCHEDULED', label: 'Schedule pickup' },
+  PICKUP_SCHEDULED: { to: 'PICKED_UP', label: 'Mark picked up' },
+  PICKED_UP: { to: 'IN_TRANSIT', label: 'Start transit' },
+  IN_TRANSIT: { to: 'DELIVERED', label: 'Mark delivered' },
+  AT_RISK: { to: 'IN_TRANSIT', label: 'Resume transit' },
+};
 
 export const FarmerLogisticsPage: React.FC = () => {
   const toast = useToast();
@@ -27,6 +41,8 @@ export const FarmerLogisticsPage: React.FC = () => {
   const [optimization, setOptimization] = useState<RouteOptimization | null>(null);
   const [optimizing, setOptimizing] = useState(false);
   const [historyFilter, setHistoryFilter] = useState<'all' | 'delivered' | 'delayed'>('all');
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [advancing, setAdvancing] = useState(false);
 
   // Check-all over the delivery history. `orderId` is the natural key (rows were
   // previously keyed by array index, which is unstable once a filter is applied).
@@ -53,17 +69,22 @@ export const FarmerLogisticsPage: React.FC = () => {
   const loadData = async () => {
     try {
       setLoading(true);
+      setLoadError(null);
       const [statsRes, shipmentsRes, historyRes] = await Promise.all([
         getLogisticsStats(),
         getActiveShipments(),
-        getDeliveryHistory(undefined, 'all'),
+        getDeliveryHistory('all'),
       ]);
-      
+
       if (statsRes.success && statsRes.data) setStats(statsRes.data);
+      else setLoadError(statsRes.message || 'Could not load logistics stats');
+
       if (shipmentsRes.success && shipmentsRes.data) setActiveShipments(shipmentsRes.data);
+      else setLoadError(prev => prev || shipmentsRes.message || 'Could not load shipments');
+
       if (historyRes.success && historyRes.data) setDeliveryHistory(historyRes.data);
     } catch (error) {
-      toast.error('Failed to load logistics data');
+      setLoadError('Failed to load logistics data');
     } finally {
       setLoading(false);
     }
@@ -72,6 +93,41 @@ export const FarmerLogisticsPage: React.FC = () => {
   const handleTrackShipment = async (shipment: Shipment) => {
     setSelectedShipment(shipment);
     setTrackingOpen(true);
+    // Refresh the interpolated position from the server for this one shipment.
+    const res = await getShipmentDetails(shipment.id);
+    if (res.success && res.data) setSelectedShipment(res.data);
+  };
+
+  /** Push the next legal transition to the backend and reflect the result. */
+  const handleAdvance = async (shipment: Shipment) => {
+    const next = NEXT_STATUS[shipment.status];
+    if (!next) return;
+    setAdvancing(true);
+    try {
+      const res = await advanceShipmentStatus(shipment.id, next.to);
+      if (res.success && res.data) {
+        setActiveShipments(prev =>
+          res.data!.status === 'DELIVERED'
+            ? prev.filter(s => s.id !== res.data!.id)
+            : prev.map(s => (s.id === res.data!.id ? res.data! : s)),
+        );
+        setSelectedShipment(prev => (prev && prev.id === res.data!.id ? res.data! : prev));
+        toast.success(`Shipment ${res.data.shipmentCode} → ${next.to.replace(/_/g, ' ').toLowerCase()}`);
+        // A delivery changes the history table too.
+        if (res.data.status === 'DELIVERED') {
+          const h = await getDeliveryHistory('all');
+          if (h.success && h.data) setDeliveryHistory(h.data);
+          const s = await getLogisticsStats();
+          if (s.success && s.data) setStats(s.data);
+        }
+      } else {
+        toast.error(res.message || 'Status update rejected by the server');
+      }
+    } catch {
+      toast.error('Error updating shipment status');
+    } finally {
+      setAdvancing(false);
+    }
   };
 
   const handleOptimizeRoute = async (shipment: Shipment) => {
@@ -134,6 +190,10 @@ export const FarmerLogisticsPage: React.FC = () => {
     );
   }
 
+  if (loadError && !stats && activeShipments.length === 0) {
+    return <ErrorState message={loadError} onRetry={loadData} />;
+  }
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -169,7 +229,7 @@ export const FarmerLogisticsPage: React.FC = () => {
               </div>
             </div>
             <p className="text-3xl font-bold text-foreground mb-1">{stats.deliveriesCompleted}</p>
-            <p className="text-xs text-green-600 font-medium">+{stats.deliveriesCompletedChange}% this month</p>
+            <p className="text-xs text-green-600 font-medium">{stats.onTimeDeliveryPct}% on-time delivery</p>
           </div>
 
           <div className="bg-white rounded-2xl border border-border p-5 hover:shadow-card transition-shadow">
@@ -179,7 +239,7 @@ export const FarmerLogisticsPage: React.FC = () => {
               </div>
             </div>
             <p className="text-3xl font-bold text-foreground mb-1">₹{stats.estimatedTransportCost.toLocaleString()}</p>
-            <p className="text-xs text-foreground-secondary">Estimated cost this month</p>
+            <p className="text-xs text-foreground-secondary">{stats.totalDistanceKm.toLocaleString()} km planned freight</p>
           </div>
 
           <div className="bg-white rounded-2xl border border-border p-5 hover:shadow-card transition-shadow">
@@ -188,8 +248,12 @@ export const FarmerLogisticsPage: React.FC = () => {
                 <Clock className="w-5 h-5 text-purple-600" />
               </div>
             </div>
-            <p className="text-3xl font-bold text-foreground mb-1">{stats.averageDeliveryTime} days</p>
-            <p className="text-xs text-green-600 font-medium">↓ {Math.abs(stats.deliveryTimeChange)}% with optimization</p>
+            <p className="text-3xl font-bold text-foreground mb-1">
+              {stats.averageDeliveryTime > 0 ? `${stats.averageDeliveryTime} days` : '—'}
+            </p>
+            <p className="text-xs text-foreground-secondary">
+              {stats.availableVehicles}/{stats.vehicles} vehicles free · {(stats.activeLoadKg / 1000).toFixed(1)}t in transit
+            </p>
           </div>
         </div>
       )}
@@ -215,17 +279,48 @@ export const FarmerLogisticsPage: React.FC = () => {
                 <div key={shipment.id} className="border border-border rounded-xl p-4 hover:border-brand-fresh/30 hover:bg-brand-fresh/5 transition-all">
                   <div className="flex items-start justify-between mb-3">
                     <div>
-                      <div className="flex items-center gap-2 mb-1">
-                        <p className="text-sm font-bold text-foreground">Order {shipment.orderId}</p>
+                      <div className="flex items-center gap-2 mb-1 flex-wrap">
+                        <p className="text-sm font-bold text-foreground">{shipment.shipmentCode}</p>
                         <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${getStatusColor(shipment.status)}`}>
                           {formatStatus(shipment.status)}
                         </span>
+                        {shipment.atRisk && (
+                          <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-700 inline-flex items-center gap-1">
+                            <AlertCircle className="w-3 h-3" /> At risk
+                          </span>
+                        )}
                       </div>
-                      <p className="text-xs text-foreground-secondary">{shipment.produceType} • {shipment.quantity} kg</p>
+                      <p className="text-xs text-foreground-secondary">
+                        {shipment.produceType} • {shipment.quantity.toLocaleString()} kg • Order {shipment.orderNumber}
+                      </p>
                     </div>
                     <div className="text-right">
                       <p className="text-sm font-bold text-foreground">₹{shipment.transportCost.toLocaleString()}</p>
-                      <p className="text-xs text-foreground-secondary">Transport cost</p>
+                      <p className="text-xs text-foreground-secondary">{shipment.totalDistanceKm} km</p>
+                    </div>
+                  </div>
+
+                  {/* Progress along the pickup → drop leg */}
+                  <div className="mb-3">
+                    <div className="h-1.5 w-full rounded-full bg-background-secondary overflow-hidden">
+                      <div
+                        className="h-full bg-brand-fresh rounded-full transition-all"
+                        style={{ width: `${shipment.progressPct}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between mt-1.5">
+                      <span className="text-[11px] text-foreground-muted">
+                        {shipment.progressPct}% complete · {shipment.distanceRemaining} km left
+                      </span>
+                      <span
+                        className={`text-[11px] inline-flex items-center gap-1 ${
+                          shipment.trackingMode === 'LIVE' ? 'text-emerald-600' : 'text-amber-600'
+                        }`}
+                        title={shipment.trackingNote || (shipment.trackingMode === 'SIMULATED' ? 'Positions interpolated from the planned route — no GPS feed configured.' : 'Live GPS feed')}
+                      >
+                        <Radio className="w-3 h-3" />
+                        {shipment.trackingMode === 'LIVE' ? 'Live GPS' : 'Simulated tracking'}
+                      </span>
                     </div>
                   </div>
 
@@ -250,14 +345,24 @@ export const FarmerLogisticsPage: React.FC = () => {
                     <div className="flex items-center gap-4 text-xs text-foreground-secondary">
                       <div className="flex items-center gap-1">
                         <Clock className="w-3.5 h-3.5" />
-                        <span>ETA: {formatETA(shipment.eta)}</span>
+                        <span>ETA: {shipment.eta ? formatETA(shipment.eta) : '—'}</span>
                       </div>
                       <div className="flex items-center gap-1">
                         <Truck className="w-3.5 h-3.5" />
-                        <span>{shipment.logisticsPartner}</span>
+                        <span>{shipment.driverName || 'Unassigned'}</span>
                       </div>
                     </div>
                     <div className="flex gap-2">
+                      {NEXT_STATUS[shipment.status] && (
+                        <button
+                          onClick={() => handleAdvance(shipment)}
+                          disabled={advancing}
+                          data-testid={`advance-${shipment.id}`}
+                          className="px-3 py-1.5 text-xs font-medium text-white bg-brand-fresh hover:bg-brand-fresh/90 disabled:opacity-50 rounded-lg transition-colors"
+                        >
+                          {NEXT_STATUS[shipment.status]!.label}
+                        </button>
+                      )}
                       <button
                         onClick={() => handleOptimizeRoute(shipment)}
                         className="px-3 py-1.5 text-xs font-medium text-brand-deep bg-brand-fresh/10 hover:bg-brand-fresh/20 rounded-lg transition-colors"
@@ -434,96 +539,176 @@ export const FarmerLogisticsPage: React.FC = () => {
           widthClass="max-w-2xl"
         >
           <div className="space-y-6">
-            {/* Map Placeholder */}
-            <div className="relative h-64 bg-gradient-to-br from-brand-fresh/5 to-brand-deep/5 rounded-2xl border-2 border-dashed border-border overflow-hidden">
-              <div className="absolute inset-0 flex items-center justify-center">
-                <div className="text-center">
-                  <MapPin className="w-12 h-12 text-brand-fresh mx-auto mb-3" />
-                  <p className="text-sm font-medium text-foreground mb-1">Live Tracking Map</p>
-                  <p className="text-xs text-foreground-secondary max-w-xs">
-                    Real-time GPS tracking visualization will appear here
-                  </p>
+            {/* Tracking map — renders the server's interpolated position along the
+                planned pickup→drop leg. Labelled as a simulation because no GPS
+                feed is configured in this deployment. */}
+            <div className="relative h-64 bg-gradient-to-br from-brand-fresh/5 to-brand-deep/5 rounded-2xl border border-border overflow-hidden">
+              <div className="absolute inset-0 p-6 flex flex-col justify-between">
+                <div className="flex items-center justify-between">
+                  <div className="bg-white rounded-xl px-3 py-2 shadow-card">
+                    <div className="flex items-center gap-2">
+                      <div className={`w-2 h-2 rounded-full ${selectedShipment.trackingMode === 'LIVE' ? 'bg-green-500 animate-pulse' : 'bg-amber-500'}`} />
+                      <p className="text-xs font-medium text-foreground">
+                        {selectedShipment.trackingMode === 'LIVE' ? 'Live GPS' : 'Simulated position'}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-white/90 text-foreground shadow-card">
+                    {selectedShipment.progressPct}%
+                  </span>
+                </div>
+
+                {/* Route rail with origin, moving marker and destination */}
+                <div className="relative px-2">
+                  <div className="h-1.5 w-full rounded-full bg-border" />
+                  <div
+                    className="absolute -top-[3px] left-2 h-1.5 rounded-full bg-brand-fresh transition-all"
+                    style={{ width: `calc((100% - 16px) * ${selectedShipment.progressPct / 100})` }}
+                  />
+                  <div className="absolute -top-1 left-2 w-3.5 h-3.5 rounded-full bg-green-600 ring-2 ring-white" title={selectedShipment.pickupLocation} />
+                  <div
+                    className="absolute -top-2.5 w-5 h-5 rounded-full bg-brand-deep ring-2 ring-white flex items-center justify-center text-white transition-all"
+                    style={{ left: `calc(8px + (100% - 16px) * ${selectedShipment.progressPct / 100} - 10px)` }}
+                    title={selectedShipment.currentLocation}
+                  >
+                    <Navigation className="w-2.5 h-2.5" />
+                  </div>
+                  <div className="absolute -top-1 right-2 w-3.5 h-3.5 rounded-full bg-red-600 ring-2 ring-white" title={selectedShipment.destination} />
+                </div>
+
+                <div className="flex items-center justify-between text-xs">
+                  <div className="max-w-[45%]">
+                    <p className="font-medium text-foreground truncate">{selectedShipment.pickupLocation}</p>
+                    <p className="text-foreground-secondary">Pickup</p>
+                  </div>
+                  <div className="max-w-[45%] text-right">
+                    <p className="font-medium text-foreground truncate">{selectedShipment.destination}</p>
+                    <p className="text-foreground-secondary">Destination</p>
+                  </div>
                 </div>
               </div>
-              {/* Route visualization overlay */}
-              <div className="absolute top-4 left-4 bg-white rounded-xl p-3 shadow-card">
-                <div className="flex items-center gap-2 mb-2">
-                  <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse"></div>
-                  <p className="text-xs font-medium text-foreground">Live</p>
-                </div>
-                <p className="text-xs text-foreground-secondary">{selectedShipment.currentLocation}</p>
+
+              <div className="absolute bottom-3 left-6 right-6 flex items-start gap-2 text-[11px] text-foreground-secondary">
+                <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>
+                  {selectedShipment.trackingMode === 'LIVE'
+                    ? 'Receiving live telemetry from the carrier.'
+                    : 'Position interpolated from the planned route and elapsed time — no GPS provider is connected in this environment.'}
+                </span>
               </div>
             </div>
 
             {/* Tracking Info */}
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-3 gap-4">
               <div className="bg-background rounded-xl p-4">
                 <p className="text-xs text-foreground-secondary mb-1">Distance Remaining</p>
                 <p className="text-2xl font-bold text-foreground">{selectedShipment.distanceRemaining} km</p>
               </div>
               <div className="bg-background rounded-xl p-4">
+                <p className="text-xs text-foreground-secondary mb-1">Total Route</p>
+                <p className="text-2xl font-bold text-foreground">{selectedShipment.totalDistanceKm} km</p>
+              </div>
+              <div className="bg-background rounded-xl p-4">
                 <p className="text-xs text-foreground-secondary mb-1">Estimated Arrival</p>
-                <p className="text-2xl font-bold text-foreground">{formatETA(selectedShipment.eta)}</p>
+                <p className="text-2xl font-bold text-foreground">
+                  {selectedShipment.eta ? formatETA(selectedShipment.eta) : '—'}
+                </p>
               </div>
             </div>
 
-            {/* Logistics Partner */}
+            {selectedShipment.riskReason && (
+              <div className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3">
+                <AlertCircle className="w-4 h-4 text-red-600 mt-0.5 shrink-0" />
+                <p className="text-sm text-red-800">{selectedShipment.riskReason}</p>
+              </div>
+            )}
+
+            {/* Assigned fleet — from the Vehicle table */}
             <div className="bg-background rounded-xl p-4">
-              <p className="text-sm font-bold text-foreground mb-3">Logistics Partner</p>
-              <div className="grid grid-cols-2 gap-4 text-sm">
-                <div>
-                  <p className="text-xs text-foreground-secondary mb-1">Partner</p>
-                  <p className="font-medium text-foreground">{selectedShipment.logisticsPartner}</p>
+              <p className="text-sm font-bold text-foreground mb-3">Assigned Vehicle & Driver</p>
+              {selectedShipment.vehicleNumber ? (
+                <div className="grid grid-cols-2 gap-4 text-sm">
+                  <div>
+                    <p className="text-xs text-foreground-secondary mb-1">Registration</p>
+                    <p className="font-medium text-foreground">{selectedShipment.vehicleNumber}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-foreground-secondary mb-1">Type</p>
+                    <p className="font-medium text-foreground">{selectedShipment.vehicleType || '—'}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-foreground-secondary mb-1">Driver</p>
+                    <p className="font-medium text-foreground">{selectedShipment.driverName || 'Unassigned'}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-foreground-secondary mb-1">Contact</p>
+                    {selectedShipment.driverContact ? (
+                      <a href={`tel:${selectedShipment.driverContact}`} className="font-medium text-brand-fresh hover:underline flex items-center gap-1">
+                        <Phone className="w-3.5 h-3.5" />
+                        {selectedShipment.driverContact}
+                      </a>
+                    ) : (
+                      <p className="font-medium text-foreground-muted">—</p>
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <p className="text-xs text-foreground-secondary mb-1">Vehicle</p>
-                  <p className="font-medium text-foreground">{selectedShipment.vehicleNumber}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-foreground-secondary mb-1">Driver</p>
-                  <p className="font-medium text-foreground">{selectedShipment.driverName}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-foreground-secondary mb-1">Contact</p>
-                  <a href={`tel:${selectedShipment.driverContact}`} className="font-medium text-brand-fresh hover:underline flex items-center gap-1">
-                    <Phone className="w-3.5 h-3.5" />
-                    {selectedShipment.driverContact}
-                  </a>
-                </div>
-              </div>
+              ) : (
+                <p className="text-sm text-foreground-muted">No vehicle has been assigned to this shipment yet.</p>
+              )}
             </div>
 
-            {/* Timeline */}
+            {/* Timeline — driven by the shipment's real status */}
             <div className="bg-background rounded-xl p-4">
               <p className="text-sm font-bold text-foreground mb-4">Shipment Timeline</p>
               <div className="space-y-3">
                 {[
-                  { label: 'Order Confirmed', status: 'ORDER_CONFIRMED', completed: true },
-                  { label: 'Pickup Scheduled', status: 'PICKUP_SCHEDULED', completed: true },
-                  { label: 'Picked Up', status: 'PICKED_UP', completed: true },
-                  { label: 'In Transit', status: 'IN_TRANSIT', completed: selectedShipment.status === 'IN_TRANSIT' || selectedShipment.status === 'OUT_FOR_DELIVERY' || selectedShipment.status === 'DELIVERED' },
-                  { label: 'Out for Delivery', status: 'OUT_FOR_DELIVERY', completed: selectedShipment.status === 'OUT_FOR_DELIVERY' || selectedShipment.status === 'DELIVERED' },
-                  { label: 'Delivered', status: 'DELIVERED', completed: selectedShipment.status === 'DELIVERED' },
-                ].map((step, idx) => (
-                  <div key={idx} className="flex items-start gap-3">
-                    <div className="relative">
-                      <div className={`w-8 h-8 rounded-full flex items-center justify-center ${
-                        step.completed ? 'bg-brand-fresh text-white' : 'bg-background-secondary text-foreground-muted'
-                      }`}>
-                        {step.completed ? <CheckCircle2 className="w-4 h-4" /> : <div className="w-2 h-2 rounded-full bg-current" />}
+                  { label: 'Planned', status: 'PLANNED' },
+                  { label: 'Pickup Scheduled', status: 'PICKUP_SCHEDULED' },
+                  { label: 'Picked Up', status: 'PICKED_UP' },
+                  { label: 'In Transit', status: 'IN_TRANSIT' },
+                  { label: 'Delivered', status: 'DELIVERED' },
+                ].map((step, idx, arr) => {
+                  const order = arr.map(a => a.status);
+                  const currentIdx = order.indexOf(
+                    selectedShipment.status === 'AT_RISK' ? 'IN_TRANSIT' : selectedShipment.status,
+                  );
+                  const completed = currentIdx >= idx;
+                  const isCurrent = currentIdx === idx;
+                  return (
+                    <div key={step.status} className="flex items-start gap-3">
+                      <div className="relative">
+                        <div className={`w-8 h-8 rounded-full flex items-center justify-center ${
+                          completed ? 'bg-brand-fresh text-white' : 'bg-background-secondary text-foreground-muted'
+                        } ${isCurrent ? 'ring-2 ring-brand-fresh/40' : ''}`}>
+                          {completed ? <CheckCircle2 className="w-4 h-4" /> : <div className="w-2 h-2 rounded-full bg-current" />}
+                        </div>
+                        {idx < arr.length - 1 && (
+                          <div className={`absolute left-4 top-8 w-0.5 h-6 ${completed ? 'bg-brand-fresh' : 'bg-border'}`} />
+                        )}
                       </div>
-                      {idx < 5 && (
-                        <div className={`absolute left-4 top-8 w-0.5 h-6 ${step.completed ? 'bg-brand-fresh' : 'bg-border'}`} />
-                      )}
+                      <div className="flex-1 pt-1">
+                        <p className={`text-sm font-medium ${completed ? 'text-foreground' : 'text-foreground-muted'}`}>
+                          {step.label}
+                        </p>
+                        {isCurrent && (
+                          <p className="text-xs text-brand-fresh">Current stage</p>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex-1 pt-1">
-                      <p className={`text-sm font-medium ${step.completed ? 'text-foreground' : 'text-foreground-muted'}`}>
-                        {step.label}
-                      </p>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
+
+              {NEXT_STATUS[selectedShipment.status] && (
+                <button
+                  onClick={() => handleAdvance(selectedShipment)}
+                  disabled={advancing}
+                  data-testid="advance-in-modal"
+                  className="mt-4 w-full px-4 py-2.5 text-sm font-medium text-white bg-brand-fresh hover:bg-brand-fresh/90 disabled:opacity-50 rounded-xl transition-colors"
+                >
+                  {advancing ? 'Updating…' : NEXT_STATUS[selectedShipment.status]!.label}
+                </button>
+              )}
             </div>
           </div>
         </Modal>
@@ -621,22 +806,37 @@ export const FarmerLogisticsPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Action Buttons */}
+                {/* Transparency + Action Buttons */}
+                <p className="text-xs text-foreground-secondary">
+                  Computed by <span className="font-mono">{optimization.algorithm}</span> — distance is the
+                  server&rsquo;s measured optimized total vs the naive sequential baseline; time and cost are
+                  derived at {AVG_SPEED_KMPH} km/h and ₹{costPerKm()}/km.
+                </p>
+
                 <div className="flex gap-3">
                   <button
                     onClick={() => setOptimizationOpen(false)}
                     className="flex-1 px-4 py-2.5 text-sm font-medium text-foreground bg-background hover:bg-background-secondary rounded-xl transition-colors"
                   >
-                    Cancel
+                    Close
                   </button>
                   <button
-                    onClick={() => {
-                      toast.success('Optimized route applied successfully');
-                      setOptimizationOpen(false);
+                    onClick={async () => {
+                      if (!selectedShipment) return;
+                      const res = await optimizeRoute(selectedShipment.id);
+                      if (res.success) {
+                        setOptimization(res.data!);
+                        // The re-plan is persisted server-side; pull the fresh row.
+                        const fresh = await getShipmentDetails(selectedShipment.id);
+                        if (fresh.success && fresh.data) setSelectedShipment(fresh.data);
+                        toast.success('Optimized route persisted to this shipment');
+                      } else {
+                        toast.error(res.message || 'Could not apply the optimized route');
+                      }
                     }}
                     className="flex-1 px-4 py-2.5 text-sm font-medium text-white bg-brand-deep hover:bg-brand-deep/90 rounded-xl transition-colors"
                   >
-                    Apply Optimized Route
+                    Re-run &amp; save route
                   </button>
                 </div>
               </>

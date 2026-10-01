@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -6,7 +6,8 @@ import {
   Leaf, Users, TrendingUp, Package, BarChart3,
   ShoppingCart, Phone, Globe, CheckCircle
 } from 'lucide-react';
-import { login as apiLogin } from '../system/api-client';
+import { useAuth } from '../system/AuthContext';
+import { clearSession } from '../system/session-expiry';
 
 type UserRole = 'farmer' | 'fpo' | 'buyer';
 
@@ -73,16 +74,32 @@ export const CompleteLoginPage: React.FC = () => {
 
   const content = roleContent[role];
 
+  // Sign in through AuthContext, not the raw api-client call.
+  //
+  // Calling apiLogin() directly wrote localStorage but left the in-memory
+  // `user` in AuthContext untouched, and useSessionRole() prefers that
+  // in-memory value over the persisted one. Signing in as a second account
+  // without a full page reload therefore kept the FIRST account's role in
+  // memory, so the role guard bounced the new user to "403 — Not your
+  // section" on their own dashboard. Going through the context keeps the two
+  // in sync.
+  const { login: contextLogin } = useAuth();
+
+  // Landing on the sign-in page means any stored session is absent or stale, so
+  // start from a clean slate. Without this, a dead token left in localStorage
+  // survived the login and every request after it kept 401ing.
+  useEffect(() => { clearSession(); }, []);
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
 
     try {
-      const { token, user } = await apiLogin(formData.email, formData.password, role.toUpperCase());
+      const user = await contextLogin(formData.email, formData.password);
 
       // Store user in localStorage for persistence
       localStorage.setItem('kn_user', JSON.stringify(user));
-      localStorage.setItem('kn_role', user.role.toLowerCase());
+      localStorage.setItem('kn_role', String(user.role).toLowerCase());
 
       // Route on the role the SERVER returned, not the tab that was clicked.
       // The account's role is a property of the account; navigating on local

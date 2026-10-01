@@ -305,8 +305,8 @@ const FpoAiInsights: React.FC = () => {
           <div className="space-y-3">
             {recommendedCrops.length === 0 ? (
               <p className="text-sm text-foreground-muted text-center py-4">No crops showing upside right now.</p>
-            ) : recommendedCrops.map((item) => (
-              <div key={item.crop} className="p-3 rounded-xl bg-[#F5F6EF] border border-border/40">
+            ) : recommendedCrops.map((item, i) => (
+              <div key={`${item.crop}-${i}`} className="p-3 rounded-xl bg-[#F5F6EF] border border-border/40">
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-sm font-medium text-foreground">{item.crop}</span>
                   <span className="text-xs font-bold text-emerald-600">{item.confidence}% confidence</span>
@@ -379,8 +379,8 @@ const FpoAiInsights: React.FC = () => {
           <div className="space-y-4">
             {wastageRows.length === 0 ? (
               <p className="text-sm text-foreground-muted text-center py-4">No stored batches to assess.</p>
-            ) : wastageRows.map((item) => (
-              <div key={item.crop}>
+            ) : wastageRows.map((item, i) => (
+              <div key={`${item.crop}-${i}`}>
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-sm font-medium text-foreground">{item.crop}</span>
                   <span className={`text-xs font-medium ${
@@ -405,8 +405,8 @@ const FpoAiInsights: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {sellingWindows.length === 0 ? (
             <p className="text-sm text-foreground-muted py-4 sm:col-span-2 lg:col-span-4 text-center">No forecast data available.</p>
-          ) : sellingWindows.map((item) => (
-            <div key={item.crop} className="p-4 rounded-xl bg-gradient-to-br from-indigo-50 to-white border border-indigo-100">
+          ) : sellingWindows.map((item, i) => (
+            <div key={`${item.crop}-${i}`} className="p-4 rounded-xl bg-gradient-to-br from-indigo-50 to-white border border-indigo-100">
               <h4 className="font-semibold text-foreground mb-1">{item.crop}</h4>
               <p className="text-xs text-indigo-600 font-medium mb-2">{item.window}</p>
               <p className="text-xs text-foreground-secondary mb-2 line-clamp-2">{item.reason}</p>

@@ -249,28 +249,35 @@ export const CheckAllStatus: React.FC<CheckAllStatusProps> = ({
     <div
       className={`rounded-xl border px-4 py-3 text-xs ${tone}`}
       data-testid={testId ?? `${idPrefix}-status`}
+      /* Machine-readable mirrors of the labels below, published as attributes
+         rather than hidden text so they never leak into the rendered copy or
+         into text extraction. */
+      data-state={summary.state}
+      data-selected-ids={shown.join(',')}
+      data-selected-extra={extra}
+      data-selected-count={summary.count}
+      data-visible-count={summary.visibleCount}
+      data-total-count={summary.total}
+      data-percent={summary.percent}
     >
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <span className="font-semibold" data-testid={`${idPrefix}-state`}>
           {describeState(summary.state)}
         </span>
-        <span className="font-mono" data-testid={`${idPrefix}-selected-count`}>
-          selection={summary.count}
+        <span data-testid={`${idPrefix}-selected-count`}>
+          {summary.count} selected
         </span>
-        <span className="font-mono" data-testid={`${idPrefix}-visible-count`}>
-          onPage={summary.visibleCount}/{summary.total}
+        <span data-testid={`${idPrefix}-visible-count`}>
+          {summary.visibleCount} of {summary.total} shown
         </span>
-        <span className="font-mono" data-testid={`${idPrefix}-tri-state`}>
-          state={summary.state}
-        </span>
-        <span className="font-mono" data-testid={`${idPrefix}-percent`}>
-          {summary.percent}%
-        </span>
+        <span data-testid={`${idPrefix}-percent`}>{summary.percent}%</span>
       </div>
-      <div className="mt-1.5 font-mono break-all" data-testid={`${idPrefix}-ids`}>
-        ids=[{shown.join(', ')}
-        {extra > 0 ? `, +${extra} more` : ''}]
-      </div>
+      {shown.length > 0 && (
+        <p className="mt-1.5 text-[11px]">
+          Selected: {shown.join(', ')}
+          {extra > 0 ? ` and ${extra} more` : ''}
+        </p>
+      )}
     </div>
   );
 };

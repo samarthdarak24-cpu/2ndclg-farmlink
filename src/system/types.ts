@@ -128,6 +128,7 @@ export interface QualityAssessment {
   colorQuality?: number;
   sizeUniformity?: number;
   freshnessScore?: number;
+  appearanceScore?: number;
   defects?: string[];
   damagePercent?: number;
   recommendations?: string[];
@@ -135,8 +136,12 @@ export interface QualityAssessment {
 }
 
 export type OrderStatus =
-  | 'PENDING' | 'ACCEPTED' | 'CONFIRMED' | 'PROCESSING' | 'READY_FOR_PICKUP'
-  | 'SHIPPED' | 'DELIVERED' | 'CANCELLED';
+  | 'PENDING' | 'PENDING_PAYMENT' | 'PAYMENT_PROCESSING' | 'ESCROW_FUNDED'
+  | 'ACCEPTED' | 'CONFIRMED' | 'QUALITY_VERIFIED' | 'PREPARING' | 'PROCESSING'
+  | 'PICKUP_SCHEDULED' | 'READY_FOR_DISPATCH' | 'READY_FOR_PICKUP' | 'PACKED'
+  | 'SHIPPED' | 'IN_TRANSIT' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'BUYER_CONFIRMATION'
+  | 'PAYMENT_RELEASED' | 'COMPLETED'
+  | 'DISPUTED' | 'UNDER_REVIEW' | 'RESOLVED' | 'CANCELLED' | 'REFUNDED';
 
 export interface OrderItem {
   // id / orderId are server-assigned; demo fixtures omit them.
@@ -144,6 +149,8 @@ export interface OrderItem {
   orderId?: string;
   produceId: string;
   produce?: string;
+  /** Crop id from the joined Crop row / listing. */
+  cropId?: string;
   cropName?: string;
   /** Crop variety from the joined Crop row (e.g. "Sharbati" for wheat). */
   cropVariety?: string;
@@ -159,6 +166,8 @@ export interface Order {
   buyerId: string;
   buyerName?: string;
   sellerId: string;
+  /** Backend farmer profile id attached to the order (FARMER sales). */
+  farmerId?: string;
   sellerType: 'FARMER' | 'FPO';
   status: OrderStatus;
   subtotal?: number;
@@ -260,6 +269,9 @@ export interface TraceabilityBatch {
   id: string;
   batchCode: string;
   produceId: string;
+  cropId?: string;
+  quantity?: number;
+  unit?: string;
   farmerId: string;
   fpoId?: string;
   orderId?: string;
@@ -267,6 +279,7 @@ export interface TraceabilityBatch {
   origin: string;
   destination: string;
   qualityId?: string;
+  qualityGrade?: string;
 }
 
 export interface TraceabilityEvent {
@@ -448,6 +461,8 @@ export interface BlockchainRecord {
 // This is the join between the buyer's "Procurement Requirements" screen and
 // the FPO's "Procurement Marketplace": both read the same rows.
 // ============================================================================
+// The UI store normalises the backend lifecycle to a three-state chip
+// (see normalizeRequirementStatus in backend-sync.ts), so these are title-case.
 export type RequirementStatus = 'Open' | 'Quoted' | 'Closed';
 
 export interface Requirement {

@@ -11,7 +11,7 @@ router.use(requireRole('ADMIN'));
 
 // GET /api/admin/overview
 router.get('/overview', asyncHandler(async (req: AuthRequest, res) => {
-  const [users, farmers, fpos, buyers, orders, payments, produce] = await Promise.all([
+  const [users, farmers, fpos, buyers, orders, payments, produce, orderStatusGroups] = await Promise.all([
     prisma.user.count(),
     prisma.farmerProfile.count(),
     // There is no separate Fpo model — FPOs are Users with role FPO.
@@ -20,11 +20,29 @@ router.get('/overview', asyncHandler(async (req: AuthRequest, res) => {
     prisma.order.count(),
     prisma.payment.findMany(),
     prisma.produceListing.findMany(),
+    // Status breakdown for the Platform Reports KPIs. Without this the Reports
+    // page read `completedOrders` / `pendingOrders` off the response, found
+    // nothing, and silently rendered 0 against a non-zero order count.
+    prisma.order.groupBy({ by: ['status'], _count: { _all: true } }),
   ]);
 
   const totalGMV = payments.filter((p) => p.status === 'PAID').reduce((s, p) => s + p.amount, 0);
   const pendingPayments = payments.filter((p) => p.status === 'PENDING').length;
   const activeListings = produce.filter((p) => p.status === 'ACTIVE').length;
+
+  // Terminal states settle the transaction; everything else is still moving.
+  const COMPLETED_STATES = ['COMPLETED', 'PAYMENT_RELEASED', 'DELIVERED', 'ACCEPTED'];
+  const CLOSED_STATES = ['CANCELLED', 'REFUNDED', 'DISPUTED'];
+  const statusCounts = Object.fromEntries(
+    orderStatusGroups.map((g) => [g.status, g._count._all]),
+  );
+  const completedOrders = Object.entries(statusCounts)
+    .filter(([s]) => COMPLETED_STATES.includes(s))
+    .reduce((sum, [, n]) => sum + n, 0);
+  const closedOrders = Object.entries(statusCounts)
+    .filter(([s]) => CLOSED_STATES.includes(s))
+    .reduce((sum, [, n]) => sum + n, 0);
+  const pendingOrders = orders - completedOrders - closedOrders;
 
   res.json(ok({
     totalUsers: users,
@@ -32,9 +50,76 @@ router.get('/overview', asyncHandler(async (req: AuthRequest, res) => {
     totalFpos: fpos,
     totalBuyers: buyers,
     totalOrders: orders,
+    completedOrders,
+    pendingOrders,
+    closedOrders,
+    ordersByStatus: statusCounts,
     totalGMV,
     pendingPayments,
     activeListings,
+    // Produce panel KPIs. `quantity` is stored in quintals for most rows and in
+    // kg for a few legacy ones, so report both a raw total and a kg-normalised
+    // figure rather than silently mixing units.
+    totalListings: produce.length,
+    soldOut: produce.filter((p) => p.status === 'SOLD_OUT').length,
+    totalQuantity: produce.reduce((s, p) => s + Number(p.availableQuantity ?? 0), 0),
+    totalQuantityKg: produce.reduce((s, p) => s + (p.unit === 'qtl' ? Number(p.availableQuantity ?? 0) * 100 : Number(p.availableQuantity ?? 0)), 0),
+  }));
+}));
+
+// GET /api/admin/listings
+// Platform-wide produce listings. The admin Produce screen previously rendered
+// four counters and nothing else, so no catalogue row could be inspected.
+router.get('/listings', asyncHandler(async (req: AuthRequest, res) => {
+  const { status, crop, q, page = '1', limit = '50' } = req.query;
+  const where: any = {};
+  if (status && String(status).toUpperCase() !== 'ALL') where.status = String(status).toUpperCase();
+  if (crop) where.cropName = { contains: String(crop) };
+  if (q) {
+    where.OR = [
+      { cropName: { contains: String(q) } },
+      { location: { contains: String(q) } },
+    ];
+  }
+
+  const take = Math.min(200, Number(limit));
+  const [listings, total] = await Promise.all([
+    prisma.produceListing.findMany({
+      where,
+      include: {
+        crop: { select: { name: true, variety: true } },
+        farmer: { select: { id: true, farmerId: true, village: true, district: true, state: true, user: { select: { name: true, role: true } } } },
+      },
+      orderBy: { createdAt: 'desc' },
+      skip: (Number(page) - 1) * take,
+      take,
+    }),
+    prisma.produceListing.count({ where }),
+  ]);
+
+  res.json(ok({
+    listings: listings.map((l: any) => ({
+      id: l.id,
+      cropName: l.cropName,
+      variety: l.crop?.variety ?? null,
+      quantity: l.quantity,
+      availableQuantity: l.availableQuantity,
+      unit: l.unit,
+      expectedPrice: l.expectedPrice,
+      qualityGrade: l.qualityGrade,
+      qualityScore: l.qualityScore,
+      status: l.status,
+      location: l.location,
+      harvestDate: l.harvestDate,
+      createdAt: l.createdAt,
+      // Credited to an FPO only when the seller's account really is an FPO.
+      sellerType: l.farmer && l.farmer.user && l.farmer.user.role === 'FPO' ? 'FPO' : 'FARMER',
+      sellerName: (l.farmer && l.farmer.user ? l.farmer.user.name : null) ?? (l.farmer ? l.farmer.farmerId : null) ?? '—',
+      sellerCode: l.farmer ? l.farmer.farmerId : null,
+    })),
+    total,
+    page: Number(page),
+    limit: take,
   }));
 }));
 
@@ -79,6 +164,18 @@ router.get('/orders', asyncHandler(async (req: AuthRequest, res) => {
       include: {
         buyer: { select: { id: true, companyName: true, contactPerson: true, email: true } },
         farmer: { select: { id: true, farmerId: true, village: true, district: true, user: { select: { name: true } } } },
+        // The admin orders table renders a crop column; without items it can
+        // only ever show a placeholder. OrderItem carries no flat crop name —
+        // the name lives on the related Crop row.
+        items: {
+          select: {
+            id: true,
+            quantity: true,
+            pricePerUnit: true,
+            total: true,
+            crop: { select: { id: true, name: true, variety: true } },
+          },
+        },
       },
     }),
     prisma.order.count({ where }),

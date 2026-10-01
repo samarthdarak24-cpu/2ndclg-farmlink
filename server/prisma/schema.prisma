@@ -224,6 +224,7 @@ model Buyer {
   updatedAt    DateTime @updatedAt
 
   orders Order[]
+  requirements Requirement[]
 }
 
 enum OrderStatus {
@@ -274,6 +275,8 @@ model Order {
   notifications Notification[]
   escrow     EscrowTransaction?
   disputes   Dispute[]
+  shipments  Shipment[]
+  parentProcurementId String?
 
   @@index([farmerId])
   @@index([buyerId])
@@ -288,6 +291,12 @@ model OrderItem {
   quantity   Float
   pricePerUnit Float
   total      Float
+  /// Unit the quantity is expressed in: kg | qtl | tonne.
+  /// Without this the logistics planner could not tell whether an order of
+  /// "500" meant 500 kg or 500 quintals, and it multiplied procurement orders
+  /// (always raised in kg) by 100 — producing a 50,000 kg load for a 500 kg
+  /// order. Persisting the unit at creation makes the conversion unambiguous.
+  unit       String  @default("kg")
 
   order    Order          @relation(fields: [orderId], references: [id])
   listing  ProduceListing? @relation(fields: [listingId], references: [id])
@@ -646,4 +655,245 @@ model Dispute {
 
   @@index([orderId])
   @@index([status])
+}
+
+// ============ BUYER PROCUREMENT REQUIREMENTS (RFQ) ============
+
+enum RequirementStatus {
+  DRAFT
+  OPEN
+  MATCHING
+  PROPOSALS_AVAILABLE
+  ACCEPTED
+  PARTIALLY_FULFILLED
+  FULFILLED
+  CANCELLED
+  EXPIRED
+}
+
+model Requirement {
+  id               String   @id @default(cuid())
+  requirementCode  String   @unique
+  buyerId          String
+  cropName         String
+  variety          String?
+  quantity         Float
+  unit             String   @default("kg")
+  qualityRequired  String   @default("A")
+  minPrice         Float?
+  maxPrice         Float?
+  deliveryLocation String
+  deliveryDistrict String?
+  deliveryWindow   String?
+  deadline         String?
+  packaging        String?
+  minShelfLifeDays Int?
+  requirements     String?  // free-text additional requirements
+  status           RequirementStatus @default(OPEN)
+  isOpen           Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  buyer    Buyer    @relation(fields: [buyerId], references: [id])
+  matches  RequirementMatch[]
+  proposals ProcurementProposal[]
+
+  @@index([buyerId])
+  @@index([status])
+  @@index([cropName])
+}
+
+// One scored supply candidate for a requirement. Persisted so the buyer's
+// matching screen is a real record rather than a recomputation on every load.
+model RequirementMatch {
+  id                String   @id @default(cuid())
+  requirementId     String
+  supplierType      String   // FARMER | FPO
+  supplierId        String   // FarmerProfile.id or User.id (FPO)
+  supplierName      String
+  listingId         String?
+  cropName          String
+  availableQuantity Float
+  qualityGrade      String
+  pricePerUnit      Float
+  distanceKm        Float
+  deliveryEstimateDays Float
+  matchScore        Float
+  scoreBreakdown    String   // JSON: per-factor contributions
+  reasons           String   // JSON: human-readable why-matched bullets
+  eligible          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+
+  requirement Requirement @relation(fields: [requirementId], references: [id], onDelete: Cascade)
+
+  @@index([requirementId])
+  @@index([matchScore])
+}
+
+// A procurement proposal groups ONE OR MANY supplier allocations against a
+// single buyer requirement. Case A = 1 allocation, Case B = N allocations.
+enum ProposalKind {
+  SINGLE_SUPPLIER
+  MULTI_SUPPLIER
+}
+
+enum ProposalStatus {
+  PROPOSED
+  ACCEPTED
+  REJECTED
+  ALLOCATED
+  CANCELLED
+}
+
+model ProcurementProposal {
+  id            String   @id @default(cuid())
+  proposalCode  String   @unique
+  requirementId String
+  kind          ProposalKind   @default(SINGLE_SUPPLIER)
+  status        ProposalStatus @default(PROPOSED)
+  totalQuantity Float
+  totalValue    Float
+  supplierCount Int      @default(1)
+  coveragePct   Float    @default(0)
+  notes         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  requirement Requirement @relation(fields: [requirementId], references: [id], onDelete: Cascade)
+  allocations ProcurementAllocation[]
+
+  @@index([requirementId])
+  @@index([status])
+}
+
+model ProcurementAllocation {
+  id           String   @id @default(cuid())
+  proposalId   String
+  supplierType String   // FARMER | FPO
+  supplierId   String
+  supplierName String
+  listingId    String?
+  cropName     String
+  quantity     Float
+  pricePerUnit Float
+  lineTotal    Float
+  qualityGrade String
+  pickupLocation String
+  matchScore   Float    @default(0)
+  status       String   @default("ALLOCATED") // ALLOCATED | RESERVED | CANCELLED
+  orderId      String?  // child order created when the proposal is accepted
+  createdAt    DateTime @default(now())
+
+  proposal ProcurementProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+
+  @@index([proposalId])
+}
+
+// Buyer -> Requirement link back-reference
+
+// ============ SMART LOGISTICS ============
+
+enum ShipmentStatus {
+  PLANNED
+  PICKUP_SCHEDULED
+  PICKED_UP
+  IN_TRANSIT
+  AT_RISK
+  DELIVERED
+  CANCELLED
+}
+
+model Vehicle {
+  id            String   @id @default(cuid())
+  registration  String   @unique
+  type          String   @default("TRUCK") // TRUCK | TEMPO | REEFER | PICKUP
+  capacityKg    Float
+  refrigerated  Boolean  @default(false)
+  driverName    String
+  driverPhone   String?
+  baseLocation  String
+  status        String   @default("AVAILABLE") // AVAILABLE | ON_ROUTE | MAINTENANCE
+  createdAt     DateTime @default(now())
+
+  shipments Shipment[]
+  routes    Route[]
+
+  @@index([status])
+}
+
+model Shipment {
+  id             String   @id @default(cuid())
+  shipmentCode   String   @unique
+  orderId        String
+  vehicleId      String?
+  status         ShipmentStatus @default(PLANNED)
+  cropName       String
+  loadKg         Float
+  pickupName     String
+  pickupLat      Float
+  pickupLng      Float
+  dropName       String
+  dropLat        Float
+  dropLng        Float
+  distanceKm     Float    @default(0)
+  etaMinutes     Int      @default(0)
+  scheduledFor   DateTime?
+  pickedUpAt     DateTime?
+  deliveredAt    DateTime?
+  atRisk         Boolean  @default(false)
+  riskReason     String?
+  currentLat     Float?
+  currentLng     Float?
+  trackingMode   String   @default("SIMULATED") // SIMULATED | GPS | MANUAL
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  order   Order    @relation(fields: [orderId], references: [id])
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id])
+  stops   RouteStop[]
+
+  @@index([orderId])
+  @@index([status])
+}
+
+model Route {
+  id             String   @id @default(cuid())
+  routeCode      String   @unique
+  vehicleId      String?
+  totalDistanceKm Float   @default(0)
+  totalDurationMin Int    @default(0)
+  totalLoadKg    Float    @default(0)
+  fuelCostInr    Float    @default(0)
+  naiveDistanceKm Float   @default(0)
+  savingsPct     Float    @default(0)
+  algorithm      String   @default("NEAREST_NEIGHBOUR_V1")
+  status         String   @default("PLANNED") // PLANNED | ACTIVE | COMPLETED
+  createdAt      DateTime @default(now())
+
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id])
+  stops   RouteStop[]
+
+  @@index([status])
+}
+
+model RouteStop {
+  id          String   @id @default(cuid())
+  routeId     String?
+  shipmentId  String?
+  sequence    Int
+  stopType    String   // PICKUP | DELIVERY
+  name        String
+  lat         Float
+  lng         Float
+  loadDeltaKg Float    @default(0)
+  etaMinutes  Int      @default(0)
+  legDistanceKm Float  @default(0)
+  timeWindow  String?
+  status      String   @default("PENDING") // PENDING | ARRIVED | DONE
+
+  route    Route?    @relation(fields: [routeId], references: [id], onDelete: Cascade)
+  shipment Shipment? @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+
+  @@index([routeId])
+  @@index([shipmentId])
 }

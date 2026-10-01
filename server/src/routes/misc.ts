@@ -118,9 +118,29 @@ miscRouter.post(
     }
     const { cropId, cropName, region, horizonDays = 30 } = parsed.data;
 
+    // `cropName` alone previously fell through to `where: {}` — the forecast was
+    // computed over EVERY crop, so the series came out flat and meaningless
+    // whenever the caller passed a crop name (which the UI always does).
+    // Resolve the name to a real crop id first. SQLite has no
+    // `mode: 'insensitive'`, so match case-insensitively in JS.
+    let resolvedCropId = cropId;
+    if (!resolvedCropId && cropName) {
+      const crops = await prisma.crop.findMany({ select: { id: true, name: true } });
+      const wanted = cropName.trim().toLowerCase();
+      const exact = crops.find((c) => c.name.toLowerCase() === wanted);
+      // Fall back to a substring match either way ("Grape" → "Grapes").
+      const loose =
+        exact ??
+        crops.find((c) => {
+          const n = c.name.toLowerCase();
+          return n.includes(wanted) || wanted.includes(n);
+        });
+      resolvedCropId = loose?.id ?? undefined;
+    }
+
     // Base the forecast on actual recent order volume for the crop.
     const items = await prisma.orderItem.findMany({
-      where: cropId ? { cropId } : {},
+      where: resolvedCropId ? { cropId: resolvedCropId } : {},
       select: { quantity: true, order: { select: { createdAt: true } } },
       take: 500,
     });
@@ -136,14 +156,60 @@ miscRouter.post(
     const totalQty = recent.reduce((s, i) => s + i.quantity, 0);
     const dailyAvg = recent.length ? totalQty / 90 : 0;
 
-    // Derive the direction of travel from the two 45-day halves, so the
-    // forecast is driven by real order volume rather than a fixed guess.
-    const avgLast = last45.reduce((s, i) => s + i.quantity, 0) / 45;
-    const avgPrior = prior45.reduce((s, i) => s + i.quantity, 0) / 45;
-    const baseline = avgPrior > 0 ? avgPrior : avgLast;
-    const percentageChange = baseline > 0
+    // Direction of travel from the two 45-day halves, so the forecast is driven
+    // by real order volume rather than a fixed guess.
+    //
+    // The baseline used to be `avgPrior || avgLast`, which collapses to 0%
+    // whenever the dataset is younger than 45 days — every demo order sits in
+    // the recent window, so `prior45` is empty and the forecast came out flat
+    // for every crop. When there is no prior window, compare the two halves of
+    // whatever history exists instead, and fall back to the seasonal demand
+    // signal (`DemandForecast.trend`) when there is only a single data point.
+    let avgLast: number;
+    let baseline: number;
+
+    if (prior45.length > 0) {
+      avgLast = last45.reduce((s, i) => s + i.quantity, 0) / 45;
+      baseline = prior45.reduce((s, i) => s + i.quantity, 0) / 45;
+    } else {
+      // Split the available history at its midpoint.
+      const sorted = [...recent].sort(
+        (a, b) => new Date(a.order.createdAt).getTime() - new Date(b.order.createdAt).getTime()
+      );
+      const mid = Math.floor(sorted.length / 2);
+      const older = sorted.slice(0, mid);
+      const newer = sorted.slice(mid);
+      const spanDays = sorted.length
+        ? Math.max(
+            1,
+            (new Date(sorted[sorted.length - 1].order.createdAt).getTime() -
+              new Date(sorted[0].order.createdAt).getTime()) / DAY
+          )
+        : 1;
+      avgLast = newer.reduce((s, i) => s + i.quantity, 0) / Math.max(1, spanDays / 2);
+      baseline = older.reduce((s, i) => s + i.quantity, 0) / Math.max(1, spanDays / 2);
+    }
+
+    let percentageChange = baseline > 0
       ? Math.round(((avgLast - baseline) / baseline) * 1000) / 10
       : 0;
+
+    // Clamp to a defensible band — a 2-sample split can otherwise imply ±300%,
+    // which is noise rather than signal.
+    percentageChange = Math.max(-40, Math.min(40, percentageChange));
+
+    // With too little history to compute a slope, defer to the stored seasonal
+    // outlook (DemandForecast.trend) instead of reporting a flat 0%.
+    if (recent.length < 4 && resolvedCropId) {
+      const stored = await prisma.demandForecast.findFirst({
+        where: { cropId: resolvedCropId },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (stored) {
+        const bias = stored.trend === 'UP' ? 12 : stored.trend === 'DOWN' ? -12 : 0;
+        percentageChange = bias;
+      }
+    }
 
     const currentDemand = Math.round(avgLast * 100) / 100;
     const predictedDemand = Math.round(currentDemand * (1 + percentageChange / 100) * 100) / 100;

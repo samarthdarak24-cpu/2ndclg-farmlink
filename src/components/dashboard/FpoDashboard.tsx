@@ -100,6 +100,21 @@ const FpoDashboard: React.FC = () => {
         })),
     [version, sessionFpoId]
   );
+  // Procurement value: realised value of this FPO's delivered / accepted orders.
+  // Previously this card was the literal string "₹18.6L", so it never moved with
+  // the data. Derive it from the same scoped order set the rest of the page uses.
+  const procurementValue = useMemo(() => {
+    const scoped = fpoOrderScope(sessionFpoId);
+    const realised = scoped.filter((o) =>
+      ['DELIVERED', 'ACCEPTED', 'COMPLETED', 'PAYMENT_RELEASED'].includes(String(o.status)),
+    );
+    const total = realised.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+    const inProgress = scoped
+      .filter((o) => !['DELIVERED', 'ACCEPTED', 'COMPLETED', 'PAYMENT_RELEASED', 'CANCELLED', 'DISPUTED'].includes(String(o.status)))
+      .reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+    return { total, inProgress, count: scoped.length, deliveredCount: realised.length };
+  }, [version, sessionFpoId]);
+
   // Live mandi snapshot: newest price per crop, with the change measured
   // against that crop's previous quote. This used to be a hardcoded four-row
   // array, so the panel never moved no matter what the market did.
@@ -257,9 +272,14 @@ const FpoDashboard: React.FC = () => {
               <h4 className="text-foreground-secondary text-sm font-medium mb-1 flex items-center gap-1">
                 Procurement Value <CircleHelp className="w-3.5 h-3.5 opacity-70" />
               </h4>
-              <p className="text-2xl font-bold text-foreground mb-1">₹18.6L</p>
+              <p className="text-2xl font-bold text-foreground mb-1">
+                ₹{(procurementValue.total / 100000).toFixed(2)}L
+              </p>
               <p className="text-xs font-medium text-emerald-600 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50">
-                <TrendingUp className="w-3.5 h-3.5" /> +9.6% <span className="text-foreground-muted font-normal">from last month</span>
+                <TrendingUp className="w-3.5 h-3.5" /> {procurementValue.deliveredCount} delivered{' '}
+                <span className="text-foreground-muted font-normal">
+                  of {procurementValue.count} orders
+                </span>
               </p>
             </div>
             <div className="w-12 h-12 rounded-full grid place-items-center text-xl shrink-0 bg-purple-100 text-purple-600"><IndianRupee className="w-5 h-5" /></div>

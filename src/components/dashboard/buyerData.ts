@@ -770,7 +770,7 @@ export const SUPPLIERS: Supplier[] = [
     phone: '+91 98765 45678',
     since: '2019',
     description: 'Export-quality pomegranate specialists. GlobalGAP certified.',
-    image: 'https://images.unsplash.com/photo-1541344999736-4a98982f3427?auto=format&fit=crop&w=400&q=80',
+    image: 'https://images.unsplash.com/photo-1615485290382-441e4d049cb5?auto=format&fit=crop&w=400&q=80',
   },
   {
     id: 'FPO-105',
@@ -878,7 +878,7 @@ export const QUALITY_VERIFICATIONS: QualityVerification[] = [
     aiScore: 96,
     grade: 'A+',
     images: [
-      'https://images.unsplash.com/photo-1541344999736-4a98982f3427?auto=format&fit=crop&w=400&q=80',
+      'https://images.unsplash.com/photo-1615485290382-441e4d049cb5?auto=format&fit=crop&w=400&q=80',
     ],
     parameters: [
       { name: 'Color Development', value: '98%', status: 'PASS' },

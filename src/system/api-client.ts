@@ -1,6 +1,8 @@
 // Frontend API Service Layer
 // Connects to KisanNexus backend API
 
+import { clearSession, handleUnauthorized } from './session-expiry';
+
 // Configurable via VITE_API_BASE for deployments where the API lives on another
 // origin. Defaults to the relative '/api', which the Vite dev server proxies to
 // the Express API (see vite.config.ts / API_PROXY_TARGET).
@@ -22,8 +24,8 @@ function setToken(token: string) {
 
 // Clear auth token
 function clearToken() {
-  localStorage.removeItem('kisanexus_token');
-  localStorage.removeItem('kisanexus_user');
+  // Delegated so this and http.ts can never disagree about which keys exist.
+  clearSession();
 }
 
 // Generic fetch wrapper
@@ -39,8 +41,9 @@ async function apiFetch<T>(endpoint: string, options: RequestInit = {}): Promise
     const res = await fetch(`${API_BASE}${endpoint}`, { ...options, headers });
 
     if (res.status === 401) {
-      clearToken();
-      window.location.href = '/login';
+      // Drop the dead session and, if the user is on a page that needs one,
+      // send them to sign in. Public pages are left alone (see session-expiry).
+      handleUnauthorized();
       throw new Error('Session expired');
     }
 

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Shield, Camera, Upload, Eye, Award, CheckCircle, AlertTriangle, RefreshCw, QrCode, Download, BarChart3, Star, TrendingUp, Cpu, Wifi, Check, X, Loader2 } from 'lucide-react';
 import { analyzeQuality, getQualityScans } from '../system/api-client';
+import { httpQuality } from '../system/http';
 import { DashboardLayout } from '../components/dashboard/DashboardLayout';
 import { Loading } from '../components/ui/Loading';
 import { CheckAllBar, CheckAllCheckbox, CheckAllStatus, Checkbox } from '../components/selection/CheckboxUI';
@@ -216,16 +217,25 @@ export const CropQualityPage: React.FC = () => {
 
   const handleGenerateCert = async (scanId: string) => {
     setCertGenerating(true);
+    setError('');
     try {
       const scan = scans.find(s => s.id === scanId);
-      if (scan) {
-        setCertResult({
-          certificateId: scan.certificateId || `FL-QC-${new Date().toISOString().slice(0,10).replace(/-/g,'')}-${String(scanId).slice(-4).toUpperCase()}`,
-          qrCode: `FLQR-${scanId.slice(0, 8).toUpperCase()}`,
-          blockchainHash: scan.blockchainHash || '0x' + Array.from({length: 32}, () => Math.floor(Math.random() * 16).toString(16)).join(''),
-          scan,
-        });
-      }
+      // Persist a real certificate on the backend. The previous implementation
+      // fabricated the id / QR / hash locally with Math.random() and never saved
+      // anything, so the certificate vanished on reload and could not be verified.
+      const res: any = await httpQuality.getCertificate(scanId);
+      const data = res?.data ?? res ?? {};
+      setCertResult({
+        certificateId: data.certificateId ?? scan?.certificateId ?? '',
+        qrCode: data.qrCode ?? '',
+        blockchainHash: data.blockchainHash ?? '',
+        scan,
+      });
+      setScans(prev => prev.map(s => s.id === scanId
+        ? { ...s, certificateId: data.certificateId ?? s.certificateId, blockchainHash: data.blockchainHash ?? s.blockchainHash }
+        : s));
+    } catch (err: any) {
+      setError(err?.message || 'Could not generate the certificate');
     } finally { setCertGenerating(false); }
   };
 

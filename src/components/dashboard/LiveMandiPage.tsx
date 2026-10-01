@@ -326,7 +326,12 @@ export const LiveMandiPage: React.FC = () => {
           {/* 5. Price Chart */}
           <GlassCard className="p-5">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-semibold text-[#18221C]">Price Chart</h3>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-semibold text-[#18221C]">Price Chart</h3>
+                {/* Current modal/min/max come from real seeded market prices; the
+                    multi-day series is simulated for the demo and labelled so. */}
+                <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">Simulated series</span>
+              </div>
               <div className="flex gap-1 bg-[#EEF3E8] rounded-lg p-0.5">
                 {(['1d', '7d', '1m', '3m', '6m', '1y'] as ChartRange[]).map((r) => (
                   <button key={r} onClick={() => setChartRange(r)}

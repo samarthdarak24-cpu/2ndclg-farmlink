@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import { asyncHandler, ok, fail } from '../config/response.js';
 import { authenticate } from '../middleware/auth.js';
 import type { AuthRequest } from '../middleware/auth.js';
-import { prisma } from '../lib/prisma.js';
+import { prisma, PUBLIC_USER_SELECT } from '../lib/prisma.js';
 
 const router = Router();
 
@@ -197,7 +197,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const scan = await prisma.qualityScan.findUnique({
       where: { id: req.params.scanId },
-      include: { result: true, certificate: true, farmer: { include: { user: true } } },
+      include: { result: true, certificate: true, farmer: { include: { user: { select: PUBLIC_USER_SELECT } } } },
     });
     if (!scan) return res.status(404).json(fail('Scan not found', 'NOT_FOUND'));
     res.json(ok(scan));

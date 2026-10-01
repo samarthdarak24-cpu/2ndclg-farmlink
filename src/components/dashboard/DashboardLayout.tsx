@@ -9,11 +9,14 @@ import {
 } from 'lucide-react';
 import Logo from '../Logo';
 import { useSystem } from '../../system/SystemContext';
+import { useAuth } from '../../system/AuthContext';
 import { useAppMode } from '../../system/AppModeContext';
 import { httpFarmer } from '../../system/http';
 import { db, emit } from '../../system/store';
 import { getActorIds } from '../../system/session';
 import { getNotifications, markNotificationRead, markAllNotificationsRead, getCurrentUser, getFarmerProfile, updateFarmerProfile, getFpoProfile, updateFpoProfile, getBuyerProfile, updateBuyerProfile } from '../../system/api-client';
+import { syncNow } from '../../system/backend-sync';
+import { connectRealtime } from '../../system/realtime';
 
 const navByRole: Record<string, { label: string; icon: React.ElementType; to: string; badge?: string; newBadge?: boolean }[]> = {
   farmer: [
@@ -83,6 +86,13 @@ export const DashboardLayout: React.FC<{ role: string; children: React.ReactNode
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const { toggleMode } = useAppMode();
+  // Real sign-out. The header's "Logout" control used to be a bare
+  // <Link to="/login">, which navigated to the login page but never cleared the
+  // token or the cached user. The browser therefore stayed authenticated: the
+  // next visit to a dashboard still resolved the previous account while the
+  // token on disk was stale, so every request 401'd and every page came up
+  // empty — the classic "logged out but nothing works" state.
+  const { logout } = useAuth();
   const [user, setUser] = useState<any>(getCurrentUser());
   const [mobileOpen, setMobileOpen] = useState(false);
   const { version: storeVersion } = useSystem();
@@ -112,10 +122,9 @@ export const DashboardLayout: React.FC<{ role: string; children: React.ReactNode
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [storeVersion, sessionUserId]
   );
-  // Image shows "8" notifications — bump to 8 when real unread is lower so the
-  // sidebar bell badge matches the reference exactly.
-  const rawUnread = notifications.filter(n => !n.read).length;
-  const unreadCount = role === 'farmer' ? Math.max(rawUnread, 8) : rawUnread;
+  // Real unread count — the badge previously showed a hardcoded minimum of 8
+  // for farmers to match a design mock, which contradicted the actual data.
+  const unreadCount = notifications.filter(n => !n.read).length;
   const [showNotifications, setShowNotifications] = useState(false);
 
   useEffect(() => {
@@ -126,28 +135,37 @@ export const DashboardLayout: React.FC<{ role: string; children: React.ReactNode
     const q = searchQuery.toLowerCase();
     const results: { category: string; label: string; to: string }[] = [];
 
+    // Results must land on the signed-in role's own pages — these used to be
+    // hardcoded to /farmer/*, so a buyer or FPO clicking a hit was sent to a
+    // route they cannot access.
+    const produceTo = role === 'buyer' ? '/buyer/marketplace' : `/${role}/produce`;
+    const mandiTo = role === 'farmer' ? '/farmer/price'
+      : role === 'fpo' ? '/fpo/analytics'
+        : role === 'admin' ? '/admin/mandi' : '/buyer/marketplace';
+
     db.produce.forEach(p => {
       if (p.cropName.toLowerCase().includes(q)) {
-        results.push({ category: 'Produce', label: `${p.cropName} (${p.availableQuantity} KG available)`, to: '/farmer/produce' });
+        results.push({ category: 'Produce', label: `${p.cropName} (${p.availableQuantity} KG available)`, to: produceTo });
       }
     });
 
     db.orders.forEach(o => {
       const cropName = (o.items?.[0] as any)?.produce?.cropName || o.items?.[0]?.produceId || 'Produce';
-      if (o.id.toLowerCase().includes(q) || cropName.toLowerCase().includes(q)) {
-        results.push({ category: 'Order', label: `Order #${o.id} - ${cropName}`, to: '/farmer/orders' });
+      const ref = String(o.orderNumber ?? o.id);
+      if (ref.toLowerCase().includes(q) || cropName.toLowerCase().includes(q)) {
+        results.push({ category: 'Order', label: `Order ${ref} - ${cropName}`, to: `/${role}/orders` });
       }
     });
 
     db.marketPrices.forEach(m => {
       if (m.crop.toLowerCase().includes(q) || m.mandi.toLowerCase().includes(q)) {
-        results.push({ category: 'Mandi', label: `${m.mandi} - ${m.crop} price`, to: '/farmer/price' });
+        results.push({ category: 'Mandi', label: `${m.mandi} - ${m.crop} price`, to: mandiTo });
       }
     });
 
     db.governmentSchemes.forEach(s => {
       if (s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q)) {
-        results.push({ category: 'Scheme', label: s.name, to: '/farmer/schemes' });
+        results.push({ category: 'Scheme', label: s.name, to: `/${role}/schemes` });
       }
     });
 
@@ -235,17 +253,22 @@ export const DashboardLayout: React.FC<{ role: string; children: React.ReactNode
     setEditMode(false);
   };
 
-  const handleMarkAllNotificationsRead = () => {
+  // Update the store immediately for snappy UI, then persist to the backend so
+  // the read state survives a reload (previously only the in-memory store was
+  // touched, so every notification came back unread after a refresh).
+  const handleMarkAllNotificationsRead = async () => {
     db.notifications.forEach(n => { if (n.userId === sessionUserId) n.read = true; });
     emit();
+    try { await markAllNotificationsRead(); } catch { /* offline: local state stands */ }
   };
 
-  const handleMarkNotificationRead = (nId: string) => {
+  const handleMarkNotificationRead = async (nId: string) => {
     const notif = db.notifications.find(n => n.id === nId);
     if (notif) {
       notif.read = true;
       emit();
     }
+    try { await markNotificationRead(nId); } catch { /* offline: local state stands */ }
   };
 
   useEffect(() => {
@@ -254,6 +277,25 @@ export const DashboardLayout: React.FC<{ role: string; children: React.ReactNode
     };
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
+  }, []);
+
+  // Primary: live WebSocket channel. The server pushes order/payment/quality/
+  // shipment events; each push re-syncs the store so the open dashboard updates
+  // without a manual refresh.
+  useEffect(() => {
+    const uid = getCurrentUser()?.id;
+    if (!uid) return;
+    const disconnect = connectRealtime(uid, role.toUpperCase());
+    return disconnect;
+  }, [role]);
+
+  // Safety net: if the socket is unavailable (proxy/firewall), fall back to a
+  // slow poll while the tab is visible so data still refreshes eventually.
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (document.visibilityState === 'visible') syncNow().catch(() => {});
+    }, 60000);
+    return () => clearInterval(id);
   }, []);
 
   return (
@@ -274,7 +316,7 @@ export const DashboardLayout: React.FC<{ role: string; children: React.ReactNode
               {(role !== 'farmer') && ((user?.name?.[0] ?? 'U'))}
             </div>
             <div className="min-w-0 flex-1">
-              <div className="font-display font-bold text-white text-[13px] truncate">{role === 'farmer' ? 'Ramesh Patil' : (user?.name ?? 'Guest')}</div>
+              <div className="font-display font-bold text-white text-[13px] truncate">{user?.name ?? 'Guest'}</div>
               <div className="text-[10.5px] text-white/55 truncate">{role === 'farmer' ? 'Progressive Farmer' : role === 'fpo' ? 'FPO Manager' : role === 'buyer' ? 'Procurement Lead' : 'Administrator'}</div>
             </div>
             <span className="px-2 py-0.5 rounded-full bg-brand-fresh/20 text-brand-fresh text-[9px] font-bold uppercase tracking-wider flex items-center gap-1">
@@ -448,9 +490,9 @@ export const DashboardLayout: React.FC<{ role: string; children: React.ReactNode
                     </div>
                   ) : (
                     <>
-                      <div className="text-sm font-bold text-foreground leading-tight">{role === 'farmer' ? 'Ramesh Patil' : (profile?.user?.name || profile?.name || user?.name || 'User')}</div>
+                      <div className="text-sm font-bold text-foreground leading-tight">{profile?.user?.name || profile?.name || user?.name || 'User'}</div>
                       <div className="text-[11px] text-foreground-secondary">
-                        {role === 'farmer' ? 'Pune, Maharashtra' : (profile ? [profile.village, profile.district, profile.state].filter(Boolean).join(', ') || [profile.address, profile.district, profile.state].filter(Boolean).join(', ') || 'View profile' : 'View profile')}
+                        {profile ? [profile.village, profile.district, profile.state].filter(Boolean).join(', ') || [profile.address, profile.district, profile.state].filter(Boolean).join(', ') || 'View profile' : 'View profile'}
                       </div>
                     </>
                   )}
@@ -555,7 +597,7 @@ export const DashboardLayout: React.FC<{ role: string; children: React.ReactNode
                     <>
                       <div className="px-4 py-3 border-b border-border flex items-center justify-between">
                         <div>
-                          <p className="font-bold text-sm text-foreground">{role === 'farmer' ? 'Ramesh Patil' : (profile?.user?.name || profile?.name || user?.name || 'User')}</p>
+                          <p className="font-bold text-sm text-foreground">{profile?.user?.name || profile?.name || user?.name || 'User'}</p>
                           <p className="text-xs text-foreground-secondary">{profile?.user?.email || user?.email || ''}</p>
                         </div>
                         <button
@@ -598,10 +640,14 @@ export const DashboardLayout: React.FC<{ role: string; children: React.ReactNode
                           <Settings className="w-4 h-4" />
                           Switch Mode
                         </button>
-                        <Link to="/login" className="flex items-center gap-3 px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 transition-colors">
+                        <button
+                          type="button"
+                          onClick={() => { logout(); navigate('/login'); }}
+                          className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 transition-colors"
+                        >
                           <LogOut className="w-4 h-4" />
                           Logout
-                        </Link>
+                        </button>
                       </div>
                     </>
                   )}

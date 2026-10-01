@@ -106,6 +106,13 @@ export class EscrowService {
           transactionId: gateway?.reference ?? undefined,
         },
       });
+
+      // Reflect "funds are in escrow" on the order too, so the buyer's order
+      // row stops reading PENDING the moment the money is secured.
+      await prisma.order.update({
+        where: { id: orderId },
+        data: { paymentStatus: 'PROCESSING' as any },
+      });
     }
 
     if (order?.farmer?.userId) {
@@ -178,6 +185,15 @@ export class EscrowService {
     await prisma.payment.updateMany({
       where: { orderId },
       data: { status: 'PAID', paidAt: new Date() },
+    });
+
+    // Order.paymentStatus is what the UI renders as "PAID/PENDING". It used to
+    // be left at PENDING for the whole life of the order because only
+    // Order.status was advanced, so a fully-settled order still showed as
+    // unpaid on the buyer's order screen.
+    await prisma.order.update({
+      where: { id: orderId },
+      data: { paymentStatus: 'PAID' as any },
     });
 
     // Order advances: PAYMENT_RELEASED → COMPLETED

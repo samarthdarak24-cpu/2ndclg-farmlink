@@ -178,6 +178,9 @@ const BuyerPayments: React.FC = () => {
       /* backend unavailable — settle against the local store instead */
     }
     if (!applyPaymentState(payment.id, 'PAID')) toast.error('Payment record not found');
+    // Re-read from the backend so its real blockchain/escrow records replace the
+    // local mirror (the mirror's hash is only a placeholder for snappy UI).
+    await syncNow();
     setSelectedPayment(null);
     setActionLoading(null);
   };
@@ -194,6 +197,7 @@ const BuyerPayments: React.FC = () => {
       /* backend unavailable — record the refund locally instead */
     }
     if (!applyPaymentState(payment.id, 'REFUNDED')) toast.error('Payment record not found');
+    await syncNow();
     setSelectedPayment(null);
     setDisputeTarget(null);
     setDisputeReason('');
