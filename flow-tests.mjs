@@ -48,7 +48,11 @@ console.log(`store: users=${db.users.length} produce=${db.produce.length} orders
 // Seeded actors
 // ---------------------------------------------------------------------------
 const farmerActor = getActorIds('FARMER');
-const fpoActor = getActorIds('FPO');
+// `getActorIds('FPO').fpoId` is the USER id, while db.fpoFarmers /
+// db.inventory / db.fpos are keyed by the FPO profile id. Filter through the
+// same resolver the FPO screens use, or every roster lookup returns zero.
+const { currentFpoId } = await load('/src/components/dashboard/fpoLive.ts');
+const fpoActor = { ...getActorIds('FPO'), fpoId: currentFpoId() };
 const buyerActor = getActorIds('BUYER');
 
 section('SEEDED ACTORS');

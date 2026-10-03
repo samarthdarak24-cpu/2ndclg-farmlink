@@ -17,7 +17,8 @@ import { useMemo } from 'react';
 import { db } from '../../system/store';
 import { useSystem } from '../../system/SystemContext';
 import { getActorIds } from '../../system/session';
-import type { AppNotification, OrderItem } from '../../system/types';
+import type { AppNotification, Order, OrderItem } from '../../system/types';
+import { normalizeImages } from '../../system/cropImages';
 
 /**
  * Legacy demo buyer id, seeded in store.ts. Kept only as a fallback for the
@@ -497,7 +498,7 @@ export function useBuyerSuppliers(): {
           `${type === 'FPO' ? 'Producer organisation' : 'Grower'} supplying ` +
           `${[...new Set(listings.map((l) => l.cropName))].slice(0, 3).join(', ') || 'seasonal produce'}` +
           `${profile?.district ? ` from ${profile.district}` : ''}.`,
-        image: listings.find((l) => l.images?.length)?.images?.[0] ?? '',
+        image: listings.find((l) => normalizeImages(l.images).length)?.images?.[0] ?? '',
         spend: mine.reduce((s, o) => s + o.totalAmount, 0),
       };
     });
@@ -757,7 +758,13 @@ export function useBuyerQuality(): QualityRow[] {
   return useMemo(() => {
     const produceById = new Map(db.produce.map((p) => [p.id, p]));
     const ordered = db.orders.filter((o) => o.buyerId === currentBuyerId());
-    const sellerOf = new Map(ordered.map((o) => [o.items[0]?.produceId, o]));
+    // Map EVERY line of every order, not just the first: an order for three
+    // crops carries three certificates, and keying on items[0] hid all but one
+    // of them from the buyer's quality screen.
+    const sellerOf = new Map<string, Order>();
+    for (const o of ordered) {
+      for (const it of o.items) if (it.produceId) sellerOf.set(it.produceId, o);
+    }
 
     return db.quality
       .filter((q) => sellerOf.has(q.produceId))
@@ -774,7 +781,9 @@ export function useBuyerQuality(): QualityRow[] {
           sellerName: order ? sellerName(order.sellerId, order.sellerType) : '—',
           aiScore: score,
           grade: q.grade,
-          images: q.imageUrl ? [q.imageUrl, ...(listing?.images ?? [])].slice(0, 2) : listing?.images?.slice(0, 2) ?? [],
+          images: q.imageUrl
+            ? [q.imageUrl, ...normalizeImages(listing?.images)].slice(0, 2)
+            : normalizeImages(listing?.images).slice(0, 2),
           parameters: [
             { name: 'Overall Score', value: `${score}/100`, status: score >= 85 ? 'PASS' : score >= 70 ? 'WARN' : 'FAIL' },
             { name: 'Colour', value: q.color ?? '—', status: (q.colorQuality ?? 100) >= 80 ? 'PASS' : 'WARN' },

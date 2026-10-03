@@ -36,8 +36,16 @@ export const FPO_ID = 'FPO01';
  * no active user (e.g. while the store is still hydrating).
  */
 export function currentFpoId(): string {
-  const fromSession = getActorIds('FPO').fpoId;
-  if (fromSession) return fromSession;
+  // The session has to be resolved through the FPO PROFILE row, not through
+  // `getActorIds('FPO').fpoId`: that value is the *user* id, while every
+  // FPO-scoped table (db.fpos, db.inventory, db.fpoFarmers) is keyed by the
+  // profile id — 'FPO01' in the offline fixture, the backend's FPO code once
+  // synced. Returning the user id here filtered every FPO list (inventory,
+  // members, settlements, aggregation) down to zero rows.
+  const sessionUserId = getActorIds('FPO').userId;
+  const fromProfile = db.fpos.find((f) => f.userId === sessionUserId)
+    ?? db.fpos.find((f) => f.id === sessionUserId);
+  if (fromProfile) return fromProfile.id;
   const user = getCurrentUser();
   const live = db.fpos.find((f) => f.userId === user.id) ?? db.fpos[0];
   return live?.id ?? FPO_ID;

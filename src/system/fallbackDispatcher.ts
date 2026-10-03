@@ -3,6 +3,7 @@ import { getActorIds } from './session';
 import { createAggregation } from './api';
 import { predictDemand, predictPrice, assessQuality } from './ai';
 import type { ProduceListing, Order, OrderStatus, Payment, AppNotification, GovernmentScheme, TraceabilityBatch } from './types';
+import { cropImage, normalizeImages } from './cropImages';
 
 const ok = <T>(data: T): any => ({
   success: true,
@@ -346,7 +347,7 @@ export async function fallbackDispatcher<T>(method: string, path: string, body?:
         status: 'ACTIVE',
         sellerType: 'FARMER',
         sellerName: 'Samarth Patil',
-        images: body.images || ['https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=600&q=80'],
+        images: normalizeImages(body.images).length ? normalizeImages(body.images) : [cropImage(body.cropName)],
         createdAt: new Date().toISOString().slice(0, 10)
       };
       db.produce.push(listing);
@@ -842,7 +843,7 @@ export async function fallbackDispatcher<T>(method: string, path: string, body?:
           availableQuantity: 2500,
           expectedPrice: 2750,
           qualityGrade: 'A',
-          images: ['https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=600&q=80']
+          images: [cropImage('Tomato')]
         }
       },
       {
@@ -862,7 +863,7 @@ export async function fallbackDispatcher<T>(method: string, path: string, body?:
           availableQuantity: 4000,
           expectedPrice: 2380,
           qualityGrade: 'A',
-          images: ['https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?auto=format&fit=crop&w=600&q=80']
+          images: [cropImage('Onion')]
         }
       },
       {
@@ -882,7 +883,7 @@ export async function fallbackDispatcher<T>(method: string, path: string, body?:
           availableQuantity: 5000,
           expectedPrice: 2450,
           qualityGrade: 'B',
-          images: ['https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=600&q=80']
+          images: [cropImage('Wheat')]
         }
       }
     ];
@@ -1231,8 +1232,140 @@ export async function fallbackDispatcher<T>(method: string, path: string, body?:
     return ok(['Maharashtra', 'Karnataka', 'Gujarat', 'Madhya Pradesh']);
   }
 
+  // ---------------------------------------------------------------- logistics
+  // The farmer logistics screen derives its delivery history from the shipment
+  // list (delivered rows only). Without a mock here the offline build rendered
+  // "No deliveries match this filter" and the bulk-export selection had nothing
+  // to act on.
+  if (cleanPath === '/logistics/shipments') {
+    const shipments = [
+      { id: 'SHP-1001', shipmentCode: 'SHP-1001', status: 'DELIVERED', cropName: 'Tomato', dropName: 'Pune APMC', transportCost: 1450, pickedUpAt: '2026-09-02T06:00:00.000Z', deliveredAt: '2026-09-02T13:20:00.000Z', scheduledFor: '2026-09-02T09:00:00.000Z', etaMinutes: 300, orderNumber: 'KNX-2401' },
+      { id: 'SHP-1002', shipmentCode: 'SHP-1002', status: 'DELIVERED', cropName: 'Onion', dropName: 'Mumbai Cold Chain Hub', transportCost: 2200, pickedUpAt: '2026-09-05T05:30:00.000Z', deliveredAt: '2026-09-05T17:45:00.000Z', scheduledFor: '2026-09-05T09:00:00.000Z', etaMinutes: 300, orderNumber: 'KNX-2402' },
+      { id: 'SHP-1003', shipmentCode: 'SHP-1003', status: 'DELIVERED', cropName: 'Grapes', dropName: 'Nashik Export Terminal', transportCost: 3100, pickedUpAt: '2026-09-09T04:00:00.000Z', deliveredAt: '2026-09-09T19:10:00.000Z', scheduledFor: '2026-09-09T08:00:00.000Z', etaMinutes: 420, orderNumber: 'KNX-2403' },
+      { id: 'SHP-1004', shipmentCode: 'SHP-1004', status: 'DELIVERED', cropName: 'Wheat', dropName: 'Sangli Roller Flour Mill', transportCost: 1800, pickedUpAt: '2026-09-14T07:00:00.000Z', deliveredAt: '2026-09-14T15:30:00.000Z', scheduledFor: '2026-09-14T09:00:00.000Z', etaMinutes: 300, orderNumber: 'KNX-2404' },
+      { id: 'SHP-1005', shipmentCode: 'SHP-1005', status: 'IN_TRANSIT', cropName: 'Banana', dropName: 'Pune Distribution Centre', transportCost: 1650, pickedUpAt: '2026-09-18T06:15:00.000Z', scheduledFor: '2026-09-18T10:00:00.000Z', etaMinutes: 240, orderNumber: 'KNX-2405' },
+      { id: 'SHP-1006', shipmentCode: 'SHP-1006', status: 'PICKED_UP', cropName: 'Cotton', dropName: 'Akola Ginning Unit', transportCost: 4200, pickedUpAt: '2026-09-20T05:00:00.000Z', scheduledFor: '2026-09-20T12:00:00.000Z', etaMinutes: 600, orderNumber: 'KNX-2406' },
+    ];
+    const wanted = urlParams.get('status');
+    const list = wanted ? shipments.filter((s) => s.status === wanted) : shipments;
+    return ok(list);
+  }
+
+  if (cleanPath === '/logistics/vehicles') {
+    return ok([
+      { id: 'VEH-1', registration: 'MH 12 AB 1234', type: 'REEFER', capacityKg: 5000, status: 'AVAILABLE' },
+      { id: 'VEH-2', registration: 'MH 12 CD 5678', type: 'FLATBED', capacityKg: 8000, status: 'ON_TRIP' },
+      { id: 'VEH-3', registration: 'MH 12 EF 9012', type: 'REEFER', capacityKg: 3000, status: 'MAINTENANCE' },
+    ]);
+  }
+
+  if (cleanPath === '/logistics/dashboard' || cleanPath === '/logistics/stats') {
+    return ok({
+      totalShipments: 24,
+      inTransit: 6,
+      delivered: 18,
+      delayed: 2,
+      onTimeRate: 92.4,
+      avgDeliveryHours: 7.8,
+      freightSpend: 186400,
+      activeVehicles: 9,
+    });
+  }
+
   if (cleanPath === '/mandi/summary') {
     return ok({ avgPrice: 3420, highestPrice: 8650, priceChange: 4.7, totalMarkets: 24 });
+  }
+
+  // ---------------------------------------------------------- procurement RFQs
+  // The buyer Requirements screen loads these two endpoints on mount. Without a
+  // mock here it fell through to "Endpoint not mocked" and the screen rendered
+  // an error instead of data.
+  if (cleanPath === '/buyer/requirements' && method === 'GET') {
+    const requirements = [
+      {
+        id: 'req-1',
+        requirementCode: 'REQ-2401',
+        cropName: 'Tomato',
+        variety: 'Abhinav Hybrid',
+        quantity: 5000,
+        unit: 'KG',
+        qualityRequired: 'A',
+        minPrice: 2700,
+        maxPrice: 2900,
+        deliveryLocation: 'Pune, Maharashtra',
+        deliveryWindow: 'Within 7 days',
+        deadline: '2026-09-30',
+        status: 'PROPOSALS_AVAILABLE',
+        createdAt: '2026-09-10T09:00:00.000Z',
+        proposals: [
+          { id: 'prop-1', status: 'PENDING', supplierCount: 3, coveragePct: 100, totalQuantity: 5000 },
+        ],
+        _count: { matches: 4, proposals: 1 },
+      },
+      {
+        id: 'req-2',
+        requirementCode: 'REQ-2402',
+        cropName: 'Onion',
+        variety: 'Red Onion',
+        quantity: 8000,
+        unit: 'KG',
+        qualityRequired: 'A',
+        minPrice: 2800,
+        maxPrice: 3200,
+        deliveryLocation: 'Mumbai, Maharashtra',
+        deliveryWindow: 'Within 10 days',
+        deadline: '2026-10-08',
+        status: 'OPEN',
+        createdAt: '2026-09-18T09:00:00.000Z',
+        proposals: [],
+        _count: { matches: 6, proposals: 0 },
+      },
+      {
+        id: 'req-3',
+        requirementCode: 'REQ-2398',
+        cropName: 'Wheat',
+        variety: 'Sharbati Gold',
+        quantity: 12000,
+        unit: 'KG',
+        qualityRequired: 'Premium',
+        minPrice: 3200,
+        maxPrice: 3500,
+        deliveryLocation: 'Nashik, Maharashtra',
+        deliveryWindow: 'Within 14 days',
+        deadline: null,
+        status: 'ACCEPTED',
+        createdAt: '2026-08-28T09:00:00.000Z',
+        proposals: [
+          { id: 'prop-3', status: 'ACCEPTED', supplierCount: 2, coveragePct: 100, totalQuantity: 12000 },
+        ],
+        _count: { matches: 5, proposals: 1 },
+      },
+    ];
+    const crop = urlParams.get('crop');
+    const status = urlParams.get('status');
+    const filtered = requirements.filter(
+      (r) => (!crop || r.cropName.toLowerCase().includes(crop.toLowerCase()))
+        && (!status || status === 'ALL' || r.status === status),
+    );
+    return ok({ requirements: filtered, total: filtered.length });
+  }
+
+  if (cleanPath === '/buyer/procurement' && method === 'GET') {
+    return ok({
+      requirements: [],
+      proposals: [],
+      allocations: [],
+      orders: [],
+      stats: {
+        openRequirements: 1,
+        proposalsAvailable: 1,
+        acceptedRequirements: 1,
+        totalProcured: 12000,
+        multiSupplierOrders: 1,
+        suppliersEngaged: 3,
+        totalSpend: 3480000,
+      },
+    });
   }
 
   return err(`Endpoint not mocked: ${method} ${path}`, 'NOT_FOUND');

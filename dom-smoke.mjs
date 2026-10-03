@@ -31,11 +31,15 @@ async function mount(label, element, route) {
   let root;
   try {
     const { SystemProvider } = await vite.ssrLoadModule('/src/system/SystemContext.tsx');
+    // Pages read useAuth(); without AuthProvider every mount throws
+    // "useAuth must be used within AuthProvider" and reports as a broken screen.
+    const { AuthProvider } = await vite.ssrLoadModule('/src/system/AuthContext.tsx');
     await act(async () => {
       root = createRoot(container);
       root.render(
         React.createElement(SystemProvider, null,
-          React.createElement(MemoryRouter, { initialEntries: [route] }, element))
+          React.createElement(AuthProvider, null,
+            React.createElement(MemoryRouter, { initialEntries: [route] }, element)))
       );
     });
     // let effect-driven loads (http fallback dispatcher, mock latency) settle

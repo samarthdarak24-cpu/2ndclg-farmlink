@@ -16,6 +16,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { authMiddleware, requireRole, type AuthRequest } from '../middleware/auth.js';
+import { listingsWithImages } from '../lib/images.js';
 import { asyncHandler, ok, fail } from '../config/response.js';
 
 export const fpoModuleRouter = Router();
@@ -143,7 +144,7 @@ fpoModuleRouter.get(
       include: { crop: true },
       orderBy: { createdAt: 'desc' },
     });
-    res.json(ok(listings));
+    res.json(ok(listingsWithImages(listings)));
   })
 );
 

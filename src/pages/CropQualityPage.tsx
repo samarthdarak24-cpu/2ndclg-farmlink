@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Shield, Camera, Upload, Eye, Award, CheckCircle, AlertTriangle, RefreshCw, QrCode, Download, BarChart3, Star, TrendingUp, Cpu, Wifi, Check, X, Loader2 } from 'lucide-react';
 import { analyzeQuality, getQualityScans } from '../system/api-client';
+import { cropImage } from '../system/cropImages';
 import { httpQuality } from '../system/http';
 import { DashboardLayout } from '../components/dashboard/DashboardLayout';
 import { Loading } from '../components/ui/Loading';
@@ -143,7 +144,9 @@ export const CropQualityPage: React.FC = () => {
     setScanProgress(0);
     setError('');
     try {
-      const imageUrl = uploadedImage || `https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=600&q=80`;
+      // No photo uploaded? Scan the crop's own registry image (tomato, onion,
+      // wheat …) instead of always sending a tomato picture.
+      const imageUrl = uploadedImage || cropImage(scanForm.crop);
       
       const progressInterval = setInterval(() => {
         setScanProgress(p => Math.min(p + 15, 90));
@@ -489,7 +492,7 @@ export const CropQualityPage: React.FC = () => {
                         <Camera size={16} className="text-brand-deep" /> AI Detection Visualization
                       </h4>
                       <div className="relative rounded-2xl overflow-hidden bg-gray-100 border border-border">
-                        <img src={selectedScan.imageUrl || 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=600&q=80'} alt="Crop" className="w-full h-56 object-cover" />
+                        <img src={selectedScan.imageUrl || cropImage(selectedScan.crop, 900)} alt={selectedScan.crop || 'Crop'} className="w-full h-56 object-cover" />
                         {(selectedScan.detections || []).map((d, i) => (
                           <div key={i} className="absolute border-2 rounded-sm" style={{
                             left: `${d.x}%`, top: `${d.y}%`, width: `${d.w}%`, height: `${d.h}%`,

@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "node dom-smoke.mjs && node dashboard-live.mjs && node checkall-test.mjs",
+    "test": "node seed-verify.mjs && node dom-smoke.mjs && node dashboard-live.mjs && node checkall-test.mjs",
     "test:api": "node contract-audit.mjs && node flow-audit.mjs && node api-coverage.mjs && node e2e-verify.mjs && node flow-tests.mjs && node probe-backend.mjs && node password-reset-check.mjs",
     "test:live": "node orders-ref-check.mjs && node fpo-live-check.mjs && node voice-widget.mjs && node admin-live-check.mjs && node ai-insights-check.mjs && node feature-coverage.mjs",
     "test:all": "npm run test && npm run test:live && npm run test:api",

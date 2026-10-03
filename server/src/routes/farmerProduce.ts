@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { prisma } from '../lib/prisma.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { asyncHandler, ok, fail } from '../config/response.js';
+import { listingWithImages, listingsWithImages } from '../lib/images.js';
 import { z } from 'zod';
 
 const router = Router();
@@ -73,7 +74,7 @@ router.post('/produce', asyncHandler(async (req: any, res) => {
     },
   });
 
-  res.status(201).json(ok(listing, 'Produce created'));
+  res.status(201).json(ok(listingWithImages(listing), 'Produce created'));
 }));
 
 // GET /api/farmer/produce (current farmer's listings)
@@ -84,7 +85,7 @@ router.get('/produce', asyncHandler(async (req: any, res) => {
     include: { crop: true },
     orderBy: { createdAt: 'desc' },
   });
-  res.json(ok(listings));
+  res.json(ok(listingsWithImages(listings)));
 }));
 
 // GET /api/farmer/produce/:id
@@ -94,7 +95,7 @@ router.get('/produce/:id', asyncHandler(async (req: any, res) => {
     include: { crop: true },
   });
   if (!listing) return res.status(404).json(fail('Listing not found', 'NOT_FOUND'));
-  res.json(ok(listing));
+  res.json(ok(listingWithImages(listing)));
 }));
 
 // PUT /api/farmer/produce/:id
@@ -122,7 +123,7 @@ router.put('/produce/:id', asyncHandler(async (req: any, res) => {
     where: { id: req.params.id },
     data,
   });
-  res.json(ok(updated, 'Produce updated'));
+  res.json(ok(listingWithImages(updated), 'Produce updated'));
 }));
 
 // DELETE /api/farmer/produce/:id

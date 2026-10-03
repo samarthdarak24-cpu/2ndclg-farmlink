@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useCallback } from 'react';
+import { cropImage } from '../../system/cropImages';
 import { toast } from './ui';
 import {
   Upload, Camera, CheckCircle, XCircle, AlertTriangle, Award,
@@ -227,7 +228,17 @@ const FpoQuality: React.FC = () => {
                     />
                   </td>
                   <td className="p-4 font-medium text-foreground whitespace-nowrap">{scan.id}</td>
-                  <td className="p-4 whitespace-nowrap text-sm">{scan.crop}</td>
+                  <td className="p-4 whitespace-nowrap text-sm">
+                    <span className="flex items-center gap-2">
+                      <img
+                        src={cropImage(scan.crop, 120)}
+                        alt={scan.crop}
+                        loading="lazy"
+                        className="w-8 h-8 rounded-md object-cover border border-border/70"
+                      />
+                      {scan.crop}
+                    </span>
+                  </td>
                   <td className="p-4 whitespace-nowrap text-sm">{scan.batchNo}</td>
                   <td className="p-4">
                     <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border ${GRADE_CONFIG[scan.grade].bg} ${GRADE_CONFIG[scan.grade].color}`}>

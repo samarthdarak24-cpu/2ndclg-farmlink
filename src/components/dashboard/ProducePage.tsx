@@ -12,6 +12,7 @@ import { db } from '../../system/store';
 import { useSystem } from '../../system/SystemContext';
 import { getActorIds } from '../../system/session';
 import { httpFarmer } from '../../system/http';
+import { imagesFor } from '../../system/cropImages';
 import { syncNow } from '../../system/backend-sync';
 import type { ProduceListing } from '../../system/types';
 import { CheckAllBar, CheckAllCheckbox, CheckAllStatus, Checkbox } from '../selection/CheckboxUI';
@@ -81,7 +82,7 @@ function listingToProduce(l: ProduceListing): Produce {
     CANCELLED: 'NOT_LISTED',
     DRAFT: 'NOT_LISTED',
   };
-  const cropImage = CROP_IMAGES[l.cropName] || '';
+  const cropImage = imagesFor(l)[0] || CROP_IMAGES[l.cropName] || '';
   return {
     id: l.id,
     crop: l.cropName,

@@ -13,7 +13,7 @@
 // ---------------------------------------------------------------------------
 
 import { db, DEMO_USERS } from './store';
-import type { Role, User } from './types';
+import type { Fpo, Role, User } from './types';
 
 const USER_KEYS = ['kn_user', 'kisanexus_user'];
 
@@ -82,22 +82,38 @@ export interface ActorIds {
  * (rather than a hardcoded constant) is what makes the three modules read the
  * same records from different angles.
  */
+function fpoKeyInUse(fpo: Fpo): string {
+  const candidates = [fpo.id, fpo.userId].filter((k): k is string => !!k);
+  const keyed = candidates.find((key) =>
+    db.fpoFarmers.some((m) => m.fpoId === key)
+    || db.inventory.some((i) => i.fpoId === key)
+    || db.produce.some((p) => p.fpoId === key)
+    || db.orders.some((o) => o.sellerType === 'FPO' && o.sellerId === key)
+    || db.aggregationBatches.some((b) => b.fpoId === key)
+  );
+  return keyed ?? (fpo.userId || fpo.id);
+}
+
 export function getActorIds(role?: Exclude<Role, 'ADMIN'>): ActorIds {
   const user = getCurrentUser(role);
   const farmer = db.farmers.find((f) => f.userId === user.id);
   const fpo = db.fpos.find((f) => f.userId === user.id);
 
-  // `fpoId` must be a *user* id, not the row's display id.
+  // Which id an FPO's records are keyed by depends on how the store was
+  // populated, and both ids are in play:
   //
-  // Every FPO-scoped structure keys off users.id: ProduceListing.fpoId,
-  // Order.sellerId for FPO sales, db.fpoFarmers rows written by backend-sync,
-  // and the `fpoId` the FPO module matches on. But backend-sync stores the
-  // FPO's *code* (e.g. "FPO-7wfpl9td") in `db.fpos.id` and keeps the real
-  // user id in `userId`. Returning `fpo.id` therefore matched none of them, so
-  // /fpo/settlements, /fpo/procurement and /fpo/aggregation all filtered their
-  // (correctly loaded) data down to zero rows. Prefer the user id; fall back to
-  // `id` so a purely offline fixture, where the two are the same, still works.
-  const fpoId = fpo ? (fpo.userId || fpo.id) : '';
+  //   * the backend identifies an FPO by users.id, so backend-sync writes that
+  //     into ProduceListing.fpoId, Order.sellerId, db.fpoFarmers, db.inventory
+  //     and db.aggregationBatches;
+  //   * the bundled offline fixture keys the very same structures by the FPO's
+  //     own profile id (`db.fpos.id`, e.g. "FPO01").
+  //
+  // Returning one fixed id emptied whichever half did not match: with live data
+  // the profile id matched nothing (FPO settlements / buyers / procurement /
+  // logistics rendered zero rows), and offline the user id did. So ask the
+  // loaded store which key it actually uses and return that, defaulting to the
+  // user id because that is the identity the API understands.
+  const fpoId = fpo ? fpoKeyInUse(fpo) : '';
 
   return {
     userId: user.id,

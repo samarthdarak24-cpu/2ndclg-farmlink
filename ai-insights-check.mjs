@@ -56,6 +56,7 @@ await store.whenReady;
 const sync = await vite.ssrLoadModule('/src/system/backend-sync.ts');
 const dash = await vite.ssrLoadModule('/src/pages/DashboardPages.tsx');
 const { SystemProvider } = await vite.ssrLoadModule('/src/system/SystemContext.tsx');
+const { AuthProvider } = await vite.ssrLoadModule('/src/system/AuthContext.tsx');
 
 const host = document.getElementById('root');
 
@@ -77,7 +78,8 @@ async function mountAndRead(Component, route) {
       root = createRoot(container);
       root.render(
         React.createElement(SystemProvider, null,
-          React.createElement(MemoryRouter, { initialEntries: [route] }, React.createElement(Component)))
+          React.createElement(AuthProvider, null,
+            React.createElement(MemoryRouter, { initialEntries: [route] }, React.createElement(Component))))
       );
     });
     for (let i = 0; i < 14; i += 1) {

@@ -8,6 +8,7 @@ import type {
   GovernmentScheme, MarketPrice, Message, EscrowTransaction, EscrowStatus,
   EscrowAuditLog, BlockchainRecord, BlockEntityType, Requirement,
 } from './types';
+import { photoUrl as registryPhoto } from './cropImages';
 
 // ============================================================================
 // REAL persistent database (IndexedDB via Dexie) backing the application.
@@ -301,15 +302,15 @@ const BUYERS = [
 
 interface CropMeta { name: string; category: string; variety: string; color: string; size: string; img: string; }
 const CROP_META: Record<string, CropMeta> = {
-  C01: { name: 'Tomato', category: 'Vegetables', variety: 'Hybrid Roma', color: 'Deep Red', size: 'Medium-Large', img: 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=600&q=80' },
-  C02: { name: 'Onion', category: 'Vegetables', variety: 'Nashik Red', color: 'Red', size: '50-70mm', img: 'https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?auto=format&fit=crop&w=600&q=80' },
-  C03: { name: 'Wheat', category: 'Grains', variety: 'Sharbati', color: 'Golden', size: 'Uniform', img: 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=600&q=80' },
-  C04: { name: 'Pomegranate', category: 'Cash Crops', variety: 'Bhagwa', color: 'Deep Red', size: 'Large (250g+)', img: 'https://images.unsplash.com/photo-1615485290382-441e4d049cb5?auto=format&fit=crop&w=600&q=80' },
-  C05: { name: 'Potato', category: 'Vegetables', variety: 'Kufri Jyoti', color: 'Light Brown', size: '40-60mm', img: 'https://images.unsplash.com/photo-1518977676601-b53f82aba655?auto=format&fit=crop&w=600&q=80' },
-  C06: { name: 'Soybean', category: 'Grains', variety: 'JS-9304', color: 'Yellow', size: 'Uniform', img: 'https://images.unsplash.com/photo-1599940824399-b87987ceb72a?auto=format&fit=crop&w=600&q=80' },
-  C07: { name: 'Cotton', category: 'Cash Crops', variety: 'Bt Cotton', color: 'White', size: 'Long staple', img: 'https://images.unsplash.com/photo-1606041008023-472dfb5e530f?auto=format&fit=crop&w=600&q=80' },
-  C08: { name: 'Grapes', category: 'Cash Crops', variety: 'Thompson Seedless', color: 'Pale Green', size: '16mm+', img: 'https://images.unsplash.com/photo-1600271886742-f049cd451bba?auto=format&fit=crop&w=600&q=80' },
-  C09: { name: 'Banana', category: 'Cash Crops', variety: 'Grand Naine', color: 'Yellow-Green', size: '7-8 inch', img: 'https://images.unsplash.com/photo-1574226516831-e1dff420e562?auto=format&fit=crop&w=600&q=80' },
+  C01: { name: 'Tomato', category: 'Vegetables', variety: 'Hybrid Roma', color: 'Deep Red', size: 'Medium-Large', img: registryPhoto('photo-1592924357228-91a4daadcfea') },
+  C02: { name: 'Onion', category: 'Vegetables', variety: 'Nashik Red', color: 'Red', size: '50-70mm', img: registryPhoto('photo-1618512496248-a07fe83aa8cb') },
+  C03: { name: 'Wheat', category: 'Grains', variety: 'Sharbati', color: 'Golden', size: 'Uniform', img: registryPhoto('photo-1574323347407-f5e1ad6d020b') },
+  C04: { name: 'Pomegranate', category: 'Cash Crops', variety: 'Bhagwa', color: 'Deep Red', size: 'Large (250g+)', img: registryPhoto('photo-1615485290382-441e4d049cb5') },
+  C05: { name: 'Potato', category: 'Vegetables', variety: 'Kufri Jyoti', color: 'Light Brown', size: '40-60mm', img: registryPhoto('photo-1518977676601-b53f82aba655') },
+  C06: { name: 'Soybean', category: 'Grains', variety: 'JS-9304', color: 'Yellow', size: 'Uniform', img: registryPhoto('photo-1599940824399-b87987ceb72a') },
+  C07: { name: 'Cotton', category: 'Cash Crops', variety: 'Bt Cotton', color: 'White', size: 'Long staple', img: registryPhoto('photo-1606041008023-472dfb5e530f') },
+  C08: { name: 'Grapes', category: 'Cash Crops', variety: 'Thompson Seedless', color: 'Pale Green', size: '16mm+', img: registryPhoto('photo-1600271886742-f049cd451bba') },
+  C09: { name: 'Banana', category: 'Cash Crops', variety: 'Grand Naine', color: 'Yellow-Green', size: '7-8 inch', img: registryPhoto('photo-1574226516831-e1dff420e562') },
 };
 
 // Produce lots. `seller` is a farmer id (F1xx) or an FPO id (FPO0x).

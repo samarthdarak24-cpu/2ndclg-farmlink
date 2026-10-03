@@ -68,16 +68,34 @@ async function settle(rounds = 5) {
   }
 }
 
+/**
+ * Wait until `predicate` holds, flushing React between polls.
+ *
+ * Bulk actions that loop over the network (one cancel per picked row) finish
+ * long after the click's own microtasks, so a fixed settle window either flakes
+ * or has to be so long that every other assertion pays for it.
+ */
+async function waitFor(predicate, label = 'condition', timeoutMs = 4000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await settle(1);
+  }
+  return predicate();
+}
+
 async function mount(element, route) {
   const container = document.createElement('div');
   host.appendChild(container);
   let root;
   const { SystemProvider } = await vite.ssrLoadModule('/src/system/SystemContext.tsx');
+  const { AuthProvider } = await vite.ssrLoadModule('/src/system/AuthContext.tsx');
   await act(async () => {
     root = createRoot(container);
     root.render(
       React.createElement(SystemProvider, null,
-        React.createElement(MemoryRouter, { initialEntries: [route] }, element)),
+        React.createElement(AuthProvider, null,
+          React.createElement(MemoryRouter, { initialEntries: [route] }, element))),
     );
   });
   await settle();
@@ -97,6 +115,27 @@ const stateOf = (container, testId) => {
   const input = container.querySelector(`[data-testid="${testId}"] input[type="checkbox"]`);
   return input ? { checked: input.checked, indeterminate: input.indeterminate } : null;
 };
+
+// ---------------------------------------------------------------------------
+// CheckAllPanel readouts.
+//
+// The panel publishes its machine-readable values as data attributes on the
+// status block (see CheckAllStatus in src/components/selection/CheckboxUI.tsx):
+// data-state, data-selected-count, data-selected-ids, data-selected-extra,
+// data-visible-count, data-total-count, data-percent. The visible spans carry
+// the same numbers as prose ("N selected", "All selected"). Reading the
+// attributes keeps these assertions about real behaviour rather than about
+// label wording.
+// ---------------------------------------------------------------------------
+const statusOf = (container, prefix = 'check-all-panel') => q(container, `${prefix}-status`);
+const panelSelection = (container, prefix = 'check-all-panel') =>
+  Number(statusOf(container, prefix)?.getAttribute('data-selected-count') ?? NaN);
+const panelState = (container, prefix = 'check-all-panel') =>
+  statusOf(container, prefix)?.getAttribute('data-state') ?? '';
+const panelPercent = (container, prefix = 'check-all-panel') =>
+  statusOf(container, prefix)?.getAttribute('data-percent') ?? '';
+const panelIds = (container, prefix = 'check-all-panel') =>
+  (statusOf(container, prefix)?.getAttribute('data-selected-ids') ?? '').split(',').filter(Boolean);
 
 try {
   await (await vite.ssrLoadModule('/src/system/store.ts')).whenReady;
@@ -186,10 +225,10 @@ try {
   check('status readout says "All selected"',
     (q(inv.container, 'check-all-panel-state')?.textContent || '') === 'All selected');
   check('selected count equals row count',
-    (q(inv.container, 'check-all-panel-selected-count')?.textContent || '') === `selection=${invRows.length}`,
-    q(inv.container, 'check-all-panel-selected-count')?.textContent || '');
+    panelSelection(inv.container) === invRows.length,
+    String(panelSelection(inv.container)));
   check('tri-state readout reports "all"',
-    (q(inv.container, 'check-all-panel-tri-state')?.textContent || '') === 'state=all');
+    panelState(inv.container) === 'all');
   check('bulk bar appears with a count',
     /^\d+ batches selected$/.test((q(inv.container, 'check-all-panel-count')?.textContent || '').trim()),
     q(inv.container, 'check-all-panel-count')?.textContent || '');
@@ -207,11 +246,11 @@ try {
   check('status readout says "Partial selection"',
     (q(inv.container, 'check-all-panel-state')?.textContent || '') === 'Partial selection');
   check('selected count drops by one',
-    (q(inv.container, 'check-all-panel-selected-count')?.textContent || '') === `selection=${invRows.length - 1}`,
-    q(inv.container, 'check-all-panel-selected-count')?.textContent || '');
+    panelSelection(inv.container) === invRows.length - 1,
+    String(panelSelection(inv.container)));
   check('percent is no longer 100',
-    (q(inv.container, 'check-all-panel-percent')?.textContent || '') !== '100%',
-    q(inv.container, 'check-all-panel-percent')?.textContent || '');
+    panelPercent(inv.container) !== '100',
+    panelPercent(inv.container));
 
   // Clicking the header from a partial state completes the page again.
   await click(inv.container.querySelector('[data-testid="check-all-panel-select-all"] input'));
@@ -225,7 +264,7 @@ try {
   await click(q(inv.container, 'check-all-panel-clear'));
   await settle();
   check('"Clear selection" empties the selection',
-    (q(inv.container, 'check-all-panel-selected-count')?.textContent || '') === 'selection=0'
+    panelSelection(inv.container) === 0
     && all(inv.container, 'check-all-panel-row').every((r) => r.getAttribute('data-checked') === 'false'));
 
   // Search must narrow select-all scope, not bypass it.
@@ -255,7 +294,7 @@ try {
   await settle();
   await click(inv.container.querySelector('[data-testid="check-all-panel-select-all"] input'));
   await settle();
-  const scopedCount = Number((q(inv.container, 'check-all-panel-selected-count')?.textContent || '').replace('selection=', ''));
+  const scopedCount = panelSelection(inv.container);
   check('select-all after filtering covers only the filtered rows',
     scopedCount === afterSearchRows,
     `selected=${scopedCount} visible=${afterSearchRows}`);
@@ -272,8 +311,8 @@ try {
   await click(q(inv.container, 'bulk-reserve'));
   await settle();
   check('running a bulk action clears the selection',
-    (q(inv.container, 'check-all-panel-selected-count')?.textContent || '') === 'selection=0',
-    q(inv.container, 'check-all-panel-selected-count')?.textContent || '');
+    panelSelection(inv.container) === 0,
+    String(panelSelection(inv.container)));
   // The rows themselves must clear too, not just the parent's counter. The bug
   // was that the panel kept its own state and re-reported the old ids, so the
   // selection came straight back on the next render.
@@ -308,7 +347,7 @@ try {
   await click(q(inv.container, 'check-all-panel-row-check-' + hiddenPickId));
   await settle();
   const pickedOutsideFilter = Number(
-    (q(inv.container, 'check-all-panel-selected-count')?.textContent || '').replace('selection=', ''),
+    panelSelection(inv.container),
   );
   check('a single row can be picked before filtering', pickedOutsideFilter === 1,
     `selection=${pickedOutsideFilter} id=${hiddenPickId}`);
@@ -322,13 +361,13 @@ try {
     `pick=${hiddenPickId} visible=${filteredIds.join(',')}`);
   check('filtering hides some rows but keeps the earlier pick',
     filteredRows < invRows.length && filteredRows > 0
-    && (q(inv.container, 'check-all-panel-selected-count')?.textContent || '') !== 'selection=0',
+    && panelSelection(inv.container) !== 0,
     `visible=${filteredRows} picked=${q(inv.container, 'check-all-panel-selected-count')?.textContent}`);
 
   await click(q(inv.container, 'check-all-panel-quick-all'));
   await settle();
   const afterQuickAll = Number(
-    (q(inv.container, 'check-all-panel-selected-count')?.textContent || '').replace('selection=', ''),
+    panelSelection(inv.container),
   );
   check('"All on this page" is additive and does not drop filtered-out picks',
     afterQuickAll === filteredRows + 1,
@@ -337,7 +376,7 @@ try {
   // The subtle one: the count can be right while the *id list* is wrong. The
   // ids feed every bulk action, so a hidden pick missing from here means the
   // action silently targets the wrong rows.
-  const idsText = q(inv.container, 'check-all-panel-ids')?.textContent || '';
+  const idsText = panelIds(inv.container).join(',');
   check('the reported id list still contains the hidden pick',
     pickIsHidden ? idsText.includes(hiddenPickId) : true,
     `hiddenPick=${hiddenPickId} ids=${idsText}`);
@@ -349,7 +388,7 @@ try {
   await click(q(inv.container, 'check-all-panel-quick-none'));
   await settle();
   const afterQuickNone = Number(
-    (q(inv.container, 'check-all-panel-selected-count')?.textContent || '').replace('selection=', ''),
+    panelSelection(inv.container),
   );
   check('"None" clears only the visible page and reports the rest as hidden',
     afterQuickNone === 1,
@@ -385,7 +424,7 @@ try {
   await click(q(farmers.container, 'bulk-message'));
   await settle();
   check('farmer bulk action clears the selection',
-    (q(farmers.container, 'check-all-panel-selected-count')?.textContent || '') === 'selection=0');
+    panelSelection(farmers.container) === 0);
   await farmers.unmount();
 
   // =========================================================================
@@ -413,7 +452,7 @@ try {
   check('orders readout says "All selected"',
     (q(buyer.container, 'orders-check-all-state')?.textContent || '') === 'All selected');
   check('orders tri-state readout reports "all"',
-    (q(buyer.container, 'orders-check-all-tri-state')?.textContent || '') === 'state=all');
+    panelState(buyer.container, 'orders-check-all') === 'all');
   check('orders bulk bar shows the count',
     /^\d+ orders selected$/.test((q(buyer.container, 'orders-check-all-count')?.textContent || '').trim()),
     q(buyer.container, 'orders-check-all-count')?.textContent || '');
@@ -480,8 +519,8 @@ try {
   check('buyer payments readout says "All selected"',
     (q(pay.container, 'buyer-payments-check-all-state')?.textContent || '') === 'All selected');
   check('buyer payments counter matches the row count',
-    (q(pay.container, 'buyer-payments-check-all-selected-count')?.textContent || '') === `selection=${payRows.length}`,
-    q(pay.container, 'buyer-payments-check-all-selected-count')?.textContent || '');
+    panelSelection(pay.container, 'buyer-payments-check-all') === payRows.length,
+    String(panelSelection(pay.container, 'buyer-payments-check-all')));
 
   // Header must go indeterminate when a single row is unchecked.
   const firstPayId = payRows[0].getAttribute('data-row-id');
@@ -500,9 +539,9 @@ try {
   await click(q(pay.container, 'buyer-payments-bulk-export'));
   await settle();
   check('buyer payments bulk action clears the selection',
-    (q(pay.container, 'buyer-payments-check-all-selected-count')?.textContent || '') === 'selection=0'
+    panelSelection(pay.container, 'buyer-payments-check-all') === 0
     && all(pay.container, 'buyer-payment-row').every((r) => r.getAttribute('data-checked') === 'false'),
-    q(pay.container, 'buyer-payments-check-all-selected-count')?.textContent || '');
+    String(panelSelection(pay.container, 'buyer-payments-check-all')));
   await pay.unmount();
 
   // =========================================================================
@@ -522,7 +561,7 @@ try {
   check('FPO payments readout says "All selected"',
     (q(fpay.container, 'fpo-payments-check-all-state')?.textContent || '') === 'All selected');
   check('FPO payments tri-state readout reports "all"',
-    (q(fpay.container, 'fpo-payments-check-all-tri-state')?.textContent || '') === 'state=all');
+    panelState(fpay.container, 'fpo-payments-check-all') === 'all');
 
   const firstFpayId = fpayRows[0].getAttribute('data-row-id');
   await setChecked(fpay.container, `fpo-payment-check-${firstFpayId}`, false);
@@ -539,8 +578,8 @@ try {
     await click(payTab);
     await settle();
     check('FPO payments tab switch keeps the ledger selection',
-      (q(fpay.container, 'fpo-payments-check-all-selected-count')?.textContent || '') !== 'selection=0',
-      q(fpay.container, 'fpo-payments-check-all-selected-count')?.textContent || '');
+      panelSelection(fpay.container, 'fpo-payments-check-all') !== 0,
+      String(panelSelection(fpay.container, 'fpo-payments-check-all')));
     check('out-of-view FPO picks are reported as hidden',
       !q(fpay.container, 'fpo-payments-check-all-hidden')
       || /outside the current filter/.test(q(fpay.container, 'fpo-payments-check-all-hidden').textContent || ''),
@@ -553,8 +592,8 @@ try {
   await click(q(fpay.container, 'fpo-payments-bulk-reconcile'));
   await settle();
   check('FPO payments bulk action clears the selection',
-    (q(fpay.container, 'fpo-payments-check-all-selected-count')?.textContent || '') === 'selection=0',
-    q(fpay.container, 'fpo-payments-check-all-selected-count')?.textContent || '');
+    panelSelection(fpay.container, 'fpo-payments-check-all') === 0,
+    String(panelSelection(fpay.container, 'fpo-payments-check-all')));
   await fpay.unmount();
 
   // =========================================================================
@@ -576,10 +615,10 @@ try {
   check('quality readout says "All selected"',
     (q(qual.container, 'fpo-quality-check-all-state')?.textContent || '') === 'All selected');
   check('quality tri-state readout reports "all"',
-    (q(qual.container, 'fpo-quality-check-all-tri-state')?.textContent || '') === 'state=all');
+    panelState(qual.container, 'fpo-quality-check-all') === 'all');
   check('quality counter matches the scan count',
-    (q(qual.container, 'fpo-quality-check-all-selected-count')?.textContent || '') === `selection=${qRows.length}`,
-    q(qual.container, 'fpo-quality-check-all-selected-count')?.textContent || '');
+    panelSelection(qual.container, 'fpo-quality-check-all') === qRows.length,
+    String(panelSelection(qual.container, 'fpo-quality-check-all')));
 
   const firstScanId = qRows[0].getAttribute('data-row-id');
   await setChecked(qual.container, `fpo-quality-check-${firstScanId}`, false);
@@ -594,9 +633,9 @@ try {
   await click(q(qual.container, 'fpo-quality-bulk-export'));
   await settle();
   check('quality bulk action clears the selection',
-    (q(qual.container, 'fpo-quality-check-all-selected-count')?.textContent || '') === 'selection=0'
+    panelSelection(qual.container, 'fpo-quality-check-all') === 0
     && all(qual.container, 'fpo-quality-row').every((r) => r.getAttribute('data-checked') === 'false'),
-    q(qual.container, 'fpo-quality-check-all-selected-count')?.textContent || '');
+    String(panelSelection(qual.container, 'fpo-quality-check-all')));
   await qual.unmount();
 
   // =========================================================================
@@ -618,8 +657,8 @@ try {
   check('suppliers readout says "All selected"',
     (q(sup.container, 'suppliers-check-all-state')?.textContent || '') === 'All selected');
   check('suppliers counter matches the card count',
-    (q(sup.container, 'suppliers-check-all-selected-count')?.textContent || '') === `selection=${supCards.length}`,
-    q(sup.container, 'suppliers-check-all-selected-count')?.textContent || '');
+    panelSelection(sup.container, 'suppliers-check-all') === supCards.length,
+    String(panelSelection(sup.container, 'suppliers-check-all')));
 
   const firstSupId = supCards[0].getAttribute('data-row-id');
   await setChecked(sup.container, `supplier-check-${firstSupId}`, false);
@@ -634,46 +673,49 @@ try {
   await click(q(sup.container, 'suppliers-bulk-favorite'));
   await settle();
   check('suppliers bulk action clears the selection',
-    (q(sup.container, 'suppliers-check-all-selected-count')?.textContent || '') === 'selection=0'
+    panelSelection(sup.container, 'suppliers-check-all') === 0
     && all(sup.container, 'supplier-card').every((r) => r.getAttribute('data-checked') === 'false'),
-    q(sup.container, 'suppliers-check-all-selected-count')?.textContent || '');
+    String(panelSelection(sup.container, 'suppliers-check-all')));
   await sup.unmount();
 
   // =========================================================================
   section('LAYER 2 — buyer requirements screen (RFQ list)');
   // =========================================================================
   const req = await mount(React.createElement(dash.BuyerPages.Requirements), '/buyer/requirements');
-  const reqRows = all(req.container, 'requirement-row');
+  const reqRows = all(req.container, 'requirements-check-all-row');
   check('requirements screen renders selectable rows', reqRows.length > 0, `rows=${reqRows.length}`);
   check('requirements header starts unchecked',
-    stateOf(req.container, 'requirements-check-all')?.checked === false);
+    stateOf(req.container, 'requirements-check-all-select-all')?.checked === false);
   check('requirements readout starts at "None selected"',
     (q(req.container, 'requirements-check-all-state')?.textContent || '') === 'None selected');
 
-  await click(req.container.querySelector('[data-testid="requirements-check-all"] input'));
+  await click(req.container.querySelector('[data-testid="requirements-check-all-select-all"] input'));
   await settle();
   check('one click selects every requirement',
-    all(req.container, 'requirement-row').every((r) => r.getAttribute('data-checked') === 'true'),
-    `checked=${all(req.container, 'requirement-row').filter((r) => r.getAttribute('data-checked') === 'true').length}/${reqRows.length}`);
+    all(req.container, 'requirements-check-all-row').every((r) => r.getAttribute('data-checked') === 'true'),
+    `checked=${all(req.container, 'requirements-check-all-row').filter((r) => r.getAttribute('data-checked') === 'true').length}/${reqRows.length}`);
   check('requirements readout says "All selected"',
     (q(req.container, 'requirements-check-all-state')?.textContent || '') === 'All selected');
   check('requirements tri-state readout reports "all"',
-    (q(req.container, 'requirements-check-all-tri-state')?.textContent || '') === 'state=all');
+    panelState(req.container, 'requirements-check-all') === 'all');
 
   const firstReqId = reqRows[0].getAttribute('data-row-id');
-  await setChecked(req.container, `requirement-check-${firstReqId}`, false);
+  await setChecked(req.container, `requirements-check-all-row-check-${firstReqId}`, false);
   await settle();
   check('unchecking one requirement makes the header indeterminate',
-    stateOf(req.container, 'requirements-check-all')?.indeterminate === true);
+    stateOf(req.container, 'requirements-check-all-select-all')?.indeterminate === true);
 
-  await click(req.container.querySelector('[data-testid="requirements-check-all"] input'));
+  await click(req.container.querySelector('[data-testid="requirements-check-all-select-all"] input'));
   await settle();
   await click(q(req.container, 'requirements-bulk-close'));
-  await settle();
+  await waitFor(
+    () => panelSelection(req.container, 'requirements-check-all') === 0,
+    'requirements selection cleared',
+  );
   check('requirements bulk action clears the selection',
-    (q(req.container, 'requirements-check-all-selected-count')?.textContent || '') === 'selection=0'
-    && all(req.container, 'requirement-row').every((r) => r.getAttribute('data-checked') === 'false'),
-    q(req.container, 'requirements-check-all-selected-count')?.textContent || '');
+    panelSelection(req.container, 'requirements-check-all') === 0
+    && all(req.container, 'requirements-check-all-row').every((r) => r.getAttribute('data-checked') === 'false'),
+    String(panelSelection(req.container, 'requirements-check-all')));
   await req.unmount();
 
   // =========================================================================
@@ -699,8 +741,8 @@ try {
     all(fpoMkt.container, 'marketplace-card').every((r) => r.getAttribute('data-checked') === 'true'),
     `checked=${all(fpoMkt.container, 'marketplace-card').filter((r) => r.getAttribute('data-checked') === 'true').length}/${fpoCards.length}`);
   check('FPO marketplace counter matches the card count',
-    (q(fpoMkt.container, 'marketplace-check-all-selected-count')?.textContent || '') === `selection=${fpoCards.length}`,
-    q(fpoMkt.container, 'marketplace-check-all-selected-count')?.textContent || '');
+    panelSelection(fpoMkt.container, 'marketplace-check-all') === fpoCards.length,
+    String(panelSelection(fpoMkt.container, 'marketplace-check-all')));
 
   const fpoFirstId = fpoCards[0].getAttribute('data-row-id');
   await setChecked(fpoMkt.container, `marketplace-check-${fpoFirstId}`, false);
@@ -713,17 +755,17 @@ try {
   // The compare list must stay independent of the check-all selection.
   check('FPO compare control and check-all coexist',
     !fpoMkt.container.textContent?.includes('Comparing')
-    && (q(fpoMkt.container, 'marketplace-check-all-selected-count')?.textContent || '') === `selection=${fpoCards.length - 1}`,
-    q(fpoMkt.container, 'marketplace-check-all-selected-count')?.textContent || '');
+    && panelSelection(fpoMkt.container, 'marketplace-check-all') === fpoCards.length - 1,
+    String(panelSelection(fpoMkt.container, 'marketplace-check-all')));
 
   await click(fpoMkt.container.querySelector('[data-testid="marketplace-check-all"] input'));
   await settle();
   await click(q(fpoMkt.container, 'marketplace-bulk-quote'));
   await settle();
   check('FPO marketplace bulk action clears the selection',
-    (q(fpoMkt.container, 'marketplace-check-all-selected-count')?.textContent || '') === 'selection=0'
+    panelSelection(fpoMkt.container, 'marketplace-check-all') === 0
     && all(fpoMkt.container, 'marketplace-card').every((r) => r.getAttribute('data-checked') === 'false'),
-    q(fpoMkt.container, 'marketplace-check-all-selected-count')?.textContent || '');
+    String(panelSelection(fpoMkt.container, 'marketplace-check-all')));
   await fpoMkt.unmount();
 
   // --- Buyer marketplace (produce listings) ---------------------------------
@@ -754,10 +796,10 @@ try {
   check('produce readout says "All selected"',
     (q(prod.container, 'produce-check-all-state')?.textContent || '') === 'All selected');
   check('produce tri-state readout reports "all"',
-    (q(prod.container, 'produce-check-all-tri-state')?.textContent || '') === 'state=all');
+    panelState(prod.container, 'produce-check-all') === 'all');
   check('produce counter matches the card count',
-    (q(prod.container, 'produce-check-all-selected-count')?.textContent || '') === `selection=${prodCards.length}`,
-    q(prod.container, 'produce-check-all-selected-count')?.textContent || '');
+    panelSelection(prod.container, 'produce-check-all') === prodCards.length,
+    String(panelSelection(prod.container, 'produce-check-all')));
 
   const prodFirstId = prodCards[0].getAttribute('data-row-id');
   await setChecked(prod.container, `produce-check-${prodFirstId}`, false);
@@ -780,18 +822,18 @@ try {
     });
     await settle();
     const narrowed = all(prod.container, 'produce-card').length;
-    const stillSelected = q(prod.container, 'produce-check-all-selected-count')?.textContent || '';
+    const stillSelected = panelSelection(prod.container, 'produce-check-all');
     check('produce picks survive a narrowing search',
-      stillSelected === `selection=${prodCards.length}`,
+      stillSelected === prodCards.length,
       `after search: cards=${narrowed} ${stillSelected}`);
   }
 
   await click(q(prod.container, 'produce-bulk-list'));
   await settle();
   check('produce bulk action clears the selection',
-    (q(prod.container, 'produce-check-all-selected-count')?.textContent || '') === 'selection=0'
+    panelSelection(prod.container, 'produce-check-all') === 0
     && all(prod.container, 'produce-card').every((r) => r.getAttribute('data-checked') === 'false'),
-    q(prod.container, 'produce-check-all-selected-count')?.textContent || '');
+    String(panelSelection(prod.container, 'produce-check-all')));
   await prod.unmount();
 
   // =========================================================================
@@ -813,8 +855,8 @@ try {
   check('buyer quality readout says "All selected"',
     (q(bq.container, 'buyer-quality-check-all-state')?.textContent || '') === 'All selected');
   check('buyer quality counter matches the certificate count',
-    (q(bq.container, 'buyer-quality-check-all-selected-count')?.textContent || '') === `selection=${bqRows.length}`,
-    q(bq.container, 'buyer-quality-check-all-selected-count')?.textContent || '');
+    panelSelection(bq.container, 'buyer-quality-check-all') === bqRows.length,
+    String(panelSelection(bq.container, 'buyer-quality-check-all')));
 
   const firstBqId = bqRows[0].getAttribute('data-row-id');
   await setChecked(bq.container, `buyer-quality-check-${firstBqId}`, false);
@@ -829,9 +871,9 @@ try {
   await click(q(bq.container, 'buyer-quality-bulk-approve'));
   await settle();
   check('buyer quality bulk approve clears the selection',
-    (q(bq.container, 'buyer-quality-check-all-selected-count')?.textContent || '') === 'selection=0'
+    panelSelection(bq.container, 'buyer-quality-check-all') === 0
     && all(bq.container, 'buyer-quality-row').every((r) => r.getAttribute('data-checked') === 'false'),
-    q(bq.container, 'buyer-quality-check-all-selected-count')?.textContent || '');
+    String(panelSelection(bq.container, 'buyer-quality-check-all')));
   await bq.unmount();
 
   // =========================================================================
@@ -853,10 +895,10 @@ try {
   check('transactions readout says "All selected"',
     (q(tx.container, 'transactions-check-all-state')?.textContent || '') === 'All selected');
   check('transactions tri-state readout reports "all"',
-    (q(tx.container, 'transactions-check-all-tri-state')?.textContent || '') === 'state=all');
+    panelState(tx.container, 'transactions-check-all') === 'all');
   check('transactions counter matches the row count',
-    (q(tx.container, 'transactions-check-all-selected-count')?.textContent || '') === `selection=${txRows.length}`,
-    q(tx.container, 'transactions-check-all-selected-count')?.textContent || '');
+    panelSelection(tx.container, 'transactions-check-all') === txRows.length,
+    String(panelSelection(tx.container, 'transactions-check-all')));
   check('transactions table header mirrors the selection',
     stateOf(tx.container, 'transactions-head-checkbox')?.checked === true);
 
@@ -877,9 +919,9 @@ try {
   await click(q(tx.container, 'transactions-bulk-statement'));
   await settle();
   check('transactions bulk action clears the selection',
-    (q(tx.container, 'transactions-check-all-selected-count')?.textContent || '') === 'selection=0'
+    panelSelection(tx.container, 'transactions-check-all') === 0
     && all(tx.container, 'transaction-row').every((r) => r.getAttribute('data-checked') === 'false'),
-    q(tx.container, 'transactions-check-all-selected-count')?.textContent || '');
+    String(panelSelection(tx.container, 'transactions-check-all')));
   await tx.unmount();
 
   // =========================================================================
@@ -901,10 +943,10 @@ try {
   check('deliveries readout says "All selected"',
     (q(log.container, 'deliveries-check-all-state')?.textContent || '') === 'All selected');
   check('deliveries tri-state readout reports "all"',
-    (q(log.container, 'deliveries-check-all-tri-state')?.textContent || '') === 'state=all');
+    panelState(log.container, 'deliveries-check-all') === 'all');
   check('deliveries counter matches the row count',
-    (q(log.container, 'deliveries-check-all-selected-count')?.textContent || '') === `selection=${delRows.length}`,
-    q(log.container, 'deliveries-check-all-selected-count')?.textContent || '');
+    panelSelection(log.container, 'deliveries-check-all') === delRows.length,
+    String(panelSelection(log.container, 'deliveries-check-all')));
   check('deliveries table header mirrors the selection',
     stateOf(log.container, 'deliveries-head-checkbox')?.checked === true);
 
@@ -917,13 +959,13 @@ try {
     (q(log.container, 'deliveries-check-all-state')?.textContent || '') === 'Partial selection');
 
   // The history status filter must not silently discard the picks.
-  const delBefore = q(log.container, 'deliveries-check-all-selected-count')?.textContent || '';
+  const delBefore = String(panelSelection(log.container, 'deliveries-check-all'));
   const deliveredBtn = [...log.container.querySelectorAll('button')]
     .find((b) => (b.textContent || '').trim() === 'Delivered');
   if (deliveredBtn) {
     await click(deliveredBtn);
     await settle();
-    const delAfter = q(log.container, 'deliveries-check-all-selected-count')?.textContent || '';
+    const delAfter = String(panelSelection(log.container, 'deliveries-check-all'));
     const delVisible = all(log.container, 'delivery-row').length;
     check('deliveries picks survive a status filter change',
       delAfter === delBefore,
@@ -937,9 +979,9 @@ try {
   await click(q(log.container, 'deliveries-bulk-export'));
   await settle();
   check('deliveries bulk action clears the selection',
-    (q(log.container, 'deliveries-check-all-selected-count')?.textContent || '') === 'selection=0'
+    panelSelection(log.container, 'deliveries-check-all') === 0
     && all(log.container, 'delivery-row').every((r) => r.getAttribute('data-checked') === 'false'),
-    q(log.container, 'deliveries-check-all-selected-count')?.textContent || '');
+    String(panelSelection(log.container, 'deliveries-check-all')));
   await log.unmount();
 
   // =========================================================================
@@ -976,14 +1018,14 @@ try {
     check(`${label}: readout says "All selected"`,
       (q(m.container, `${prefix}-check-all-state`)?.textContent || '') === 'All selected');
     check(`${label}: tri-state readout reports "all"`,
-      (q(m.container, `${prefix}-check-all-tri-state`)?.textContent || '') === 'state=all');
+      panelState(m.container, `${prefix}-check-all`) === 'all');
     check(`${label}: counter matches the row count`,
-      (q(m.container, `${prefix}-check-all-selected-count`)?.textContent || '') === `selection=${afterRows.length}`,
-      q(m.container, `${prefix}-check-all-selected-count`)?.textContent || '');
+      panelSelection(m.container, `${prefix}-check-all`) === afterRows.length,
+      String(panelSelection(m.container, `${prefix}-check-all`)));
     check(`${label}: header checkbox mirrors the selection`,
       stateOf(m.container, `${prefix}-head-checkbox`)?.checked === true);
     check(`${label}: the selected ids are listed for verification`,
-      (q(m.container, `${prefix}-check-all-ids`)?.textContent || '').trim().length > 0);
+      panelIds(m.container, `${prefix}-check-all`).length > 0);
 
     // Uncheck one row: the header must go indeterminate, never "all".
     const firstId = afterRows[0].getAttribute('data-row-id');
@@ -994,19 +1036,19 @@ try {
     check(`${label}: readout says "Partial selection"`,
       (q(m.container, `${prefix}-check-all-state`)?.textContent || '') === 'Partial selection');
     check(`${label}: counter drops by one`,
-      (q(m.container, `${prefix}-check-all-selected-count`)?.textContent || '') === `selection=${afterRows.length - 1}`,
-      q(m.container, `${prefix}-check-all-selected-count`)?.textContent || '');
+      panelSelection(m.container, `${prefix}-check-all`) === afterRows.length - 1,
+      String(panelSelection(m.container, `${prefix}-check-all`)));
 
-    const before = q(m.container, `${prefix}-check-all-selected-count`)?.textContent || '';
+    const before = String(panelSelection(m.container, `${prefix}-check-all`));
 
     await click(m.container.querySelector(`[data-testid="${prefix}-check-all"] input`));
     await settle();
     await click(q(m.container, `${prefix}-check-all-clear`));
     await settle();
     check(`${label}: clearing the selection empties it`,
-      (q(m.container, `${prefix}-check-all-selected-count`)?.textContent || '') === 'selection=0'
+      panelSelection(m.container, `${prefix}-check-all`) === 0
       && all(m.container, `${prefix}-row`).every((r) => r.getAttribute('data-checked') === 'false'),
-      `${before} -> ${q(m.container, `${prefix}-check-all-selected-count`)?.textContent || ''}`);
+      `${before} -> ${String(panelSelection(m.container, `${prefix}-check-all`))}`);
 
     if (opts.bulkTestId) {
       await click(m.container.querySelector(`[data-testid="${prefix}-check-all"] input`));
@@ -1018,9 +1060,9 @@ try {
         notice.length > 0, notice.slice(0, 80));
       if (opts.clearsSelection !== false) {
         check(`${label}: the bulk action clears the selection`,
-          (q(m.container, `${prefix}-check-all-selected-count`)?.textContent || '') === 'selection=0'
+          panelSelection(m.container, `${prefix}-check-all`) === 0
           || all(m.container, `${prefix}-row`).every((r) => r.getAttribute('data-checked') === 'false'),
-          q(m.container, `${prefix}-check-all-selected-count`)?.textContent || '');
+          String(panelSelection(m.container, `${prefix}-check-all`)));
       }
     }
 
@@ -1065,8 +1107,8 @@ try {
     check('logistics readout says "All selected"',
       (q(m.container, 'fpo-logistics-check-all-state')?.textContent || '') === 'All selected');
     check('logistics counter matches the card count',
-      (q(m.container, 'fpo-logistics-check-all-selected-count')?.textContent || '') === `selection=${cards2.length}`,
-      q(m.container, 'fpo-logistics-check-all-selected-count')?.textContent || '');
+      panelSelection(m.container, 'fpo-logistics-check-all') === cards2.length,
+      String(panelSelection(m.container, 'fpo-logistics-check-all')));
 
     const firstCardId = cards2[0].getAttribute('data-row-id');
     await setChecked(m.container, `fpo-logistics-check-${firstCardId}`, false);
@@ -1081,8 +1123,8 @@ try {
     await click(q(m.container, 'fpo-logistics-check-all-clear'));
     await settle();
     check('clearing the shipment selection empties it',
-      (q(m.container, 'fpo-logistics-check-all-selected-count')?.textContent || '') === 'selection=0',
-      q(m.container, 'fpo-logistics-check-all-selected-count')?.textContent || '');
+      panelSelection(m.container, 'fpo-logistics-check-all') === 0,
+      String(panelSelection(m.container, 'fpo-logistics-check-all')));
     await m.unmount();
   }
 

@@ -10,6 +10,7 @@ import { emit } from '../../system/store';
 import { Loading } from '../ui/Loading';
 import { ErrorState } from '../ui/ErrorState';
 import { toast as toastBus } from './ui';
+import { CheckAllPanel } from '../selection';
 
 // ---------------------------------------------------------------------------
 // Buyer procurement requirements + AI supplier matching + bulk procurement.
@@ -96,6 +97,9 @@ const BuyerRequirements: React.FC = () => {
   const [plan, setPlan] = useState<any>(null);
   const [proposals, setProposals] = useState<any[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  // Bulk selection over the RFQ list, mirrored from CheckAllPanel.
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [clearSignal, setClearSignal] = useState(0);
 
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
@@ -266,6 +270,35 @@ const BuyerRequirements: React.FC = () => {
     }
   };
 
+  // Bulk close: cancel every selected RFQ in one pass, then drop the panel's
+  // selection so the checkboxes do not stay checked over rows that are gone.
+  const closeSelected = async () => {
+    const ids = [...selectedIds];
+    if (ids.length === 0) return;
+    setBusy('bulk');
+    let closed = 0;
+    for (const id of ids) {
+      // One failed RFQ must not abandon the rest, and must never leave the
+      // panel's checkboxes stuck on rows the user has already acted on.
+      try {
+        const res: any = await httpRequirements.cancel(id);
+        if (res?.success) closed += 1;
+      } catch {
+        // Reported in the summary below.
+      }
+    }
+    setBusy(null);
+    setClearSignal((n) => n + 1);
+    setSelectedIds([]);
+    toastBus[closed === ids.length ? 'success' : 'error'](
+      closed === ids.length
+        ? `Closed ${closed} requirement${closed === 1 ? '' : 's'}.`
+        : `Closed ${closed} of ${ids.length} requirements.`,
+    );
+    await Promise.all([loadList(), loadHub()]);
+    emit();
+  };
+
   const summary = useMemo(() => ({
     open: requirements.filter((r) => r.status === 'OPEN').length,
     proposalsReady: requirements.filter((r) => r.status === 'PROPOSALS_AVAILABLE').length,
@@ -354,58 +387,80 @@ const BuyerRequirements: React.FC = () => {
                 onAction={() => setShowForm(true)}
               />
             ) : (
-              requirements.map((r) => {
-                const meta = statusOf(r.status);
-                const live = ['OPEN', 'MATCHING', 'PROPOSALS_AVAILABLE'].includes(r.status);
-                return (
-                  <motion.div
-                    key={r.id}
-                    variants={item}
-                    className="rounded-2xl border border-border bg-white p-4 transition-shadow hover:shadow-md"
+              <CheckAllPanel<any>
+                title="Procurement requirements"
+                subtitle="Select RFQs to close them in bulk"
+                noun="requirement"
+                plural="requirements"
+                testIdPrefix="requirements-check-all"
+                items={requirements}
+                allIds={requirements.map((r) => r.id)}
+                getId={(r) => r.id}
+                searchText={(r) => `${r.cropName} ${r.variety ?? ''} ${r.requirementCode} ${r.deliveryLocation} ${r.status}`}
+                clearSignal={clearSignal}
+                onSelectionChange={(ids) => setSelectedIds(ids)}
+                bulkActions={(
+                  <button
+                    onClick={closeSelected}
+                    disabled={selectedIds.length === 0 || busy === 'bulk'}
+                    className="h-8 rounded-lg border border-red-200 bg-white px-3 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                    data-testid="requirements-bulk-close"
                   >
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${meta.cls}`}>{meta.label}</span>
-                          <span className="font-mono text-[11px] text-foreground-muted">{r.requirementCode}</span>
+                    {busy === 'bulk' ? 'Closing…' : `Close ${selectedIds.length} selected`}
+                  </button>
+                )}
+                renderCells={(r) => {
+                  const meta = statusOf(r.status);
+                  const live = ['OPEN', 'MATCHING', 'PROPOSALS_AVAILABLE'].includes(r.status);
+                  return (
+                    <motion.div
+                      variants={item}
+                      className="rounded-2xl border border-border bg-white p-4 transition-shadow hover:shadow-md"
+                    >
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${meta.cls}`}>{meta.label}</span>
+                            <span className="font-mono text-[11px] text-foreground-muted">{r.requirementCode}</span>
+                          </div>
+                          <h3 className="mt-2 font-display text-lg font-bold text-foreground">
+                            {qty(r.quantity)} {r.unit} {r.cropName}
+                            {r.variety ? <span className="text-sm font-normal text-foreground-secondary"> · {r.variety}</span> : null}
+                          </h3>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-foreground-secondary">
+                            <span className="inline-flex items-center gap-1"><MapPin className="h-3 w-3" />{r.deliveryLocation}</span>
+                            <span className="inline-flex items-center gap-1"><Check className="h-3 w-3" />Grade {r.qualityRequired}</span>
+                            {r.minPrice != null && r.maxPrice != null && (
+                              <span className="font-semibold text-foreground">{inr(r.minPrice)}–{inr(r.maxPrice)}/{r.unit}</span>
+                            )}
+                            {r.deadline && (
+                              <span className="inline-flex items-center gap-1"><Calendar className="h-3 w-3" />by {r.deadline}</span>
+                            )}
+                          </div>
                         </div>
-                        <h3 className="mt-2 font-display text-lg font-bold text-foreground">
-                          {qty(r.quantity)} {r.unit} {r.cropName}
-                          {r.variety ? <span className="text-sm font-normal text-foreground-secondary"> · {r.variety}</span> : null}
-                        </h3>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-foreground-secondary">
-                          <span className="inline-flex items-center gap-1"><MapPin className="h-3 w-3" />{r.deliveryLocation}</span>
-                          <span className="inline-flex items-center gap-1"><Check className="h-3 w-3" />Grade {r.qualityRequired}</span>
-                          {r.minPrice != null && r.maxPrice != null && (
-                            <span className="font-semibold text-foreground">{inr(r.minPrice)}–{inr(r.maxPrice)}/{r.unit}</span>
-                          )}
-                          {r.deadline && (
-                            <span className="inline-flex items-center gap-1"><Calendar className="h-3 w-3" />by {r.deadline}</span>
-                          )}
-                        </div>
-                      </div>
 
-                      <div className="flex shrink-0 items-center gap-2">
-                        {live && (
+                        <div className="flex shrink-0 items-center gap-2">
+                          {live && (
+                            <button
+                              onClick={() => cancelRequirement(r)}
+                              disabled={busy === 'cancel:' + r.id}
+                              className="h-9 rounded-lg border border-border px-3 text-xs font-semibold text-foreground-secondary hover:bg-background-secondary disabled:opacity-50"
+                            >
+                              {busy === 'cancel:' + r.id ? 'Cancelling…' : 'Cancel'}
+                            </button>
+                          )}
                           <button
-                            onClick={() => cancelRequirement(r)}
-                            disabled={busy === 'cancel:' + r.id}
-                            className="h-9 rounded-lg border border-border px-3 text-xs font-semibold text-foreground-secondary hover:bg-background-secondary disabled:opacity-50"
+                            onClick={() => openRequirement(r)}
+                            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand-deep px-3.5 text-xs font-semibold text-white hover:bg-[#1c2e24]"
                           >
-                            {busy === 'cancel:' + r.id ? 'Cancelling…' : 'Cancel'}
+                            View matches <ChevronRight className="h-3.5 w-3.5" />
                           </button>
-                        )}
-                        <button
-                          onClick={() => openRequirement(r)}
-                          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand-deep px-3.5 text-xs font-semibold text-white hover:bg-[#1c2e24]"
-                        >
-                          View matches <ChevronRight className="h-3.5 w-3.5" />
-                        </button>
+                        </div>
                       </div>
-                    </div>
-                  </motion.div>
-                );
-              })
+                    </motion.div>
+                  );
+                }}
+              />
             )}
           </motion.div>
         )}

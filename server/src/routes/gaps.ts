@@ -33,6 +33,7 @@ import { asyncHandler, ok, fail } from '../config/response.js';
 import { escrowService } from '../services/escrow.service.js';
 import { blockchainService } from '../services/blockchain.service.js';
 import { notifyUser, notifyOrderStatusUpdate } from '../lib/websocket.js';
+import { listingWithImages, listingsWithImages } from '../lib/images.js';
 import { z } from 'zod';
 
 const router = Router();
@@ -127,8 +128,8 @@ router.get('/marketplace', authMiddleware, asyncHandler(async (req: any, res) =>
   ]);
 
   res.json(ok({
-    listings,
-    produce: listings, // alias: some screens read `data.produce`
+    listings: listingsWithImages(listings),
+    produce: listingsWithImages(listings), // alias: some screens read `data.produce`
     total,
     page: Number(page),
     limit: take,
@@ -147,7 +148,7 @@ router.get('/marketplace/:id', authMiddleware, asyncHandler(async (req: any, res
     },
   });
   if (!listing) return res.status(404).json(fail('Listing not found', 'NOT_FOUND'));
-  res.json(ok(listing));
+  res.json(ok(listingWithImages(listing)));
 }));
 
 /** POST /api/marketplace/:id/offer — buyer bid against a listing. */

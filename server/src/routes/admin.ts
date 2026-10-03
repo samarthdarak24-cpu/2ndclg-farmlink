@@ -3,6 +3,7 @@ import { prisma } from '../index.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { asyncHandler, ok, fail } from '../config/response.js';
 import { findSchemes } from '../data/schemes.js';
+import { listingsWithImages } from '../lib/images.js';
 import type { AuthRequest } from '../middleware/auth.js';
 
 const router = Router();
@@ -98,7 +99,7 @@ router.get('/listings', asyncHandler(async (req: AuthRequest, res) => {
   ]);
 
   res.json(ok({
-    listings: listings.map((l: any) => ({
+    listings: listingsWithImages(listings).map((l: any) => ({
       id: l.id,
       cropName: l.cropName,
       variety: l.crop?.variety ?? null,
@@ -108,6 +109,7 @@ router.get('/listings', asyncHandler(async (req: AuthRequest, res) => {
       expectedPrice: l.expectedPrice,
       qualityGrade: l.qualityGrade,
       qualityScore: l.qualityScore,
+      images: l.images,
       status: l.status,
       location: l.location,
       harvestDate: l.harvestDate,

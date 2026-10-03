@@ -82,7 +82,10 @@ check('both FPOs hold inventory', db.fpos.every((o) => db.inventory.some((v) => 
 check('inventory rows reference known crops', db.inventory.every((v) => db.crops.some((c) => c.id === v.cropId)));
 
 section('orders');
-check('orders seeded', db.orders.length === 27, `${db.orders.length}`);
+// 28, not 27: KNX-2026-1028 was added so FPO02 owns a realised (delivered)
+// order of its own — without it FPO02's settlements and payouts screens had no
+// settled row to show. The old count was simply never bumped.
+check('orders seeded', db.orders.length === 28, `${db.orders.length}`);
 check('every order references a real buyer', db.orders.every((o) => buyers.some((b) => b.id === o.buyerId)));
 check('every order references a real seller', db.orders.every((o) => (o.sellerType === 'FPO' ? db.fpos.some((x) => x.id === o.sellerId) : db.farmers.some((f) => f.id === o.sellerId))));
 check('every order has at least one item', db.orders.every((o) => o.items.length > 0));
@@ -109,7 +112,15 @@ const delivered = db.orders.filter((o) => o.status === 'DELIVERED');
 const cancelled = db.orders.filter((o) => o.status === 'CANCELLED');
 check('delivered orders have deliveredAt', delivered.every((o) => !!o.deliveredAt));
 check('delivered orders are PAID', delivered.every((o) => db.payments.find((p) => p.orderId === o.id)?.status === 'PAID'));
-check('delivered orders released escrow', delivered.every((o) => db.escrows.find((e) => e.orderId === o.id)?.status === 'RELEASED'));
+// Delivery is not payment: a delivered order's escrow sits at DELIVERY_VERIFIED
+// and only moves to RELEASED once the buyer confirms receipt (POST
+// /escrow/:orderId/verify-delivery). Asserting RELEASED here described a
+// lifecycle the seed never had and never intended.
+check('delivered orders verified escrow', delivered.every((o) => db.escrows.find((e) => e.orderId === o.id)?.status === 'DELIVERY_VERIFIED'));
+check('no escrow is RELEASED before the buyer confirms', db.escrows.filter((e) => e.status === 'RELEASED').every((e) => {
+  const o = db.orders.find((x) => x.id === e.orderId);
+  return !!o && ['PAYMENT_RELEASED', 'COMPLETED', 'RESOLVED'].includes(o.status);
+}));
 check('delivered shipments are DELIVERED', delivered.every((o) => db.shipments.find((s) => s.orderId === o.id)?.status === 'DELIVERED'));
 check('delivered orders have a review', delivered.every((o) => db.reviews.some((r) => r.orderId === o.id)), `${db.reviews.length} reviews`);
 check('cancelled orders refunded payment', cancelled.every((o) => db.payments.find((p) => p.orderId === o.id)?.status === 'REFUNDED'));

@@ -10,6 +10,7 @@ import {
   Store, Warehouse, BadgeCheck, SlidersHorizontal, FileText, CheckCircle,
 } from 'lucide-react';
 import { DashboardLayout } from '../components/dashboard/DashboardLayout';
+import { imagesFor } from '../system/cropImages';
 import { Panel, Recommendation } from '../components/dashboard/parts';
 import { useSystem } from '../system/SystemContext';
 import { db, emit, nextId } from '../system/store';
@@ -490,7 +491,7 @@ const FarmerMarketplacePage: React.FC = () => {
                   <div key={l.id} className="flex items-center justify-between">
                     <div className="flex items-center gap-2.5">
                       <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0 border border-border bg-brand-light">
-                        {l.images?.[0] && <img src={l.images[0]} alt={l.cropName} className="w-full h-full object-cover" />}
+                        {imagesFor(l)[0] && <img src={imagesFor(l)[0]} alt={l.cropName} className="w-full h-full object-cover" />}
                       </div>
                       <div>
                         <div className="text-xs font-bold text-foreground">{l.cropName}</div>
@@ -1791,7 +1792,13 @@ export const BuyerMarketplacePage: React.FC = () => {
     const cropMatch = cropFilter === 'All' || l.cropName === cropFilter;
     const locMatch = locFilter === 'All' || (l.location || '').toString().toLowerCase().includes(locFilter.toLowerCase());
     const gradeMatch = qualityFilter === 'All' || (l.qualityGrade || '') === qualityFilter;
-    const priceMatch = l.expectedPrice >= priceMin * 45 && l.expectedPrice <= priceMax * 45;
+    // The price slider is quoted per quintal, but listings can be priced per kg
+    // (e.g. ₹32/kg tomato). Comparing those raw numbers against the quintal
+    // range hid every per-kg listing from the grid, so normalise first.
+    const pricePerQuintal = String(l.unit ?? '').toLowerCase() === 'kg'
+      ? l.expectedPrice * 45
+      : l.expectedPrice;
+    const priceMatch = pricePerQuintal >= priceMin * 45 && pricePerQuintal <= priceMax * 45;
     return textMatch && locMatch && gradeMatch && cropMatch && priceMatch;
   });
 
@@ -2005,7 +2012,7 @@ export const BuyerMarketplacePage: React.FC = () => {
                       }`}
                     >
                       <div className="aspect-[16/10] bg-brand-light relative">
-                        {l.images?.[0] && <img src={l.images[0]} alt={l.cropName} className="w-full h-full object-cover" />}
+                        {imagesFor(l)[0] && <img src={imagesFor(l)[0]} alt={l.cropName} className="w-full h-full object-cover" />}
                         <div className="absolute top-2 right-2 flex items-center gap-1.5">
                           <div className="w-7 h-7 rounded-full bg-white/95 flex items-center justify-center shadow">
                             <Checkbox
@@ -2062,7 +2069,7 @@ export const BuyerMarketplacePage: React.FC = () => {
               {savedItems.map((l: any) => (
                 <div key={l.id} className="rounded-2xl border border-border bg-white overflow-hidden">
                   <div className="aspect-[16/10] bg-brand-light relative">
-                    {l.images?.[0] && <img src={l.images[0]} alt={l.cropName} className="w-full h-full object-cover" />}
+                    {imagesFor(l)[0] && <img src={imagesFor(l)[0]} alt={l.cropName} className="w-full h-full object-cover" />}
                     <button onClick={() => toggleSaved(l)} className="absolute top-2 right-2 w-7 h-7 rounded-full bg-white/90 flex items-center justify-center">
                       <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
                     </button>
@@ -5207,7 +5214,7 @@ const FpoProducePage: React.FC = () => {
                 : listings.map((l: any) => (
                   <div key={l.id} className="rounded-2xl border border-border bg-white overflow-hidden">
                     <div className="aspect-[16/10] bg-brand-light flex items-center justify-center">
-                      {l.images?.[0] ? <img src={l.images[0]} alt={l.cropName} className="w-full h-full object-cover" /> : <Sprout className="w-8 h-8 text-brand-fresh/40" />}
+                      {imagesFor(l)[0] ? <img src={imagesFor(l)[0]} alt={l.cropName} className="w-full h-full object-cover" /> : <Sprout className="w-8 h-8 text-brand-fresh/40" />}
                     </div>
                     <div className="p-4">
                       <div className="flex items-start justify-between">

@@ -93,6 +93,7 @@ async function mount(label, element, route) {
   host.appendChild(container);
 
   const { SystemProvider } = await vite.ssrLoadModule('/src/system/SystemContext.tsx');
+  const { AuthProvider } = await vite.ssrLoadModule('/src/system/AuthContext.tsx');
   const root = createRoot(container);
 
   await act(async () => {
@@ -100,7 +101,8 @@ async function mount(label, element, route) {
       React.createElement(
         SystemProvider,
         null,
-        React.createElement(MemoryRouter, { initialEntries: [route] }, element)
+        React.createElement(AuthProvider, null,
+          React.createElement(MemoryRouter, { initialEntries: [route] }, element))
       )
     );
   });

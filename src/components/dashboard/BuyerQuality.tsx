@@ -189,8 +189,22 @@ const BuyerQuality: React.FC = () => {
                     testId={`buyer-quality-check-${qv.id}`}
                   />
                 </div>
-                <div className="w-10 h-10 rounded-lg bg-[#EEF3E8] grid place-items-center">
-                  {STATUS_CONFIG[qv.status]?.icon}
+                <div className="relative w-10 h-10 rounded-lg bg-[#EEF3E8] grid place-items-center overflow-hidden shrink-0">
+                  {qv.images[0] ? (
+                    <img
+                      src={qv.images[0]}
+                      alt={qv.crop}
+                      className="w-full h-full object-cover"
+                      loading="lazy"
+                    />
+                  ) : (
+                    STATUS_CONFIG[qv.status]?.icon
+                  )}
+                  {qv.images[0] && (
+                    <span className="absolute bottom-0 right-0 bg-white/90 rounded-tl-md p-0.5">
+                      {STATUS_CONFIG[qv.status]?.icon}
+                    </span>
+                  )}
                 </div>
                 <div>
                   <div className="flex items-center gap-2">

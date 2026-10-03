@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import crypto from 'crypto';
 import { asyncHandler, ok, fail } from '../config/response.js';
+import { cropImage } from '../lib/images.js';
 import { authenticate } from '../middleware/auth.js';
 import type { AuthRequest } from '../middleware/auth.js';
 import { prisma, PUBLIC_USER_SELECT } from '../lib/prisma.js';
@@ -13,6 +14,24 @@ function computeHash(data: string): string {
 
 function generateCertificateId(): string {
   return `CERT-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+}
+
+/**
+ * Resolve a crop NAME to a real Crop row id.
+ *
+ * This used to store `'crop-' + crop.toLowerCase()` as the foreign key, which
+ * is not a Crop id at all: those scans could never be joined back to produce,
+ * so the certificates never reached the buyer's quality screen.
+ */
+async function resolveCropId(cropName: string): Promise<string> {
+  const name = cropName.trim();
+  const existing = await prisma.crop.findFirst({ where: { name }, select: { id: true } });
+  if (existing) return existing.id;
+  const created = await prisma.crop.create({
+    data: { name, variety: name, category: 'Vegetable', unit: 'qtl' },
+    select: { id: true },
+  });
+  return created.id;
 }
 
 function generateMockDetections(score: number) {
@@ -89,8 +108,8 @@ router.post(
     const scan = await prisma.qualityScan.create({
       data: {
         farmerId: farmer.id,
-        cropId: 'crop-' + crop.toLowerCase(),
-        imageUrl: imageUrl || '',
+        cropId: await resolveCropId(crop),
+        imageUrl: imageUrl || cropImage(crop),
         status: 'COMPLETED',
         overallScore: avgScore,
         grade,

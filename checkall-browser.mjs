@@ -226,7 +226,7 @@ try {
       headIndeterminate: head?.indeterminate,
       state: document.querySelector('[data-testid="check-all-panel-state"]')?.textContent,
       count: document.querySelector('[data-testid="check-all-panel-selected-count"]')?.textContent,
-      tristate: document.querySelector('[data-testid="check-all-panel-tri-state"]')?.textContent,
+      tristate: document.querySelector('[data-testid="check-all-panel-status"]')?.getAttribute('data-state'),
       bar: document.querySelector('[data-testid="check-all-panel-count"]')?.textContent,
     };
   })()`);
@@ -235,9 +235,9 @@ try {
   check('header checkbox reads checked', afterAll.headChecked === true);
   check('header is not indeterminate when all are checked', afterAll.headIndeterminate === false);
   check('status readout shows "All selected"', afterAll.state === 'All selected', afterAll.state);
-  check('tri-state readout shows state=all', afterAll.tristate === 'state=all', afterAll.tristate);
+  check('tri-state readout shows state=all', afterAll.tristate === 'all', afterAll.tristate);
   check('selected counter matches row count',
-    afterAll.count === `selection=${afterAll.total}`, afterAll.count);
+    afterAll.count === `${afterAll.total} selected`, afterAll.count);
   check('bulk bar shows the selected count',
     /^\d+ batches selected$/.test((afterAll.bar || '').trim()), afterAll.bar);
   await shot('01-inventory-all-selected');
@@ -258,7 +258,7 @@ try {
       headChecked: head?.checked,
       headIndeterminate: head?.indeterminate,
       state: document.querySelector('[data-testid="check-all-panel-state"]')?.textContent,
-      tristate: document.querySelector('[data-testid="check-all-panel-tri-state"]')?.textContent,
+      tristate: document.querySelector('[data-testid="check-all-panel-status"]')?.getAttribute('data-state'),
       percent: document.querySelector('[data-testid="check-all-panel-percent"]')?.textContent,
     };
   })()`);
@@ -267,7 +267,7 @@ try {
     `checked=${partial.headChecked} indeterminate=${partial.headIndeterminate} (row=${uncheckOne})`);
   check('status readout switches to "Partial selection"',
     partial.state === 'Partial selection', partial.state);
-  check('tri-state readout shows state=partial', partial.tristate === 'state=partial');
+  check('tri-state readout shows state=partial', partial.tristate === 'partial');
   check('percent is no longer 100%', partial.percent !== '100%', partial.percent);
   await shot('02-inventory-partial');
 
@@ -290,7 +290,7 @@ try {
     };
   })()`);
   check('"Clear selection" empties the selection',
-    cleared.checked === 0 && cleared.count === 'selection=0', `checked=${cleared.checked} ${cleared.count}`);
+    cleared.checked === 0 && cleared.count === '0 selected', `checked=${cleared.checked} ${cleared.count}`);
   check('bulk bar disappears when nothing is selected', cleared.bar === false);
 
   // --- search interaction -------------------------------------------------
@@ -318,7 +318,7 @@ try {
     };
   })()`);
   check('select-all while filtered covers exactly the filtered rows',
-    scoped.checked === scoped.visible && scoped.count === `selection=${scoped.visible}`,
+    scoped.checked === scoped.visible && scoped.count === `${scoped.visible} selected`,
     `selected=${scoped.count} visible=${scoped.visible}`);
   await shot('03-inventory-filtered-selection');
 
@@ -395,7 +395,7 @@ try {
         checked: rows.filter(r => r.dataset.checked === 'true').length,
         headChecked: head?.checked,
         state: document.querySelector('[data-testid="orders-check-all-state"]')?.textContent,
-        tristate: document.querySelector('[data-testid="orders-check-all-tri-state"]')?.textContent,
+        tristate: document.querySelector('[data-testid="orders-check-all-status"]')?.getAttribute('data-state'),
         bar: document.querySelector('[data-testid="orders-check-all-count"]')?.textContent,
       };
     })()`);
@@ -403,7 +403,7 @@ try {
       `${o.checked}/${o.total}`);
     check('orders header reads checked', o.headChecked === true);
     check('orders readout says "All selected"', o.state === 'All selected', o.state);
-    check('orders tri-state shows state=all', o.tristate === 'state=all', o.tristate);
+    check('orders tri-state shows state=all', o.tristate === 'all', o.tristate);
     check('orders bulk bar shows the count',
       /^\d+ orders selected$/.test((o.bar || '').trim()), o.bar);
     await shot('05-orders-all-selected');
@@ -490,7 +490,7 @@ try {
         checked: cards.filter(c => c.dataset.checked === 'true').length,
         headChecked: head?.checked,
         state: document.querySelector('[data-testid="marketplace-check-all-state"]')?.textContent,
-        tristate: document.querySelector('[data-testid="marketplace-check-all-tri-state"]')?.textContent,
+        tristate: document.querySelector('[data-testid="marketplace-check-all-status"]')?.getAttribute('data-state'),
         count: document.querySelector('[data-testid="marketplace-check-all-selected-count"]')?.textContent,
         bar: document.querySelector('[data-testid="marketplace-check-all-count"]')?.textContent,
       };
@@ -499,9 +499,9 @@ try {
       mAll.checked === mAll.total && mAll.total > 0, `${mAll.checked}/${mAll.total}`);
     check('marketplace header reads checked', mAll.headChecked === true);
     check('marketplace readout says "All selected"', mAll.state === 'All selected', mAll.state);
-    check('marketplace tri-state shows state=all', mAll.tristate === 'state=all', mAll.tristate);
+    check('marketplace tri-state shows state=all', mAll.tristate === 'all', mAll.tristate);
     check('marketplace counter matches the card count',
-      mAll.count === `selection=${mAll.total}`, mAll.count);
+      mAll.count === `${mAll.total} selected`, mAll.count);
     check('marketplace bulk bar shows the count',
       /^\d+ requirements selected$/.test((mAll.bar || '').trim()), mAll.bar);
     await shot('06-fpo-marketplace-all-selected');
@@ -614,7 +614,7 @@ try {
     check('buyer marketplace readout says "All selected"',
       bAll.state === 'All selected', bAll.state);
     check('buyer marketplace reported count equals rendered cards',
-      bAll.count === `selection=${bAll.total}`, bAll.count);
+      bAll.count === `${bAll.total} selected`, bAll.count);
     await shot('07-buyer-marketplace-all-selected');
 
     // the star/shortlist control must remain usable alongside check-all
@@ -666,16 +666,16 @@ try {
         checked: cards.filter(c => c.dataset.checked === 'true').length,
         headChecked: head?.checked,
         state: document.querySelector('[data-testid="produce-check-all-state"]')?.textContent,
-        tristate: document.querySelector('[data-testid="produce-check-all-tri-state"]')?.textContent,
+        tristate: document.querySelector('[data-testid="produce-check-all-status"]')?.getAttribute('data-state'),
         count: document.querySelector('[data-testid="produce-check-all-selected-count"]')?.textContent,
       };
     })()`);
     check('ONE CLICK selects every produce card',
       pAll.checked === pAll.total && pAll.total > 0, `${pAll.checked}/${pAll.total}`);
     check('produce readout says "All selected"', pAll.state === 'All selected', pAll.state);
-    check('produce tri-state shows state=all', pAll.tristate === 'state=all', pAll.tristate);
+    check('produce tri-state shows state=all', pAll.tristate === 'all', pAll.tristate);
     check('produce counter matches the card count',
-      pAll.count === `selection=${pAll.total}`, pAll.count);
+      pAll.count === `${pAll.total} selected`, pAll.count);
     await shot('08-produce-all-selected');
 
     await evalJs(`(() => {
@@ -742,16 +742,16 @@ try {
         checked: rows.filter(r => r.dataset.checked === 'true').length,
         headChecked: head?.checked,
         state: document.querySelector('[data-testid="buyer-quality-check-all-state"]')?.textContent,
-        tristate: document.querySelector('[data-testid="buyer-quality-check-all-tri-state"]')?.textContent,
+        tristate: document.querySelector('[data-testid="buyer-quality-check-all-status"]')?.getAttribute('data-state'),
         count: document.querySelector('[data-testid="buyer-quality-check-all-selected-count"]')?.textContent,
       };
     })()`);
     check('ONE CLICK selects every quality certificate',
       qAll.checked === qAll.total && qAll.total > 0, `${qAll.checked}/${qAll.total}`);
     check('buyer quality readout says "All selected"', qAll.state === 'All selected', qAll.state);
-    check('buyer quality tri-state shows state=all', qAll.tristate === 'state=all', qAll.tristate);
+    check('buyer quality tri-state shows state=all', qAll.tristate === 'all', qAll.tristate);
     check('buyer quality counter matches the certificate count',
-      qAll.count === `selection=${qAll.total}`, qAll.count);
+      qAll.count === `${qAll.total} selected`, qAll.count);
     await shot('09-buyer-quality-all-selected');
 
     // Single-row edge case: with only one certificate, unchecking it must land
@@ -839,17 +839,17 @@ try {
         headChecked: head?.checked,
         tableHeadChecked: tableHead?.checked,
         state: document.querySelector('[data-testid="transactions-check-all-state"]')?.textContent,
-        tristate: document.querySelector('[data-testid="transactions-check-all-tri-state"]')?.textContent,
+        tristate: document.querySelector('[data-testid="transactions-check-all-status"]')?.getAttribute('data-state'),
         count: document.querySelector('[data-testid="transactions-check-all-selected-count"]')?.textContent,
       };
     })()`);
     check('ONE CLICK selects every transaction',
       tAll.checked === tAll.total && tAll.total > 0, `${tAll.checked}/${tAll.total}`);
     check('transactions readout says "All selected"', tAll.state === 'All selected', tAll.state);
-    check('transactions tri-state shows state=all', tAll.tristate === 'state=all', tAll.tristate);
+    check('transactions tri-state shows state=all', tAll.tristate === 'all', tAll.tristate);
     check('transactions table header mirrors the selection', tAll.tableHeadChecked === true);
     check('transactions counter matches the row count',
-      tAll.count === `selection=${tAll.total}`, tAll.count);
+      tAll.count === `${tAll.total} selected`, tAll.count);
     await shot('10-transactions-all-selected');
 
     await evalJs(`(() => {
@@ -924,17 +924,17 @@ try {
         checked: rows.filter(r => r.dataset.checked === 'true').length,
         tableHeadChecked: head?.checked,
         state: document.querySelector('[data-testid="deliveries-check-all-state"]')?.textContent,
-        tristate: document.querySelector('[data-testid="deliveries-check-all-tri-state"]')?.textContent,
+        tristate: document.querySelector('[data-testid="deliveries-check-all-status"]')?.getAttribute('data-state'),
         count: document.querySelector('[data-testid="deliveries-check-all-selected-count"]')?.textContent,
       };
     })()`);
     check('ONE CLICK selects every delivery',
       dAll.checked === dAll.total && dAll.total > 0, `${dAll.checked}/${dAll.total}`);
     check('deliveries readout says "All selected"', dAll.state === 'All selected', dAll.state);
-    check('deliveries tri-state shows state=all', dAll.tristate === 'state=all', dAll.tristate);
+    check('deliveries tri-state shows state=all', dAll.tristate === 'all', dAll.tristate);
     check('deliveries table header mirrors the selection', dAll.tableHeadChecked === true);
     check('deliveries counter matches the row count',
-      dAll.count === `selection=${dAll.total}`, dAll.count);
+      dAll.count === `${dAll.total} selected`, dAll.count);
     await shot('11-logistics-deliveries-all-selected');
 
     await evalJs(`(() => {
@@ -1058,16 +1058,16 @@ try {
           checked: cards.filter(c => c.dataset.checked === 'true').length,
           headChecked: head?.checked,
           state: document.querySelector('[data-testid="certificates-check-all-state"]')?.textContent,
-          tristate: document.querySelector('[data-testid="certificates-check-all-tri-state"]')?.textContent,
+          tristate: document.querySelector('[data-testid="certificates-check-all-status"]')?.getAttribute('data-state'),
           count: document.querySelector('[data-testid="certificates-check-all-selected-count"]')?.textContent,
         };
       })()`);
       check('ONE CLICK selects every certificate',
         cAll.checked === cAll.total && cAll.total > 0, `${cAll.checked}/${cAll.total}`);
       check('certificates readout says "All selected"', cAll.state === 'All selected', cAll.state);
-      check('certificates tri-state shows state=all', cAll.tristate === 'state=all', cAll.tristate);
+      check('certificates tri-state shows state=all', cAll.tristate === 'all', cAll.tristate);
       check('certificates counter matches the card count',
-        cAll.count === `selection=${cAll.total}`, cAll.count);
+        cAll.count === `${cAll.total} selected`, cAll.count);
       await shot('12-quality-certificates-all-selected');
 
       await evalJs(`(() => {
@@ -1173,7 +1173,7 @@ try {
           headChecked: head?.checked,
           headIndeterminate: head?.indeterminate,
           state: document.querySelector('[data-testid="admin-${name}-check-all-state"]')?.textContent,
-          tristate: document.querySelector('[data-testid="admin-${name}-check-all-tri-state"]')?.textContent,
+          tristate: document.querySelector('[data-testid="admin-${name}-check-all-status"]')?.getAttribute('data-state'),
           count: document.querySelector('[data-testid="admin-${name}-check-all-selected-count"]')?.textContent,
         };
       })()`);
@@ -1185,9 +1185,9 @@ try {
         allSel.headIndeterminate === false);
       check(`admin ${name}: readout says "All selected"`, allSel.state === 'All selected', allSel.state);
       check(`admin ${name}: tri-state readout shows state=all`,
-        allSel.tristate === 'state=all', allSel.tristate);
+        allSel.tristate === 'all', allSel.tristate);
       check(`admin ${name}: counter matches the row count`,
-        allSel.count === `selection=${allSel.total}`, allSel.count);
+        allSel.count === `${allSel.total} selected`, allSel.count);
       await shot(`13-admin-${name}-all-selected`);
 
       await evalJs(`(() => {

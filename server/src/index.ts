@@ -12,6 +12,7 @@ import type { Role, DisputeResolution } from '@prisma/client';
 export { prisma };
 import { authMiddleware, optionalAuth } from './middleware/auth.js';
 import { statusForError, ok } from './config/response.js';
+import { listingWithImages, listingsWithImages } from './lib/images.js';
 import * as aiService from './services/ai.service.js';
 import { escrowService } from './services/escrow.service.js';
 import { blockchainService } from './services/blockchain.service.js';
@@ -771,7 +772,7 @@ app.get('/api/marketplace/listings', async (req, res) => {
     });
     
     const total = await prisma.produceListing.count({ where });
-    res.json({ listings, total, page: Number(page), totalPages: Math.ceil(total / Number(limit)) });
+    res.json({ listings: listingsWithImages(listings), total, page: Number(page), totalPages: Math.ceil(total / Number(limit)) });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -783,7 +784,7 @@ app.get('/api/marketplace/listings/:id', async (req, res) => {
     include: { farmer: { include: { user: { select: PUBLIC_USER_SELECT } } }, crop: true, qualityScans: { include: { result: true, certificate: true } } },
   });
   if (!listing) return res.status(404).json({ error: 'Listing not found' });
-  res.json(listing);
+  res.json(listingWithImages(listing));
 });
 
 app.post('/api/marketplace/listings', authMiddleware, async (req, res) => {
@@ -1286,12 +1287,23 @@ app.get('/api/escrow/list', authMiddleware, async (req: any, res) => {
 app.get('/api/escrow/:orderId', authMiddleware, async (req, res) => {
   try {
     const escrow = await escrowService.getEscrowByOrder(req.params.orderId);
-    // An order legitimately has no escrow row until the buyer pays, and the
-    // order-detail screen always asks for it while rendering. Answering 404
-    // there logged a console error on every normal page load and made the
-    // feature look broken; a null payload under the standard envelope is the
-    // honest "not yet" response.
-    if (!escrow) return res.json({ success: true, data: null });
+    // Two different "no escrow" cases, and they deserve different answers:
+    //
+    //   * the order does not exist at all — that is a missing resource, so 404;
+    //   * the order exists but has not been paid yet, so no escrow row — that
+    //     is a normal state the order-detail screen asks about on every load,
+    //     and a null payload under the standard envelope is the honest answer.
+    //
+    // Answering 200 for both hid typos and made the endpoint look like it never
+    // 404s; answering 404 for both logged an error on every normal page load.
+    if (!escrow) {
+      const order = await prisma.order.findUnique({
+        where: { id: req.params.orderId },
+        select: { id: true },
+      });
+      if (!order) return res.status(404).json({ error: 'Order not found' });
+      return res.json({ success: true, data: null });
+    }
     res.json(escrow);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
