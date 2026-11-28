@@ -1,492 +1,133 @@
-# 🌾 FarmLink - Intelligent Agricultural Marketplace
+# KisanNexus — AI-Driven Farmer–FPO–Buyer Platform
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![React](https://img.shields.io/badge/React-19.2.8-blue.svg)](https://reactjs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-6.0.2-blue.svg)](https://www.typescriptlang.org/)
-[![Python](https://img.shields.io/badge/Python-3.12-green.svg)](https://www.python.org/)
+> Fair prices, demand forecasts and a multilingual voice assistant for Indian farmers, FPOs and buyers.
+> Project of Dept. of Computer Engineering, Vishwakarma Institute of Technology, Pune (AY 2026–27).
+> Team: Balaji Chavan, Srushti Chinnawar, Samarth Darak, Shravani Desai — Guide: Prof. Sonali Deshmukh.
 
-**FarmLink** is a comprehensive agricultural marketplace platform that connects farmers, FPOs (Farmer Producer Organizations), and buyers through an intelligent, AI-powered ecosystem. Built with modern web technologies and enhanced with voice AI capabilities.
+This package contains everything needed to bring the existing repository
+(`samarthdarak24-cpu/2ndclg-farmlink`) in line with the project report **"KisanNexus: An AI Driven Integrated
+Platform for Farmer-FPO-Buyer Connectivity, Demand Forecasting and Fair Pricing"**.
 
----
+| File | What it is |
+|---|---|
+| `README.md` | This overview |
+| `KISANNEXUS_MASTER_PROMPT.md` | The detailed prompt for your AI coding agent: rules, page-by-page requirements from the PDF, report problems, architecture, dependencies, 17 build phases with code |
+| `CHECKLIST.md` | 154 checklist items (95 MUST). The AI ticks an item only after its verification step passes |
+| `scripts/checklist_status.py` | Prints % complete per priority and per group |
+| `KisanNexus_Fix_Guide.pdf` | All of the above in one printable PDF |
 
-## 🎯 Overview
-
-FarmLink revolutionizes agricultural commerce by providing:
-
-- **Direct Marketplace**: Connect farmers with buyers, eliminating middlemen
-- **AI Intelligence**: Demand forecasting, price prediction, and crop quality assessment
-- **Voice Assistant**: Multilingual voice AI (Saathi) for hands-free operation
-- **Blockchain Traceability**: End-to-end supply chain transparency
-- **FPO Aggregation**: Collective bargaining power for small farmers
-- **Real-time Mandi Prices**: Live agricultural commodity pricing across India
-
----
-
-## 🏗️ Architecture
-
-### Frontend (React + TypeScript + Vite)
-```
-farmlink/
-├── src/
-│   ├── components/        # Reusable UI components
-│   │   ├── dashboard/     # Dashboard-specific components
-│   │   ├── sections/      # Landing page sections
-│   │   └── VoiceAssistant/ # Saathi voice AI integration
-│   ├── pages/             # Route pages
-│   │   ├── Dashboards.tsx # Role-based dashboards
-│   │   ├── DashboardPages.tsx # Feature pages
-│   │   └── ContentPages.tsx # Marketing pages
-│   ├── system/            # Core system logic
-│   │   ├── api.ts         # API client functions
-│   │   ├── store.ts       # IndexedDB local storage
-│   │   └── types.ts       # TypeScript definitions
-│   └── context/           # React context providers
-```
-
-### Backend - Saathi Voice AI (Python + FastAPI)
-```
-saathi/backend/
-├── main.py                # FastAPI application entry
-├── pipeline/              # Voice processing pipeline
-│   ├── voice_pipeline.py  # Audio streaming & processing
-│   ├── language.py        # Multi-language support
-│   └── interruptions.py   # Conversation flow control
-├── prompts/               # Role-based AI prompts
-│   ├── farmer_prompt.py
-│   ├── buyer_prompt.py
-│   └── fpo_prompt.py
-├── tools/                 # AI function calling tools
-│   ├── marketplace.py     # Browse & search produce
-│   ├── orders.py          # Order management
-│   ├── pricing.py         # Price intelligence
-│   ├── quality.py         # Quality assessment
-│   └── schemes.py         # Government schemes
-└── services/              # Integration services
-    └── farmilink_api.py   # FarmLink API client
-```
-
-### Backend - Node.js API Server
-```
-server/
-├── src/
-│   ├── routes/            # API endpoints
-│   │   ├── farmer.ts      # Farmer operations
-│   │   ├── buyer.ts       # Buyer operations
-│   │   ├── fpo.ts         # FPO operations
-│   │   └── ai.ts          # AI services
-│   ├── middleware/        # Express middleware
-│   └── utils/             # Utility functions
-```
+> **Note:** the GitHub repo could not be opened from here (private or not indexed), so Phase 0 of the prompt
+> makes the AI **audit your real code first** (`GAP_ANALYSIS.md`) before changing anything.
 
 ---
 
-## ✨ Key Features
+## 1. The problem
 
-### 🎤 Saathi - Voice AI Assistant
-- **Multilingual Support**: Hindi, English, Marathi, and more
-- **Real-time Streaming**: WebSocket-based audio streaming
-- **Context-Aware**: Understands user role (Farmer/Buyer/FPO)
-- **Function Calling**: Execute marketplace operations via voice
-- **Interruption Handling**: Natural conversation flow
+Indian farmers receive only about 20–30% of the consumer price because of middlemen, weak market access,
+price volatility, and no real-time information. KisanNexus connects **Farmers, FPOs and Buyers** and adds AI.
 
-### 🤖 AI-Powered Intelligence
+## 2. Core capabilities
 
-#### 1. **Demand Forecasting**
-- Predict crop demand for next 14-30 days
-- Historical trend analysis
-- Regional demand patterns
-- Seasonal insights
+1. **Marketplace** — verified profiles, listings, search, RFQ/quotes, orders.
+2. **Demand/price forecasting** — LSTM + XGBoost ensemble on 3 years of weekly mandi data + weather + festivals.
+3. **Fair-pricing engine** — MSP + APMC mandi rate + forecast adjustment + quality premium (C −15%, B 0%, A +10%, A+ +25%) with SHAP explanations.
+4. **Multilingual assistant** — IndicBERT intent model, voice in Hindi, Marathi, Kannada, Telugu, Tamil, Punjabi.
+5. **Quality grading** — ResNet-50 (TFLite on Raspberry Pi 4) or phone photo.
+6. **Trust & safety** — escrow payments, hash-chain ledger, Isolation-Forest fraud detection, 72-hour grievance, DPDP Act 2023 consent/erasure.
+7. **FPO dashboard** — inventory, logistics, cold-chain, bargaining analytics.
+8. **Works for low-literacy, low-bandwidth users** — PWA, offline queue, voice, big icons.
 
-#### 2. **Fair Price Prediction**
-- ML-based price forecasting
-- Confidence scoring
-- Price range estimation (min/max)
-- Market trend indicators (UP/DOWN/STABLE)
+## 3. Architecture (five layers)
 
-#### 3. **Crop Quality Assessment**
-- Computer vision-based quality grading
-- Quality score (0-100)
-- Grade assignment (A/B/C)
-- Defect detection
-- Color analysis
-
-### 👨‍🌾 Farmer Features
-- **Produce Management**: List, update, and track inventory
-- **Order Management**: Accept, process, and ship orders
-- **Farm Profile**: Land details, crops grown, certifications
-- **AI Insights Dashboard**: Demand, price, and quality intelligence
-- **Payment Tracking**: Revenue, pending payments, settlements
-- **Government Schemes**: Discover and apply for schemes
-
-### 🏪 Buyer Features
-- **Smart Marketplace**: Search with quality filters
-- **AI Recommendations**: Supplier matching based on requirements
-- **Bulk Procurement**: Large quantity ordering
-- **Recurring Orders**: Subscription-based procurement
-- **Supplier Network**: Verified farmer/FPO connections
-- **Order Tracking**: Real-time status updates
-
-### 🏛️ FPO Features
-- **Farmer Management**: Onboard and manage member farmers
-- **Aggregation System**: Collect produce from multiple farmers
-- **Inventory Management**: Track aggregated stock
-- **Batch Creation**: Create quality-verified batches
-- **Collective Selling**: Better prices through volume
-- **Commission Tracking**: FPO earnings per transaction
-
-### 🔗 Blockchain Traceability
-- **QR Code Generation**: Unique IDs for produce batches
-- **Supply Chain Tracking**: Farm-to-consumer journey
-- **Quality Certificates**: Immutable quality records
-- **Verification System**: Scan and verify authenticity
-
----
-
-## 🚀 Getting Started
-
-### Prerequisites
-- **Node.js** 18+ and npm
-- **Python** 3.12+
-- **Git**
-
-### Installation
-
-#### 1. Clone the Repository
-```bash
-git clone https://github.com/samarthdarak24-cpu/farmlink.git
-cd farmlink
+```text
+Presentation   Next.js PWA  (/farmer /fpo /buyer /admin)  — 6 languages, offline, voice
+API Gateway    nginx (TLS, rate limit)  +  JWT auth / RBAC in FastAPI
+Core services  FastAPI modular monolith: auth, marketplace, orders, payments, notifications,
+               inventory, quality, fpo, ledger, grievance
+AI / ML        ml-service (FastAPI): forecast, fair price, chatbot, advisory (RAG), quality, fraud
+Data           PostgreSQL · MongoDB · Redis · MinIO/S3 · MQTT (Mosquitto)
+External       data.gov.in (mandi prices) · Open-Meteo/IMD · NDVI (optional)
 ```
 
-#### 2. Frontend Setup
-```bash
-# Install dependencies
-npm install
-
-# Start development server
-npm run dev
-```
-
-Frontend runs at: `http://localhost:5173`
-
-#### 3. Node.js API Server Setup
-```bash
-cd server
-npm install
-
-# Create .env file
-cp .env.example .env
-
-# Start server
-npm run dev
-```
-
-API server runs at: `http://localhost:3000`
-
-#### 4. Saathi Voice AI Setup
-```bash
-cd saathi/backend
-
-# Create virtual environment
-python -m venv .venv
-
-# Activate virtual environment
-# Windows:
-.venv\Scripts\activate
-# Linux/Mac:
-source .venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Create .env file
-cp .env.example .env
-
-# Add your API keys:
-# - SARVAM_API_KEY  (STT + TTS)
-# - GEMINI_API_KEY  (optional; set LLM_SERVICE=gemini for the LLM)
-
-# Start Saathi — run from saathi/, because main.py uses package-relative
-# imports and uvicorn must be pointed at `backend.main`, not `main`.
-cd ..
-uvicorn backend.main:app --host 0.0.0.0 --port 8000
-```
-
-Saathi runs at: `http://localhost:8000`
-
-> **Tip:** `./start-all.sh` from the repo root starts the API server, the web
-> app and Saathi together. `./stop-all.sh` stops them. Ports: API `3001`,
-> web `5173`, Saathi `8000`.
-
----
-
-## 🔑 Environment Variables
-
-### Frontend (.env)
-```env
-VITE_API_URL=http://localhost:3000/api
-VITE_SAATHI_URL=http://localhost:8000
-```
-
-### Backend Server (server/.env)
-```env
-PORT=3000
-MONGODB_URI=your_mongodb_connection_string
-JWT_SECRET=your_jwt_secret
-AI_SERVICE_URL=http://localhost:8000
-```
-
-### Saathi AI (saathi/backend/.env)
-```env
-OPENAI_API_KEY=your_openai_api_key
-DAILY_API_KEY=your_daily_api_key
-FARMLINK_API_URL=http://localhost:3000/api
-PORT=8000
-```
-
----
-
-## 📱 Application Flow
-
-### User Journey - Farmer
-
-1. **Registration & Onboarding**
-   - Register with mobile/email
-   - Complete KYC verification
-   - Add farm details (location, size, crops)
-
-2. **List Produce**
-   - Upload crop images
-   - AI quality assessment runs automatically
-   - Set quantity and expected price
-   - Publish to marketplace
-
-3. **Receive Orders**
-   - Buyers browse and place orders
-   - Farmer receives order notification
-   - Accept/reject order
-   - Mark as ready for pickup/shipped
-
-4. **AI Insights**
-   - Check demand forecast for crops
-   - View fair price predictions
-   - Get selling recommendations
-   - Track market trends
-
-5. **Payment & Settlement**
-   - Order delivered → Payment released
-   - Track earnings
-   - View payment history
-
-### User Journey - Buyer
-
-1. **Browse Marketplace**
-   - Search by crop, location, quality
-   - Filter by grade, price, availability
-   - View seller profiles and ratings
-
-2. **AI-Assisted Procurement**
-   - Enter requirements (crop, quantity, location)
-   - Get AI-matched suppliers
-   - View match scores and recommendations
-
-3. **Place Orders**
-   - Add to cart
-   - Specify delivery location
-   - Confirm order
-
-4. **Track & Receive**
-   - Real-time order status
-   - Delivery tracking
-   - Quality verification on receipt
-
-5. **Traceability**
-   - Scan QR code on produce
-   - View farm origin
-   - Check quality certificates
-   - Verify authenticity
-
-### Voice Assistant Flow (Saathi)
-
-1. **Activation**: Click microphone icon
-2. **Language Selection**: Choose preferred language
-3. **Voice Interaction**: Speak naturally
-4. **Intent Recognition**: AI understands request
-5. **Function Execution**: Performs marketplace operations
-6. **Voice Response**: Speaks results in selected language
-
-**Example Commands**:
-- "मेरे खेत में कितने टमाटर हैं?" (How many tomatoes in my farm?)
-- "Show me buyers near Nashik"
-- "What is the fair price for onions today?"
-- "Create a listing for 500 kg wheat"
-
----
-
-## 🛠️ Technology Stack
-
-### Frontend
-- **React 19** - UI library
-- **TypeScript 6** - Type safety
-- **Vite 8** - Build tool
-- **Tailwind CSS 4** - Styling
-- **Framer Motion** - Animations
-- **Recharts** - Data visualization
-- **React Router** - Navigation
-- **Dexie.js** - IndexedDB wrapper
-
-### Backend - API Server
-- **Node.js** - Runtime
-- **Express** - Web framework
-- **TypeScript** - Type safety
-- **MongoDB** - Database
-- **JWT** - Authentication
-
-### Backend - Voice AI
-- **Python 3.12** - Language
-- **FastAPI** - Web framework
-- **OpenAI GPT-4** - Language model
-- **Daily.co** - WebRTC voice streaming
-- **Pydantic** - Data validation
-- **aiohttp** - Async HTTP client
-
-### AI/ML Services
-- **OpenAI API** - LLM, function calling, STT, TTS
-- **Computer Vision** - Quality assessment
-- **Time Series Models** - Price & demand prediction
-
----
-
-## 📊 Database Schema
-
-### User
-```typescript
-{
-  id: string
-  name: string
-  mobile: string
-  email: string
-  role: 'FARMER' | 'BUYER' | 'FPO' | 'ADMIN'
-  verified: boolean
-  createdAt: string
-}
-```
-
-### Produce Listing
-```typescript
-{
-  id: string
-  farmerId: string
-  cropName: string
-  quantity: number
-  availableQuantity: number
-  expectedPrice: number
-  minimumPrice: number
-  location: string
-  qualityGrade: 'A' | 'B' | 'C'
-  qualityScore: number
-  images: string[]
-  status: 'ACTIVE' | 'SOLD_OUT'
-  harvestDate: string
-}
-```
-
-### Order
-```typescript
-{
-  id: string
-  buyerId: string
-  sellerId: string
-  items: OrderItem[]
-  totalAmount: number
-  status: OrderStatus
-  deliveryLocation: string
-  createdAt: string
-  deliveredAt?: string
-}
-```
-
----
-
-## 🔐 Security
-
-- **JWT Authentication**: Secure user sessions
-- **Role-Based Access Control**: Feature permissions by user type
-- **Input Validation**: Sanitize all user inputs
-- **HTTPS**: Encrypted data transmission
-- **Environment Variables**: Sensitive data protection
-- **Rate Limiting**: API abuse prevention
-
----
-
-## 🧪 Testing
+## 4. Quick start (after the AI has finished the phases)
 
 ```bash
-# Frontend tests
-npm run test
-
-# Backend tests
-cd server
-npm run test
-
-# Saathi tests
-cd saathi/backend
-pytest
+git clone https://github.com/samarthdarak24-cpu/2ndclg-farmlink.git kisannexus
+cd kisannexus
+git checkout kisannexus-alignment
+cp .env.example .env          # fill DATA_GOV_IN_API_KEY, JWT_SECRET, FIELD_ENCRYPTION_KEY ...
+docker compose up --build
+python scripts/seed_demo_data.py
 ```
 
----
+Open http://localhost:8080 — API docs at http://localhost:8080/api/docs
 
-## 📈 Roadmap
+Generate secrets:
 
-- [ ] Mobile apps (React Native)
-- [ ] Advanced analytics dashboard
-- [ ] Weather integration for crop insights
-- [ ] Insurance and credit facilities
-- [ ] Cold chain logistics tracking
-- [ ] Multi-currency support
-- [ ] Farmer community forums
-- [ ] Video consultations with agronomists
+```bash
+python -c "import secrets,base64;print(secrets.token_urlsafe(48));print(base64.b64encode(secrets.token_bytes(32)).decode())"
+```
 
----
+## 5. How to use the AI prompt and checklist
 
-## 🤝 Contributing
+1. Copy `KISANNEXUS_MASTER_PROMPT.md`, `CHECKLIST.md`, `scripts/checklist_status.py` into the repo.
+2. In Claude Code / Cursor / Copilot Agent, paste the **launcher prompt** from Section 0 of the master prompt.
+3. Let it do **Phase 0 (audit)** first. Read `GAP_ANALYSIS.md` and approve.
+4. Continue phase by phase. After each phase run `python scripts/checklist_status.py`.
+5. An item is complete only when it is `[x]` in `CHECKLIST.md` **and** has evidence in `PROGRESS.md`.
 
-We welcome contributions! Please follow these steps:
+`PROGRESS.md` template:
 
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
+```markdown
+## F-08 Fair-price engine
+- Date: 2026-12-02
+- Command: pytest ml-service -k pricing -q
+- Result: 6 passed
+- Notes: GBR residual clipped to ±10%
+```
 
----
+## 6. Build phases at a glance
 
-## 📄 License
+| Phase | Topic | Checklist groups |
+|---|---|---|
+| 0 | Audit existing repo | A |
+| 1 | Docker, env, skeletons | B, C |
+| 2 | DB models, auth, RBAC, DPDP consent | C, D, X |
+| 3 | Marketplace, RFQ, orders, escrow | M, O |
+| 4 | Hash-chain ledger | L |
+| 5 | Data pipeline (mandi, weather, MSP) | P |
+| 6 | Forecasting (LSTM + XGBoost) | F |
+| 7 | Fair-pricing engine + SHAP + fairness audit | F, G |
+| 8 | Multilingual chatbot, voice, RAG advisory | N |
+| 9 | Quality grading CNN + IoT | Q |
+| 10 | Fraud / collusion detection | Q |
+| 11 | Notifications, inventory, logistics, FPO analytics | I, O, E |
+| 12 | Frontend PWA, i18n, offline | U |
+| 13 | Security & privacy | X, D |
+| 14 | Testing | T |
+| 15 | CI/CD, deployment | Y |
+| 16 | Evaluation → report numbers | V |
+| 17 | Report fixes, docs, demo | R, Z |
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+## 7. Honest-results policy
 
----
+Every metric in the report (MAPE, accuracy, pilot income, etc.) must be produced by code in this repo and saved in
+`reports/metrics/`. Anything from synthetic data or simulation is labelled **SIMULATED**. Do not copy numbers from
+the PDF into the app or the report unless a script reproduced them.
 
-## 👥 Team
+## 8. Report problems to fix (summary)
 
-**FarmLink** is built with ❤️ by developers passionate about transforming agriculture through technology.
+Cost total is Rs. 22,30,000 not 21,30,000 · team of 4 vs "5" · 6-week pilot plan vs 12-week results · six vs eight
+primary SDGs · MSP band metric on crops without MSP (tomato/onion/potato) · 2 M sentences vs 200 k pairs ·
+hyperspectral sensor cost unrealistic · references need verification. Details: Section 4 of the master prompt.
 
----
+## 9. Known limitations
 
-## 📞 Support
+- Public data has prices and arrivals, not true demand; the "demand index" is derived.
+- Real escrow needs an RBI-licensed partner; this repo uses a mock/test-mode provider.
+- Hyperledger Fabric and Kafka are optional scale-out items.
+- Translations need native-speaker review.
 
-For questions or support:
-- 📧 Email: support@farmlink.com
-- 🐛 Issues: [GitHub Issues](https://github.com/samarthdarak24-cpu/farmlink/issues)
-- 💬 Discussions: [GitHub Discussions](https://github.com/samarthdarak24-cpu/farmlink/discussions)
+## 10. Licence and credits
 
----
-
-## 🌟 Acknowledgments
-
-- OpenAI for GPT-4 API
-- Daily.co for WebRTC infrastructure
-- All open-source contributors
-
----
-
-**Made with 🌾 for farmers, by innovators.**
+Add your licence (e.g. MIT) here. Data: Government of India Open Government Data (data.gov.in), Open-Meteo.
