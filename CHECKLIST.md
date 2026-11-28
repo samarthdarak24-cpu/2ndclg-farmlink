@@ -18,13 +18,13 @@
 - [~] A-05 [MUST] Wrote migration plan (what is kept, moved, rewritten) and risks. *Verify:* section exists; owner reviewed
 
 ## B — INFRASTRUCTURE AND DOCKER (Phase 1)
-- [ ] B-01 [MUST] `.env.example` committed, real `.env` git-ignored. *Verify:* `git check-ignore .env`
-- [ ] B-02 [MUST] `docker-compose.yml` with postgres, mongo, redis, mosquitto, minio, backend, ml-service, web, nginx. *Verify:* `docker compose config`
-- [ ] B-03 [MUST] One command start works on a clean machine. *Verify:* `cp .env.example .env && docker compose up --build -d`
-- [ ] B-04 [MUST] Health endpoints green. *Verify:* `curl localhost:8080/api/health`
-- [ ] B-05 [SHOULD] `Makefile` targets: `up`, `down`, `test`, `eval`, `seed`, `lint`. *Verify:* `make test`
-- [ ] B-06 [SHOULD] nginx rate limiting and routing; `ml-service` not publicly exposed. *Verify:* `curl localhost:8001` from host fails
-- [ ] B-07 [OPT] Kafka-compatible broker (Redpanda) as docker profile `kafka`. *Verify:* `docker compose --profile kafka up -d`
+- [x] B-01 [MUST] `.env.example` committed, real `.env` git-ignored. *Verify:* `git check-ignore .env`
+- [x] B-02 [MUST] `docker-compose.yml` with postgres, mongo, redis, mosquitto, minio, backend, ml-service, web, nginx. *Verify:* `docker compose config`
+- [x] B-03 [MUST] One command start works on a clean machine. *Verify:* `cp .env.example .env && docker compose up --build -d`
+- [x] B-04 [MUST] Health endpoints green. *Verify:* `curl localhost:8080/api/health`
+- [~] B-05 [SHOULD] `Makefile` targets: `up`, `down`, `test`, `eval`, `seed`, `lint`. *Verify:* `make test`
+- [x] B-06 [SHOULD] nginx rate limiting and routing; `ml-service` not publicly exposed. *Verify:* `curl localhost:8001` from host fails
+- [-] B-07 [OPT] Kafka-compatible broker (Redpanda) as docker profile `kafka`. *Verify:* `docker compose --profile kafka up -d`
 
 ## C — BACKEND CORE (Phase 1–2)
 - [ ] C-01 [MUST] FastAPI app with module routers: auth, marketplace, orders, payments, quality, fpo, ledger, grievance, assistant, admin. *Verify:* `/docs` lists all
