@@ -18,7 +18,8 @@ def utcnow() -> datetime:
 class User(Base):
     __tablename__ = "users"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=uid)
-    phone: Mapped[str] = mapped_column(String, unique=True, index=True)
+    phone: Mapped[str] = mapped_column(String)
+    phone_hash: Mapped[str] = mapped_column(String, unique=True, index=True)
     name: Mapped[str] = mapped_column(String)
     password_hash: Mapped[str] = mapped_column(String)
     role: Mapped[str] = mapped_column(String, index=True)
@@ -196,4 +197,12 @@ class AIDecision(Base):
     output: Mapped[dict] = mapped_column(JSON)
     model_version: Mapped[str] = mapped_column(String, default="rule-v1")
     user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class IdempotencyKey(Base):
+    __tablename__ = "idempotency_keys"
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    scope: Mapped[str] = mapped_column(String, primary_key=True)
+    response: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

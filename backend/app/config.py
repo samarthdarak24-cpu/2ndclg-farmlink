@@ -5,7 +5,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     database_url: str = "postgresql+psycopg2://kisan:change_me@postgres:5432/kisannexus"
-    jwt_secret: str = "change_me"
+    jwt_secret: str = "kisannexus-development-only-key-change-me-32b"
     jwt_expire_min: int = 30
     field_encryption_key: str = ""
     ml_service_url: str = "http://ml-service:8001"

@@ -1,12 +1,23 @@
+import json
+import logging
 import uuid
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from slowapi.errors import RateLimitExceeded
+from slowapi import _rate_limit_exceeded_handler
 
 from .config import settings
+from .limiting import limiter
+from .modules import admin, assistant, auth, fpo, grievance, ledger, marketplace, orders, payments, quality
 
-app = FastAPI(title="KisanNexus API", version="1.0.0")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+logger = logging.getLogger("kisannexus")
+
+app = FastAPI(title="KisanNexus API", version="1.0.0", docs_url="/api/docs")
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 app.add_middleware(
     CORSMiddleware,
@@ -20,6 +31,17 @@ app.add_middleware(
 @app.middleware("http")
 async def request_context(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID", str(uuid.uuid4()))
+    request.state.request_id = request_id
+    logger.info(
+        json.dumps(
+            {
+                "event": "request",
+                "request_id": request_id,
+                "method": request.method,
+                "path": request.url.path,
+            }
+        )
+    )
     response = await call_next(request)
     response.headers["X-Request-ID"] = request_id
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -30,10 +52,15 @@ async def request_context(request: Request, call_next):
 
 @app.exception_handler(Exception)
 async def unhandled(request: Request, exc: Exception):
+    logger.exception(json.dumps({"event": "error", "request_id": getattr(request.state, "request_id", None)}))
     return JSONResponse(
         status_code=500,
-        content={"error": "internal_error", "request_id": request.headers.get("X-Request-ID")},
+        content={"error": "internal_error", "request_id": getattr(request.state, "request_id", None)},
     )
+
+
+for module in (auth, marketplace, orders, payments, quality, fpo, ledger, grievance, assistant, admin):
+    app.include_router(module.router)
 
 
 @app.get("/health")

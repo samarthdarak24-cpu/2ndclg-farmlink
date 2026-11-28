@@ -27,61 +27,61 @@
 - [-] B-07 [OPT] Kafka-compatible broker (Redpanda) as docker profile `kafka`. *Verify:* `docker compose --profile kafka up -d`
 
 ## C — BACKEND CORE (Phase 1–2)
-- [ ] C-01 [MUST] FastAPI app with module routers: auth, marketplace, orders, payments, quality, fpo, ledger, grievance, assistant, admin. *Verify:* `/docs` lists all
-- [ ] C-02 [MUST] SQLAlchemy models + Alembic migration for all tables in Phase 2. *Verify:* `alembic upgrade head` on empty DB
-- [ ] C-03 [MUST] Config via pydantic-settings; no secrets in code. *Verify:* `grep -R "password" backend/app` shows no literals
-- [ ] C-04 [MUST] Backend → ML client with timeout, retry and fallback (rule price if ML down). *Verify:* stop ml-service, create listing still works
-- [ ] C-05 [SHOULD] Structured logging and request IDs. *Verify:* log line has request id
+- [x] C-01 [MUST] FastAPI app with module routers: auth, marketplace, orders, payments, quality, fpo, ledger, grievance, assistant, admin. *Verify:* `/docs` lists all
+- [x] C-02 [MUST] SQLAlchemy models + Alembic migration for all tables in Phase 2. *Verify:* `alembic upgrade head` on empty DB
+- [x] C-03 [MUST] Config via pydantic-settings; no secrets in code. *Verify:* `grep -R "password" backend/app` shows no literals
+- [x] C-04 [MUST] Backend → ML client with timeout, retry and fallback (rule price if ML down). *Verify:* stop ml-service, create listing still works
+- [x] C-05 [SHOULD] Structured logging and request IDs. *Verify:* log line has request id
 
 ## D — DATA STORES AND RESILIENCE
-- [ ] D-01 [MUST] PostgreSQL used for transactions/prices/ledger. *Verify:* `\dt` shows tables
-- [ ] D-02 [SHOULD] MongoDB stores chat logs and IoT telemetry (with consent). *Verify:* document count after chat
-- [ ] D-03 [SHOULD] Redis caches forecasts and fair prices (TTL). *Verify:* `redis-cli ttl <key>`
-- [ ] D-04 [SHOULD] S3/MinIO stores produce photos and documents. *Verify:* upload returns object URL
-- [ ] D-05 [SHOULD] Backup + restore script tested (RPO/RTO documented). *Verify:* restore drill logged
-- [ ] D-06 [OPT] Multi-AZ deployment notes for 99.9% SLA in README. *Verify:* section exists
+- [x] D-01 [MUST] PostgreSQL used for transactions/prices/ledger. *Verify:* `\dt` shows tables
+- [~] D-02 [SHOULD] MongoDB stores chat logs and IoT telemetry (with consent). *Verify:* document count after chat
+- [~] D-03 [SHOULD] Redis caches forecasts and fair prices (TTL). *Verify:* `redis-cli ttl <key>`
+- [~] D-04 [SHOULD] S3/MinIO stores produce photos and documents. *Verify:* upload returns object URL
+- [~] D-05 [SHOULD] Backup + restore script tested (RPO/RTO documented). *Verify:* restore drill logged
+- [-] D-06 [OPT] Multi-AZ deployment notes for 99.9% SLA in README. *Verify:* section exists
 
 ## X — SECURITY, PRIVACY, DPDP
-- [ ] X-01 [MUST] Argon2 password hashing; JWT with expiry; role claim. *Verify:* `test_auth.py`
-- [ ] X-02 [MUST] RBAC on every route + object-level ownership checks. *Verify:* buyer cannot read another buyer's order (403/404)
-- [ ] X-03 [MUST] Consent captured per purpose, in user's language, stored with timestamp. *Verify:* `consents` row after register
-- [ ] X-04 [MUST] `/me/data-export` returns user's data; `DELETE /me` anonymises PII. *Verify:* tests
-- [ ] X-05 [MUST] Sensitive fields (phone, bank/UPI) encrypted with AES-256-GCM. *Verify:* DB value is ciphertext
-- [ ] X-06 [MUST] Input validation (Pydantic), parameterised queries only, CORS allow-list, security headers. *Verify:* ZAP baseline
-- [ ] X-07 [MUST] Login rate limit 5/min per IP. *Verify:* 6th attempt returns 429
-- [ ] X-08 [SHOULD] TLS 1.3 + HSTS in nginx for production profile. *Verify:* `openssl s_client -tls1_3`
-- [ ] X-09 [SHOULD] Analytics endpoints anonymised to district level. *Verify:* no phone/name in analytics output
-- [ ] X-10 [SHOULD] `pip-audit` and `npm audit` clean of critical issues. *Verify:* command output saved
-- [ ] X-11 [SHOULD] File upload checks (type, size ≤ 5 MB). *Verify:* `.exe` rejected
-- [ ] X-12 [SHOULD] OWASP ZAP baseline scan report in `tests/security/`. *Verify:* report file
+- [x] X-01 [MUST] Argon2 password hashing; JWT with expiry; role claim. *Verify:* `test_auth.py`
+- [x] X-02 [MUST] RBAC on every route + object-level ownership checks. *Verify:* buyer cannot read another buyer's order (403/404)
+- [x] X-03 [MUST] Consent captured per purpose, in user's language, stored with timestamp. *Verify:* `consents` row after register
+- [x] X-04 [MUST] `/me/data-export` returns user's data; `DELETE /me` anonymises PII. *Verify:* tests
+- [x] X-05 [MUST] Sensitive fields (phone, bank/UPI) encrypted with AES-256-GCM. *Verify:* DB value is ciphertext
+- [~] X-06 [MUST] Input validation (Pydantic), parameterised queries only, CORS allow-list, security headers. *Verify:* ZAP baseline
+- [x] X-07 [MUST] Login rate limit 5/min per IP. *Verify:* 6th attempt returns 429
+- [~] X-08 [SHOULD] TLS 1.3 + HSTS in nginx for production profile. *Verify:* `openssl s_client -tls1_3`
+- [x] X-09 [SHOULD] Analytics endpoints anonymised to district level. *Verify:* no phone/name in analytics output
+- [~] X-10 [SHOULD] `pip-audit` and `npm audit` clean of critical issues. *Verify:* command output saved
+- [x] X-11 [SHOULD] File upload checks (type, size ≤ 5 MB). *Verify:* `.exe` rejected
+- [~] X-12 [SHOULD] OWASP ZAP baseline scan report in `tests/security/`. *Verify:* report file
 
 ## M — MARKETPLACE AND RFQ
-- [ ] M-01 [MUST] Roles: farmer, fpo, buyer, admin; admin verification badge for FPO/buyer. *Verify:* unverified buyer cannot order
-- [ ] M-02 [MUST] Create/edit/close listing (crop, variety, qty, grade, ask price, district). *Verify:* test
-- [ ] M-03 [MUST] Search + filters (crop, district, grade, price range, text). *Verify:* test
-- [ ] M-04 [MUST] Ranking boosts small/marginal farmers (< 2 ha). *Verify:* ranking unit test
-- [ ] M-05 [MUST] RFQ create + quotes + accept quote → order. *Verify:* test
-- [ ] M-06 [MUST] Listing shows fair-price band and BELOW/FAIR/ABOVE label with reasons. *Verify:* UI screenshot
-- [ ] M-07 [SHOULD] Match suggestions: top buyers for a listing, top listings for an RFQ. *Verify:* endpoint returns ≥ 3
-- [ ] M-08 [SHOULD] Idempotency-Key on create endpoints. *Verify:* duplicate POST creates one row
+- [x] M-01 [MUST] Roles: farmer, fpo, buyer, admin; admin verification badge for FPO/buyer. *Verify:* unverified buyer cannot order
+- [x] M-02 [MUST] Create/edit/close listing (crop, variety, qty, grade, ask price, district). *Verify:* test
+- [x] M-03 [MUST] Search + filters (crop, district, grade, price range, text). *Verify:* test
+- [x] M-04 [MUST] Ranking boosts small/marginal farmers (< 2 ha). *Verify:* ranking unit test
+- [x] M-05 [MUST] RFQ create + quotes + accept quote → order. *Verify:* test
+- [~] M-06 [MUST] Listing shows fair-price band and BELOW/FAIR/ABOVE label with reasons. *Verify:* UI screenshot
+- [x] M-07 [SHOULD] Match suggestions: top buyers for a listing, top listings for an RFQ. *Verify:* endpoint returns ≥ 3
+- [x] M-08 [SHOULD] Idempotency-Key on create endpoints. *Verify:* duplicate POST creates one row
 
 ## O — ORDERS, ESCROW, INVENTORY, LOGISTICS, FPO
-- [ ] O-01 [MUST] Order state machine with allowed transitions only. *Verify:* invalid transition test
-- [ ] O-02 [MUST] Escrow hold on payment; release only after delivery confirmation. *Verify:* test
-- [ ] O-03 [MUST] PaymentProvider interface with MockEscrow; Razorpay test-mode adapter. *Verify:* test payment in test mode
-- [ ] O-04 [MUST] FPO inventory (lots, grades, quantities) + aggregation of member produce. *Verify:* test
-- [ ] O-05 [MUST] FPO analytics (volume, realised vs mandi, bargaining index, participation). *Verify:* endpoint JSON
-- [ ] O-06 [SHOULD] Logistics requests with nearest-buyer matching (Haversine). *Verify:* test
-- [ ] O-07 [SHOULD] Cold-chain readings with alert outside 2–8 °C. *Verify:* alert created
-- [ ] O-08 [OPT] Digital invoice PDF per order (paperless). *Verify:* PDF downloads
+- [x] O-01 [MUST] Order state machine with allowed transitions only. *Verify:* invalid transition test
+- [x] O-02 [MUST] Escrow hold on payment; release only after delivery confirmation. *Verify:* test
+- [x] O-03 [MUST] PaymentProvider interface with MockEscrow; Razorpay test-mode adapter. *Verify:* test payment in test mode
+- [x] O-04 [MUST] FPO inventory (lots, grades, quantities) + aggregation of member produce. *Verify:* test
+- [x] O-05 [MUST] FPO analytics (volume, realised vs mandi, bargaining index, participation). *Verify:* endpoint JSON
+- [x] O-06 [SHOULD] Logistics requests with nearest-buyer matching (Haversine). *Verify:* test
+- [x] O-07 [SHOULD] Cold-chain readings with alert outside 2–8 °C. *Verify:* alert created
+- [-] O-08 [OPT] Digital invoice PDF per order (paperless). *Verify:* PDF downloads
 
 ## L — LEDGER (BLOCKCHAIN-STYLE)
-- [ ] L-01 [MUST] Hash-chain `ledger_entries` with `append()` in same DB transaction as the event. *Verify:* test
-- [ ] L-02 [MUST] `GET /ledger/verify` detects tampering. *Verify:* edit a payload → `valid:false`
-- [ ] L-03 [MUST] Events logged: listing, fair price, order status, payment hold/release, grievance, AI decision. *Verify:* rows exist
-- [ ] L-04 [SHOULD] Public price-history view per order/listing. *Verify:* UI/endpoint
-- [ ] L-05 [OPT] Merkle-root anchoring batch every N minutes (addresses ~150 ms latency note). *Verify:* job log
-- [ ] L-06 [OPT] Hyperledger Fabric adapter behind the same interface. *Verify:* Fabric test network writes a record
+- [x] L-01 [MUST] Hash-chain `ledger_entries` with `append()` in same DB transaction as the event. *Verify:* test
+- [x] L-02 [MUST] `GET /ledger/verify` detects tampering. *Verify:* edit a payload → `valid:false`
+- [x] L-03 [MUST] Events logged: listing, fair price, order status, payment hold/release, grievance, AI decision. *Verify:* rows exist
+- [x] L-04 [SHOULD] Public price-history view per order/listing. *Verify:* UI/endpoint
+- [-] L-05 [OPT] Merkle-root anchoring batch every N minutes (addresses ~150 ms latency note). *Verify:* job log
+- [-] L-06 [OPT] Hyperledger Fabric adapter behind the same interface. *Verify:* Fabric test network writes a record
 
 ## P — DATA PIPELINE
 - [ ] P-01 [MUST] data.gov.in API key obtained; `ingest_mandi.py` loads records without duplicates. *Verify:* run twice, same count
