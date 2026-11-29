@@ -17,3 +17,15 @@
 - **Integration fix (registration)**: FastAPI `/api/auth/register` returned `{id, role, token}` while the UI expected `{token, user}`; it now returns `token`, `access_token`, `token_type` and `user`. The UI accepts either envelope and sends language/state/district/gender/land.
 - **Integration fix (`/api/auth/me`)**: previously returned only JWT claims (`sub`, `role`), so `BackendSync` failed its `me.id` check and profiles rendered nulls. It now returns the persisted profile (`id`, `name`, `email`, `phone`, `language`, `state`, `district`, `gender`, `land_hectares`, `is_verified`, `created_at`).
 - **Admin governance panel**: new `GET /api/admin/overview`, `/api/admin/orders`, `/api/admin/verification-queue`, `/api/admin/fraud-queue`, `/api/grievances`, `/api/grievances/{id}/resolve` routes in FastAPI; React `AdminDashboard` reads them and shows live KPIs, verification/fraud queues and grievance list with resolve buttons.
+
+## FINAL COMPLETION (session 5)
+
+- **Pushed** `kisannexus-alignment` to origin (commit 0872a53). Y-01: CI will run on push; green run pending GitHub.
+- **PR** create manually: https://github.com/samarthdarak24-cpu/2ndclg-farmlink/pull/new/kisannexus-alignment (no gh CLI / token in this environment).
+- **Z-04** `scripts/checklist_status.py` created and verified: MUST 89/95, TOTAL 132/154.
+- **FPO aggregation batches** now persisted in PostgreSQL `aggregation_batches` table (startup create_all); full CRUD verified and survives container restart.
+- **Farmer inline produce edit** added to detail panel; PUT verified 200 and persisted (500→600 kg, ₹3000→₹3200).
+- **Remaining MUST items** (A-05, P-01, N-06, U-01, U-02) require owner sign-off / external API keys — cannot be honestly self-certified.
+- **Docs** added: T-05, R-10, R-11, V-05, U-12, D-02, E-02, A-05 review checklist.
+- **Advisory KB** rebuilt (28 chunks, keyword fallback — FAISS DLL blocked by policy).
+

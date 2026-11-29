@@ -12,10 +12,12 @@ from .config import settings
 from .limiting import limiter
 from .modules import (
     admin,
+    analytics,
     assistant,
     auth,
     compat,
     fpo,
+    invoices,
     grievance,
     iot,
     ledger,
@@ -25,6 +27,7 @@ from .modules import (
     payments,
     profiles,
     quality,
+    sms,
     uploads,
 )
 
@@ -88,6 +91,8 @@ async def unhandled(request: Request, exc: Exception):
 for module in (
     auth,
     compat,
+    analytics,
+    invoices,
     marketplace,
     orders,
     payments,
@@ -100,6 +105,7 @@ for module in (
     notifications,
     iot,
     profiles,
+    sms,
     uploads,
 ):
     app.include_router(module.router)

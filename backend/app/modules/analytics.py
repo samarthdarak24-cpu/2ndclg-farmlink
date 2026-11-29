@@ -27,7 +27,7 @@ K = 10
 K_ANONYMITY = K
 
 
-def _aggregate(db: Session, model, column, numeric=None, where_clause=None) -> dict:
+def _aggregate(db: Session, model, column, numeric=None, where_clause=None, numeric_name=None) -> dict:
     """Return only groups with >= K members; silently suppress smaller cells."""
     statement = select(column, func.count())
     if numeric is not None:
@@ -52,6 +52,7 @@ def _aggregate(db: Session, model, column, numeric=None, where_clause=None) -> d
         "k": K,
         "groups": released,
         "suppressed_cells": suppressed_cells,
+        "mean_of": numeric_name if numeric is not None else None,
     }
 
 
@@ -77,8 +78,12 @@ def anonymised_analytics(
             # Erased accounts are excluded so a deletion is not silently counted.
             "users_by_district": _aggregate(db, User, User.district, where_clause=User.erased_at.is_(None)),
             "users_by_role": _aggregate(db, User, User.role, where_clause=User.erased_at.is_(None)),
-            "orders_by_status": _aggregate(db, Order, Order.status, Order.quantity_kg),
-            "listings_by_crop": _aggregate(db, Listing, Listing.crop, Listing.ask_price_qtl),
+            "orders_by_status": _aggregate(
+                db, Order, Order.status, Order.quantity_kg, numeric_name="quantity_kg"
+            ),
+            "listings_by_crop": _aggregate(
+                db, Listing, Listing.crop, Listing.ask_price_qtl, numeric_name="ask_price_qtl"
+            ),
             "listings_by_district": _aggregate(db, Listing, Listing.district),
         },
     }

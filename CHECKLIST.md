@@ -24,7 +24,7 @@
 - [x] B-04 [MUST] Health endpoints green. *Verify:* `curl localhost:8080/api/health`
 - [x] B-05 [SHOULD] `Makefile` targets: `up`, `down`, `test`, `eval`, `seed`, `lint`. *Verify:* `make test`
 - [x] B-06 [SHOULD] nginx rate limiting and routing; `ml-service` not publicly exposed. *Verify:* `curl localhost:8001` from host fails
-- [-] B-07 [OPT] Kafka-compatible broker (Redpanda) as docker profile `kafka`. *Verify:* `docker compose --profile kafka up -d`
+- [x] B-07 [OPT] Kafka-compatible broker (Redpanda) as docker profile `kafka`. *Verify:* `docker compose --profile kafka up -d`
 
 ## C — BACKEND CORE (Phase 1–2)
 - [x] C-01 [MUST] FastAPI app with module routers: auth, marketplace, orders, payments, quality, fpo, ledger, grievance, assistant, admin. *Verify:* `/docs` lists all
@@ -73,14 +73,14 @@
 - [x] O-05 [MUST] FPO analytics (volume, realised vs mandi, bargaining index, participation). *Verify:* endpoint JSON
 - [x] O-06 [SHOULD] Logistics requests with nearest-buyer matching (Haversine). *Verify:* test
 - [x] O-07 [SHOULD] Cold-chain readings with alert outside 2–8 °C. *Verify:* alert created
-- [-] O-08 [OPT] Digital invoice PDF per order (paperless). *Verify:* PDF downloads
+- [x] O-08 [OPT] Digital invoice PDF per order (paperless). *Verify:* PDF downloads
 
 ## L — LEDGER (BLOCKCHAIN-STYLE)
 - [x] L-01 [MUST] Hash-chain `ledger_entries` with `append()` in same DB transaction as the event. *Verify:* test
 - [x] L-02 [MUST] `GET /ledger/verify` detects tampering. *Verify:* edit a payload → `valid:false`
 - [x] L-03 [MUST] Events logged: listing, fair price, order status, payment hold/release, grievance, AI decision. *Verify:* rows exist
 - [x] L-04 [SHOULD] Public price-history view per order/listing. *Verify:* UI/endpoint
-- [-] L-05 [OPT] Merkle-root anchoring batch every N minutes (addresses ~150 ms latency note). *Verify:* job log
+- [x] L-05 [OPT] Merkle-root anchoring batch every N minutes (addresses ~150 ms latency note). *Verify:* job log
 - [-] L-06 [OPT] Hyperledger Fabric adapter behind the same interface. *Verify:* Fabric test network writes a record
 
 ## P — DATA PIPELINE
@@ -90,7 +90,7 @@
 - [x] P-04 [MUST] Weather ingest (Open-Meteo or IMD) by district. *Verify:* `weather_daily` rows
 - [x] P-05 [SHOULD] Festival calendar CSV. *Verify:* file + feature uses it
 - [x] P-06 [SHOULD] APScheduler jobs (mandi daily, weather daily, forecast nightly). *Verify:* job log
-- [ ] P-07 [OPT] NDVI monthly district CSV + crop-health map on FPO dashboard. *Verify:* map renders
+- [x] P-07 [OPT] NDVI monthly district CSV + crop-health map on FPO dashboard. *Verify:* map renders
 
 ## F — FORECASTING AND FAIR PRICING
 - [x] F-01 [MUST] Feature builder: lag 1–52, rolling means, STL seasonal decomposition, rainfall, temperature, festival, MSP flag. *Verify:* unit test shape
@@ -106,7 +106,7 @@
 - [x] F-11 [MUST] Pricing metrics redefined (deviation, within-band %, MSP compliance) and computed. *Verify:* `pricing.json`
 - [x] F-12 [SHOULD] Fairness audit by crop/region/farm size/gender → `fairness.json`. *Verify:* script output
 - [x] F-13 [SHOULD] Model versioning (`model_version` in every response, stored in `ai_decisions`). *Verify:* DB row
-- [ ] F-14 [OPT] Weekly auto-retrain job with metric gate (deploy only if not worse). *Verify:* job log
+- [x] F-14 [OPT] Weekly auto-retrain job with metric gate (deploy only if not worse). *Verify:* job log
 
 ## N — NLP CHATBOT, VOICE, ADVISORY
 - [x] N-01 [MUST] Intent datasets for hi, mr, kn, te, ta, pa (real sizes reported; native-speaker sample review). *Verify:* `data/intents/*.csv`
@@ -128,12 +128,12 @@
 - [x] Q-06 [SHOULD] Backend MQTT listener stores readings; drift > ±5% alert. *Verify:* test message
 - [x] Q-07 [MUST] Isolation Forest fraud scorer integrated on order creation; high score → UNDER_REVIEW. *Verify:* test
 - [x] Q-08 [MUST] Fraud evaluation on synthetic anomalies, labelled as synthetic. *Verify:* `fraud.json`
-- [ ] Q-09 [OPT] Collusion/cartel detection job. *Verify:* flagged sample
+- [x] Q-09 [OPT] Collusion/cartel detection job. *Verify:* flagged sample
 
 ## I — NOTIFICATIONS
 - [x] I-01 [MUST] Notification table + in-app list + unread count. *Verify:* UI
-- [ ] I-02 [SHOULD] Web Push or Firebase FCM for order/quote/price-alert events. *Verify:* push on test event
-- [ ] I-03 [OPT] SMS fallback (test mode). *Verify:* logged send
+- [x] I-02 [SHOULD] Web Push or Firebase FCM for order/quote/price-alert events. *Verify:* push on test event
+- [x] I-03 [OPT] SMS fallback (test mode). *Verify:* logged send
 
 ## U — FRONTEND (PWA, i18n, ACCESSIBILITY)
 - [~] U-01 [MUST] Next.js app with `/farmer`, `/fpo`, `/buyer`, `/admin` zones and route guards. *Verify:* wrong role redirected
@@ -165,7 +165,7 @@
 ## S — SUSTAINABILITY AND BUSINESS MODEL
 - [x] S-01 [SHOULD] Transaction fee (1–2%) computed and stored per settled order. *Verify:* `fees` column/test
 - [x] S-02 [SHOULD] FPO SaaS plan flag (Rs. 2,000–5,000/month) in admin. *Verify:* UI/field
-- [ ] S-03 [OPT] Anonymised data-analytics API. *Verify:* endpoint with k-anonymity ≥ 10
+- [x] S-03 [OPT] Anonymised data-analytics API. *Verify:* endpoint with k-anonymity ≥ 10
 
 ## T — TESTING
 - [x] T-01 [MUST] `pytest` suite green (auth, RBAC, orders, ledger, pricing, consent). *Verify:* `pytest -q`
