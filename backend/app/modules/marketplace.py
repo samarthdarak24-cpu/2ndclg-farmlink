@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from ..clients.ml_client import fair_price
 from ..db import get_db
 from ..models import AIDecision, IdempotencyKey, Listing, Order, Quote, RFQ, User
+from ..modules.notifications import notify
 from ..security import require
 from ..services.ledger import append
 
@@ -89,6 +90,15 @@ def create_listing(
     )
     db.add(listing)
     db.flush()
+    if result["fair_price_qtl"] < payload.ask_price_qtl:
+        notify(
+            db,
+            user["sub"],
+            "FAIR_PRICE_BELOW_ASK",
+            "Fair price below your asking price",
+            f"Your {payload.crop} ask of {payload.ask_price_qtl} is above the fair price "
+            f"of {result['fair_price_qtl']} per quintal.",
+        )
     append(db, "LISTING_CREATED", {"listing_id": listing.id, "seller_id": user["sub"], "crop": payload.crop})
     append(
         db,
@@ -271,14 +281,58 @@ def accept_quote(
     rfq.status = "CLOSED"
     db.flush()
     append(db, "QUOTE_ACCEPTED", {"rfq_id": rfq_id, "quote_id": quote_id, "order_id": order.id})
+    notify(
+        db,
+        quote.seller_id,
+        "QUOTE_ACCEPTED",
+        "Your quote was accepted",
+        f"Your quote for {rfq.crop} was accepted. Order {order.id} created.",
+    )
+    notify(
+        db,
+        user["sub"],
+        "ORDER_PLACED",
+        "Order placed",
+        f"Order {order.id} was created from your accepted quote.",
+    )
     db.commit()
     return {"order_id": order.id, "status": order.status}
 
 
 @router.get("/matches/listings/{listing_id}")
 def match_buyers(listing_id: str, db: Session = Depends(get_db)):
-    buyers = db.scalars(select(User).where(User.role == "BUYER", User.is_verified.is_(True)).limit(10)).all()
-    return [{"id": b.id, "name": b.name, "district": b.district} for b in buyers]
+    """Rank verified buyers for a listing, same district first (E-03).
+
+    The schema stores district/state, not coordinates, so district is used as
+    the transport-distance proxy: a same-district buyer needs the shortest
+    haul. The response states the basis instead of inventing a distance.
+    """
+    listing = db.get(Listing, listing_id)
+    if listing is None:
+        raise HTTPException(404, "Listing not found")
+    buyers = db.scalars(
+        select(User).where(User.role == "BUYER", User.is_verified.is_(True)).limit(50)
+    ).all()
+
+    def rank(buyer: User) -> tuple:
+        same_district = bool(listing.district) and buyer.district.strip().lower() == listing.district.strip().lower()
+        same_state = bool(listing.state) and buyer.state.strip().lower() == listing.state.strip().lower()
+        return (0 if same_district else 1, 0 if same_state else 1, buyer.name.lower())
+
+    ranked = sorted(buyers, key=rank)[:10]
+    return [
+        {
+            "id": buyer.id,
+            "name": buyer.name,
+            "district": buyer.district,
+            "state": buyer.state,
+            "same_district": bool(listing.district)
+            and buyer.district.strip().lower() == listing.district.strip().lower(),
+            "match_basis": "district",
+            "rank": index + 1,
+        }
+        for index, buyer in enumerate(ranked)
+    ]
 
 
 @router.get("/matches/rfqs/{rfq_id}")
@@ -287,6 +341,25 @@ def match_listings(rfq_id: str, db: Session = Depends(get_db)):
     if rfq is None:
         raise HTTPException(404, "RFQ not found")
     listings = db.scalars(
-        select(Listing).where(Listing.crop.ilike(f"%{rfq.crop}%"), Listing.status == "ACTIVE").limit(10)
+        select(Listing).where(Listing.crop.ilike(f"%{rfq.crop}%"), Listing.status == "ACTIVE").limit(50)
     ).all()
-    return [{"id": item.id, "crop": item.crop, "ask_price_qtl": item.ask_price_qtl} for item in listings]
+    ranked = sorted(
+        listings,
+        key=lambda item: (
+            0 if rfq.district and item.district.strip().lower() == rfq.district.strip().lower() else 1,
+            item.ask_price_qtl,
+        ),
+    )[:10]
+    return [
+        {
+            "id": item.id,
+            "crop": item.crop,
+            "ask_price_qtl": item.ask_price_qtl,
+            "district": item.district,
+            "same_district": bool(rfq.district)
+            and item.district.strip().lower() == rfq.district.strip().lower(),
+            "match_basis": "district",
+            "rank": index + 1,
+        }
+        for index, item in enumerate(ranked)
+    ]

@@ -1,42 +1,57 @@
 import React, { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
 import { AppProvider } from './context/AppContext';
-import { SystemProvider } from './system/SystemContext';
 import { InitialLoader } from './components/InitialLoader';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
-import { ProductDetailModal } from './components/ProductDetailModal';
-import { QuoteRequestModal } from './components/QuoteRequestModal';
-import { VoiceAssistant } from './components/VoiceAssistant/VoiceAssistant';
+// The modals pull in framer-motion (and canvas-confetti). They are typed
+// React.lazy components and are only mounted when their context state is set,
+// so neither dependency enters the first-load graph (U-08).
+const ProductDetailModal = React.lazy(() =>
+  import('./components/ProductDetailModal').then((m) => ({ default: m.ProductDetailModal })),
+);
+const QuoteRequestModal = React.lazy(() =>
+  import('./components/QuoteRequestModal').then((m) => ({ default: m.QuoteRequestModal })),
+);
+// The voice widget pulls in the OpenAI SDK and the Pipecat transport, which are
+// dead weight for anyone who never opens the microphone. Loading it lazily keeps
+// them out of the first-load bundle (U-08).
+const VoiceAssistant = React.lazy(() =>
+  import('./components/VoiceAssistant/VoiceAssistant').then((m) => ({ default: m.VoiceAssistant })),
+);
 import { httpAuth } from './system/http';
-import { HomePage } from './pages/HomePage';
-import { CompleteLoginPage } from './pages/CompleteLoginPage';
-import { CompleteRegisterPage } from './pages/CompleteRegisterPage';
+import { useApp } from './context/AppContext';
+// Typed lazy wrapper: the generic helper in LazyExports erases props, so keep
+// this one explicit to preserve { role, title } on the placeholder (U-08).
+const DashboardPlaceholder = React.lazy(() =>
+  import('./pages/DashboardPlaceholder').then((m) => ({ default: m.DashboardPlaceholder })),
+);
 import {
+  HomePage, CompleteLoginPage, CompleteRegisterPage,
   MarketplacePage, AIInsightsPage, HowItWorksPage, AboutPage,
   TraceabilityPage, FarmersPage, BuyersPage, FpoPage, ContactPage,
-} from './pages/ContentPages';
-import { AdminDashboard } from './pages/Dashboards';
-import {
-  FpoAnalyticsDashboard,
-  BuyerAnalyticsDashboard,
-} from './components/dashboard/analyticsConfigs';
-import { LiveFarmerDashboard } from './components/dashboard/LiveFarmerDashboard';
-import { ToastProvider } from './components/dashboard/ui';
-import { DashboardPlaceholder, DemandForecastPage } from './pages/DashboardPlaceholder';
-import { FarmerPages, FpoPages, BuyerPages, AdminPages } from './pages/DashboardPages';
-import { AuthProvider } from './system/AuthContext';
-import { AppModeProvider } from './system/AppModeContext';
-import { LoginPage } from './pages/LoginPage';
-import { whenReady } from './system/store';
-import { syncOnce } from './system/backend-sync';
-import { RoleRoute, type GuardRole } from './system/RouteGuards';
-import {
+  AdminDashboard, FpoAnalyticsDashboard, BuyerAnalyticsDashboard, LiveFarmerDashboard,
+  DemandForecastPage,
   FpoLotsPage, FpoCertificatesPage, FpoRequirementsPage, FpoTraceabilityPage, FpoReportsPage,
   BuyerMatchesPage, BuyerBidsPage, BuyerEscrowPage, BuyerLogisticsPage,
   BuyerOrderDetailPage, BuyerRequirementDetailPage,
   AdminQualityPage, AdminTraceabilityPage, AdminAuditPage,
-} from './pages/NewRoutes';
+} from './pages/LazyExports';
+import { ToastProvider } from './components/dashboard/ui';
+// U-08: the dashboard module is ~5,600 lines and pulls in charts/motion/icons.
+// Load it only when a /farmer /fpo /buyer /admin route is actually rendered.
+const DashboardZone = React.lazy(() => import('./pages/DashboardZone'));
+import { AuthProvider } from './system/AuthContext';
+import { AppModeProvider } from './system/AppModeContext';
+// SystemProvider reads the Dexie-backed store. Loading it after the intro
+// loader keeps the IndexedDB layer out of the first-load graph (U-08).
+const SystemProvider = React.lazy(() =>
+  import('./system/SystemContext').then((m) => ({ default: m.SystemProvider })),
+);
+// Warm the deferred provider/store in parallel with the entry chunk. Without
+// this, the post-loader render pays an extra Slow-3G round trip (U-08).
+void import('./system/SystemContext');
+import { RoleRoute, type GuardRole } from './system/RouteGuards';
 
 /** Lowercase URL prefix → the role the section belongs to. */
 const SECTION_ROLE: Record<'farmer' | 'fpo' | 'buyer' | 'admin', GuardRole> = {
@@ -136,8 +151,11 @@ const BackendSync: React.FC = () => {
 
   useEffect(() => {
     let cancelled = false;
-    whenReady
-      .then(() => { if (!cancelled) return syncOnce(); })
+    // The store + sync module are ~40 KB gzip; fetch them only when a dashboard
+    // is actually in play instead of on every first load (U-08).
+    Promise.all([import('./system/store'), import('./system/backend-sync')])
+      .then(([{ whenReady }, { syncOnce }]) =>
+        whenReady.then(() => { if (!cancelled) return syncOnce(); }))
       .catch(() => { /* store hydration failed — keep demo data */ });
     return () => { cancelled = true; };
   }, [isDashboard]);
@@ -250,6 +268,21 @@ const ForgotPassword: React.FC = () => {
   );
 };
 
+/**
+ * Modal host. Both modals are lazy chunks; mounting them only while their
+ * context state is non-null keeps framer-motion/confetti off the critical path.
+ */
+const LazyModals: React.FC = () => {
+  const { selectedProduct, quoteModalProduct } = useApp();
+  if (!selectedProduct && !quoteModalProduct) return null;
+  return (
+    <React.Suspense fallback={null}>
+      {selectedProduct && <ProductDetailModal />}
+      {quoteModalProduct && <QuoteRequestModal />}
+    </React.Suspense>
+  );
+};
+
 export const App: React.FC = () => {
   const [loaderComplete, setLoaderComplete] = useState(false);
 
@@ -261,11 +294,13 @@ export const App: React.FC = () => {
             <Router>
               {!loaderComplete && <InitialLoader onComplete={() => setLoaderComplete(true)} />}
               {loaderComplete && (
-                <SystemProvider>
-                  <ScrollToTop />
-                  <BackendSync />
-                  <AppContent />
-                </SystemProvider>
+                <React.Suspense fallback={null}>
+                  <SystemProvider>
+                    <ScrollToTop />
+                    <BackendSync />
+                    <AppContent />
+                  </SystemProvider>
+                </React.Suspense>
               )}
             </Router>
           </AppProvider>
@@ -284,65 +319,65 @@ export const AppContent: React.FC = () => {
 
   const routeMap: Record<string, Record<string, React.ReactNode>> = {
     farmer: {
-      marketplace: <FarmerPages.Marketplace />,
-      farm: <FarmerPages.Farm />, produce: <FarmerPages.Produce />, orders: <FarmerPages.Orders />,
-      logistics: <FarmerPages.Logistics />, 'ai-intelligence': <FarmerPages.AIIntelligence />,
-      'ai-insights': <FarmerPages.AIInsights />, demand: <FarmerPages.Demand />,
-      price: <FarmerPages.Price />, 'quality-verify': <FarmerPages.Quality />,
-      traceability: <FarmerPages.Traceability />, payments: <FarmerPages.Payments />,
-      schemes: <FarmerPages.Schemes />, assistant: <FarmerPages.Assistant />,
-      settings: <FarmerPages.Settings />,
-      blockchain: <FarmerPages.Blockchain />,
+      marketplace: <DashboardZone zone="farmer" page="Marketplace" />,
+      farm: <DashboardZone zone="farmer" page="Farm" />, produce: <DashboardZone zone="farmer" page="Produce" />, orders: <DashboardZone zone="farmer" page="Orders" />,
+      logistics: <DashboardZone zone="farmer" page="Logistics" />, 'ai-intelligence': <DashboardZone zone="farmer" page="AIIntelligence" />,
+      'ai-insights': <DashboardZone zone="farmer" page="AIInsights" />, demand: <DashboardZone zone="farmer" page="Demand" />,
+      price: <DashboardZone zone="farmer" page="Price" />, 'quality-verify': <DashboardZone zone="farmer" page="Quality" />,
+      traceability: <DashboardZone zone="farmer" page="Traceability" />, payments: <DashboardZone zone="farmer" page="Payments" />,
+      schemes: <DashboardZone zone="farmer" page="Schemes" />, assistant: <DashboardZone zone="farmer" page="Assistant" />,
+      settings: <DashboardZone zone="farmer" page="Settings" />,
+      blockchain: <DashboardZone zone="farmer" page="Blockchain" />,
     },
     fpo: {
-      farmers: <FpoPages.Farmers />, produce: <FpoPages.Produce />,
-      'stock-hub': <FpoPages.Aggregation />,
+      farmers: <DashboardZone zone="fpo" page="Farmers" />, produce: <DashboardZone zone="fpo" page="Produce" />,
+      'stock-hub': <DashboardZone zone="fpo" page="Aggregation" />,
       lots: <FpoLotsPage />,
-      orders: <FpoPages.Orders />, buyers: <FpoPages.Buyers />,
-      analytics: <FpoPages.Analytics />,
-      schemes: <FpoPages.Schemes />, assistant: <FpoPages.Assistant />,
-      marketplace: <FpoPages.Marketplace />,
-      inventory: <FpoPages.Inventory />,
+      orders: <DashboardZone zone="fpo" page="Orders" />, buyers: <DashboardZone zone="fpo" page="Buyers" />,
+      analytics: <DashboardZone zone="fpo" page="Analytics" />,
+      schemes: <DashboardZone zone="fpo" page="Schemes" />, assistant: <DashboardZone zone="fpo" page="Assistant" />,
+      marketplace: <DashboardZone zone="fpo" page="Marketplace" />,
+      inventory: <DashboardZone zone="fpo" page="Inventory" />,
       requirements: <FpoRequirementsPage />,
-      quality: <FpoPages.Quality />,
+      quality: <DashboardZone zone="fpo" page="Quality" />,
       certificates: <FpoCertificatesPage />,
-      payments: <FpoPages.Payments />,
-      logistics: <FpoPages.Logistics />,
+      payments: <DashboardZone zone="fpo" page="Payments" />,
+      logistics: <DashboardZone zone="fpo" page="Logistics" />,
       traceability: <FpoTraceabilityPage />,
       reports: <FpoReportsPage />,
-      'ai-insights': <FpoPages.AiInsights />,
-      settings: <FpoPages.Settings />,
-      blockchain: <FpoPages.Blockchain />,
+      'ai-insights': <DashboardZone zone="fpo" page="AiInsights" />,
+      settings: <DashboardZone zone="fpo" page="Settings" />,
+      blockchain: <DashboardZone zone="fpo" page="Blockchain" />,
     },
     buyer: {
-      marketplace: <BuyerPages.Marketplace />, orders: <BuyerPages.Orders />, suppliers: <BuyerPages.Suppliers />,
-      procurement: <BuyerPages.Procurement />,
-      requirements: <BuyerPages.Requirements />,
+      marketplace: <DashboardZone zone="buyer" page="Marketplace" />, orders: <DashboardZone zone="buyer" page="Orders" />, suppliers: <DashboardZone zone="buyer" page="Suppliers" />,
+      procurement: <DashboardZone zone="buyer" page="Procurement" />,
+      requirements: <DashboardZone zone="buyer" page="Requirements" />,
       matches: <BuyerMatchesPage />,
       bids: <BuyerBidsPage />,
-      quality: <BuyerPages.Quality />,
-      payments: <BuyerPages.Payments />,
+      quality: <DashboardZone zone="buyer" page="Quality" />,
+      payments: <DashboardZone zone="buyer" page="Payments" />,
       escrow: <BuyerEscrowPage />,
       logistics: <BuyerLogisticsPage />,
-      traceability: <BuyerPages.Traceability />,
+      traceability: <DashboardZone zone="buyer" page="Traceability" />,
       analytics: <BuyerAnalyticsDashboard />,
-      'ai-insights': <BuyerPages.AiInsights />,
-      schemes: <BuyerPages.Schemes />, assistant: <BuyerPages.Assistant />,
-      settings: <BuyerPages.Settings />,
-      blockchain: <BuyerPages.Blockchain />,
+      'ai-insights': <DashboardZone zone="buyer" page="AiInsights" />,
+      schemes: <DashboardZone zone="buyer" page="Schemes" />, assistant: <DashboardZone zone="buyer" page="Assistant" />,
+      settings: <DashboardZone zone="buyer" page="Settings" />,
+      blockchain: <DashboardZone zone="buyer" page="Blockchain" />,
     },
     admin: {
-      users: <AdminPages.Users />, farmers: <AdminPages.Farmers />,
-      fpos: <AdminPages.Fpos />, buyers: <AdminPages.Buyers />,
-      produce: <AdminPages.Produce />, orders: <AdminPages.Orders />,
-      payments: <AdminPages.Payments />, settlements: <AdminPages.Settlements />,
-      verification: <AdminPages.Verification />,
+      users: <DashboardZone zone="admin" page="Users" />, farmers: <DashboardZone zone="admin" page="Farmers" />,
+      fpos: <DashboardZone zone="admin" page="Fpos" />, buyers: <DashboardZone zone="admin" page="Buyers" />,
+      produce: <DashboardZone zone="admin" page="Produce" />, orders: <DashboardZone zone="admin" page="Orders" />,
+      payments: <DashboardZone zone="admin" page="Payments" />, settlements: <DashboardZone zone="admin" page="Settlements" />,
+      verification: <DashboardZone zone="admin" page="Verification" />,
       quality: <AdminQualityPage />,
       traceability: <AdminTraceabilityPage />,
       audit: <AdminAuditPage />,
-      reports: <AdminPages.Reports />, schemes: <AdminPages.Schemes />, analytics: <AdminPages.Analytics />,
-      mandi: <AdminPages.MarketPrices />, blockchain: <AdminPages.Blockchain />,
-      settings: <AdminPages.Settings />,
+      reports: <DashboardZone zone="admin" page="Reports" />, schemes: <DashboardZone zone="admin" page="Schemes" />, analytics: <DashboardZone zone="admin" page="Analytics" />,
+      mandi: <DashboardZone zone="admin" page="MarketPrices" />, blockchain: <DashboardZone zone="admin" page="Blockchain" />,
+      settings: <DashboardZone zone="admin" page="Settings" />,
     },
   };
   const placeholderRoutes = (['farmer', 'fpo', 'buyer', 'admin'] as const).flatMap((role) =>
@@ -362,7 +397,8 @@ export const AppContent: React.FC = () => {
   return (
     <div className="relative min-h-screen bg-background text-foreground font-sans">
       {!hideChrome && <Navbar />}
-      <main>
+      <React.Suspense fallback={<div className="p-8 text-center text-sm text-foreground-secondary">Loading…</div>}>
+        <main>
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/marketplace" element={<MarketplacePage />} />
@@ -388,21 +424,21 @@ export const AppContent: React.FC = () => {
           <Route path="/buyer/requirements/:id" element={<RoleRoute allow="BUYER"><BuyerRequirementDetailPage /></RoleRoute>} />
 
           {/* Spec alias: /farmer/quality is the documented path; /farmer/quality-verify is kept for existing links. */}
-          <Route path="/farmer/quality" element={<RoleRoute allow="FARMER"><FarmerPages.Quality /></RoleRoute>} />
+          <Route path="/farmer/quality" element={<RoleRoute allow="FARMER"><DashboardZone zone="farmer" page="Quality" /></RoleRoute>} />
 
           {placeholderRoutes}
 
           <Route path="*" element={<HomePage />} />
         </Routes>
-      </main>
-      {!hideChrome && <Footer />}
-      {!hideChrome && (
-        <>
-          <ProductDetailModal />
-          <QuoteRequestModal />
-        </>
-      )}
-      <VoiceAssistant />
+        </main>
+        {/* Keep the footer in the same Suspense boundary as the route: rendering
+            it above an unresolved lazy route caused a large layout shift (U-08). */}
+        {!hideChrome && <Footer />}
+      </React.Suspense>
+      {!hideChrome && <LazyModals />}
+      <React.Suspense fallback={null}>
+        <VoiceAssistant />
+      </React.Suspense>
     </div>
   );
 };

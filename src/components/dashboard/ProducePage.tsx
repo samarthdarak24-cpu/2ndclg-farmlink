@@ -17,6 +17,9 @@ import { syncNow } from '../../system/backend-sync';
 import type { ProduceListing } from '../../system/types';
 import { CheckAllBar, CheckAllCheckbox, CheckAllStatus, Checkbox } from '../selection/CheckboxUI';
 import { useSelection } from '../selection/useSelection';
+import { FairPriceCard } from '../FairPriceCard';
+import { VoiceInput } from '../VoiceInput';
+import { useLang } from '../../i18n/index.ts';
 
 import {
   CROP_IMAGES,
@@ -110,12 +113,18 @@ function listingToProduce(l: ProduceListing): Produce {
 
 export const ProducePage: React.FC = () => {
   const { version } = useSystem();
+  const { lang } = useLang();
+  const [voiceNote, setVoiceNote] = useState('');
   const [error, setError] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [sortBy, setSortBy] = useState<SortBy>('newest');
   const [selectedProduce, setSelectedProduce] = useState<Produce | null>(null);
   const [showDetail, setShowDetail] = useState(false);
+  const [editingDetail, setEditingDetail] = useState(false);
+  const [editQty, setEditQty] = useState('');
+  const [editPrice, setEditPrice] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
   const [showAddProduce, setShowAddProduce] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
   const [savingProduce, setSavingProduce] = useState(false);
@@ -242,8 +251,21 @@ export const ProducePage: React.FC = () => {
     if (selectedProduce && ids.has(selectedProduce.id)) closeDetail();
   };
 
-  const openDetail = (p: Produce) => { setSelectedProduce(p); setShowDetail(true); };
-  const closeDetail = () => { setShowDetail(false); setSelectedProduce(null); };
+  const openDetail = (p: Produce) => { setSelectedProduce(p); setShowDetail(true); setEditingDetail(false); setEditQty(String(p.quantity)); setEditPrice(String(p.expectedPrice)); };
+  const closeDetail = () => { setShowDetail(false); setSelectedProduce(null); setEditingDetail(false); };
+
+  const saveDetailEdit = async () => {
+    if (!selectedProduce) return;
+    const q = Number(editQty), pr = Number(editPrice);
+    if (!Number.isFinite(q) || q <= 0 || !Number.isFinite(pr) || pr <= 0) return;
+    setEditSaving(true);
+    try {
+      await httpFarmer.updateProduce(selectedProduce.id, { quantity: q, expectedPrice: pr });
+      await syncNow();
+      setSelectedProduce({ ...selectedProduce, quantity: q, availableQuantity: q, expectedPrice: pr });
+      setEditingDetail(false);
+    } finally { setEditSaving(false); }
+  };
 
   const saveProduce = async (status: 'DRAFT' | 'ACTIVE') => {
     const quantity = Number(produceForm.quantity);
@@ -318,7 +340,23 @@ export const ProducePage: React.FC = () => {
         </div>
         <div className="p-5 space-y-4">
           <div className="grid grid-cols-2 gap-3">
-            <div><label className="text-xs text-[#687268] block mb-1">Crop</label><select value={produceForm.cropName} onChange={(e) => setProduceForm({ ...produceForm, cropName: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]"><option>Tomato</option><option>Onion</option><option>Wheat</option><option>Pomegranate</option><option>Potato</option><option>Soybean</option><option>Cotton</option><option>Grapes</option></select></div>
+            <div>
+              <label className="text-xs text-[#687268] block mb-1">Crop</label>
+              <select value={produceForm.cropName} onChange={(e) => setProduceForm({ ...produceForm, cropName: e.target.value })} className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]"><option>Tomato</option><option>Onion</option><option>Wheat</option><option>Pomegranate</option><option>Potato</option><option>Soybean</option><option>Cotton</option><option>Grapes</option></select>
+              <div className="mt-1 flex items-center gap-2">
+                <VoiceInput
+                  lang={lang}
+                  label="Speak the crop name"
+                  onTranscript={(text) => {
+                    const found = ['Tomato', 'Onion', 'Wheat', 'Pomegranate', 'Potato', 'Soybean', 'Cotton', 'Grapes']
+                      .find((crop) => text.toLowerCase().includes(crop.toLowerCase()));
+                    if (found) setProduceForm((form) => ({ ...form, cropName: found }));
+                    setVoiceNote(found ? `Heard: ${text}` : `Heard “${text}” — choose the crop manually.`);
+                  }}
+                />
+                {voiceNote && <span className="text-[10px] text-[#687268]">{voiceNote}</span>}
+              </div>
+            </div>
             <div><label className="text-xs text-[#687268] block mb-1">Location</label><input value={produceForm.location} onChange={(e) => setProduceForm({ ...produceForm, location: e.target.value })} placeholder="e.g. Nashik" className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]" /></div>
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -330,6 +368,12 @@ export const ProducePage: React.FC = () => {
             <div><label className="text-xs text-[#687268] block mb-1">Expected Price (₹/q)</label><input type="number" min="1" value={produceForm.expectedPrice} onChange={(e) => setProduceForm({ ...produceForm, expectedPrice: e.target.value })} placeholder="2800" className="w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]" /></div>
           </div>
           <div className="rounded-xl bg-[#EEF3E8] p-3 text-xs text-[#3F6B3F] flex items-center gap-2"><BarChart3 className="w-4 h-4 shrink-0" /> {suggestedBand ? `AI suggested price: ₹${suggestedBand.low.toLocaleString('en-IN')}–₹${suggestedBand.high.toLocaleString('en-IN')}/q based on current ${suggestedBand.mandi} mandi rates.` : 'AI suggested price: pick a crop to see the live mandi-based range.'}</div>
+          <FairPriceCard
+            crop={produceForm.cropName}
+            grade={produceForm.qualityGrade}
+            mandi={Number(suggestedBand?.mandi ?? produceForm.expectedPrice) || 0}
+            district={produceForm.location}
+          />
           {produceFormError && <p className="text-sm text-red-600">{produceFormError}</p>}
           <div className="flex gap-2">
             <button disabled={savingProduce} onClick={() => saveProduce('DRAFT')} className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C] disabled:opacity-50">{savingProduce ? 'Saving...' : 'Save Draft'}</button>
@@ -674,10 +718,28 @@ export const ProducePage: React.FC = () => {
                 </div>
               )}
 
-              <div className="flex gap-2">
-                <button onClick={() => { closeDetail(); window.location.href = '/farmer/quality-verify'; }} className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C] hover:border-[#3F6B3F]">Quality Verify</button>
-                <button onClick={() => { closeDetail(); window.location.href = '/marketplace'; }} className="flex-1 h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d]">View Marketplace</button>
-              </div>
+              {editingDetail ? (
+                <div className="rounded-xl border border-[#3F6B3F] bg-white p-3 space-y-2">
+                  <div className="text-sm font-semibold text-[#18221C]">Edit Produce</div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="text-xs text-[#687268]">Quantity (kg)
+                      <input type="number" min="1" value={editQty} onChange={(e) => setEditQty(e.target.value)} className="w-full h-9 mt-1 px-2 rounded-lg border border-[rgba(30,50,30,0.12)] text-sm" />
+                    </label>
+                    <label className="text-xs text-[#687268]">Price (₹/q)
+                      <input type="number" min="1" value={editPrice} onChange={(e) => setEditPrice(e.target.value)} className="w-full h-9 mt-1 px-2 rounded-lg border border-[rgba(30,50,30,0.12)] text-sm" />
+                    </label>
+                  </div>
+                  <div className="flex gap-2 pt-1">
+                    <button onClick={saveDetailEdit} disabled={editSaving} className="flex-1 h-9 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium disabled:opacity-50">{editSaving ? 'Saving...' : 'Save Changes'}</button>
+                    <button onClick={() => setEditingDetail(false)} className="flex-1 h-9 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium">Cancel</button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex gap-2">
+                  <button onClick={() => setEditingDetail(true)} className="flex-1 h-10 rounded-xl border border-[#3F6B3F] text-sm font-medium text-[#3F6B3F] hover:bg-[#EEF3E8]">Edit Produce</button>
+                  <button onClick={() => { closeDetail(); window.location.href = '/farmer/quality-verify'; }} className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C] hover:border-[#3F6B3F]">Quality Verify</button>
+                </div>
+              )}
             </div>
           </div>
         </div>

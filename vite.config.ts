@@ -18,6 +18,13 @@ export default defineConfig(({ mode }) => {
     env.VITE_API_ORIGIN ||
     'http://localhost:3001'
 
+  // The ML service is only reachable through nginx in the Docker stack.
+  // Vite forwards /ml/* to that gateway during local development.
+  const mlTarget =
+    process.env.ML_PROXY_TARGET ||
+    env.ML_PROXY_TARGET ||
+    'http://localhost:8080'
+
   return {
     plugins: [
       react(),
@@ -36,11 +43,35 @@ export default defineConfig(({ mode }) => {
           target: apiTarget.replace(/^http/, 'ws'),
           ws: true,
         },
+        '/ml': {
+          target: mlTarget,
+          changeOrigin: true,
+          secure: false,
+        },
       },
     },
     preview: {
       host: true,
       port: 4173,
+    },
+    build: {
+      // Split rarely-changing vendor code out of the app chunk. Without this the
+      // whole app shipped as one ~2 MB file and every deploy invalidated all of
+      // it; the voice/AI stack is separated too so it never blocks first paint.
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (!id.includes('node_modules')) return undefined
+            // Only the voice/AI stack gets an explicit name. Everything else is
+            // split naturally at dynamic import() boundaries (U-08): forcing
+            // recharts/framer-motion/react into fixed chunks created a cycle
+            // that hoisted React into the charts chunk and preloaded ~180 KB
+            // of chart/motion code on every first load.
+            if (id.includes('@pipecat-ai') || id.includes('openai')) return 'voice'
+            return undefined
+          },
+        },
+      },
     },
   }
 })

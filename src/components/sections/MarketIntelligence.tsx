@@ -7,6 +7,10 @@ import { Reveal } from '../ui/Reveal';
 import { SectionHeading } from '../ui/SectionHeading';
 
 const chartData = PRICE_TREND_DATA.map((d) => ({ month: d.month.replace(' (Est)', ''), v: d.KisanNexus }));
+const previousPrice = chartData.at(-2)?.v ?? 0;
+const latestPrice = chartData.at(-1)?.v ?? 0;
+const priceChangePct = previousPrice ? ((latestPrice - previousPrice) / previousPrice) * 100 : 0;
+const inr = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
 
 export const MarketIntelligence: React.FC = () => (
   <section className="py-24 sm:py-32 bg-background">
@@ -30,9 +34,9 @@ export const MarketIntelligence: React.FC = () => (
               <span className="text-xs font-bold text-brand-deep">Tomato</span>
             </div>
             <div className="flex items-baseline gap-2 mb-1">
-              <span className="text-foreground-secondary line-through text-sm">₹2,400</span>
-              <span className="font-display font-extrabold text-2xl text-brand-deep font-mono">₹2,780</span>
-              <span className="text-brand-primary font-semibold text-sm">+15.8%</span>
+              <span className="text-foreground-secondary line-through text-sm">₹{inr.format(previousPrice)}</span>
+              <span className="font-display font-extrabold text-2xl text-brand-deep font-mono">₹{inr.format(latestPrice)}</span>
+              <span className="text-brand-primary font-semibold text-sm">{priceChangePct >= 0 ? '+' : ''}{priceChangePct.toFixed(1)}%</span>
             </div>
             <div className="h-44 mt-3">
               <ResponsiveContainer width="100%" height="100%">

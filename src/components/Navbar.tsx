@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
 import { Menu, X, ArrowUpRight } from 'lucide-react';
 import { Logo } from './ui/Logo';
+import { LanguageSwitcher } from './LanguageSwitcher';
 
 const navLinks = [
   { name: 'Home', to: '/' },
@@ -17,6 +17,10 @@ const navLinks = [
 export const Navbar: React.FC = () => {
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
+  // CSS-driven enter/exit for the mobile drawer replaces AnimatePresence so
+  // framer-motion never lands in the first-load bundle (U-08).
+  const [drawerMounted, setDrawerMounted] = useState(false);
+  const [drawerShown, setDrawerShown] = useState(false);
   const { pathname } = useLocation();
   const isDashboard = pathname.includes('/dashboard') ||
     pathCannotShow(pathname);
@@ -28,6 +32,17 @@ export const Navbar: React.FC = () => {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
+  useEffect(() => {
+    if (open) {
+      setDrawerMounted(true);
+      const frame = requestAnimationFrame(() => setDrawerShown(true));
+      return () => cancelAnimationFrame(frame);
+    }
+    setDrawerShown(false);
+    const timer = setTimeout(() => setDrawerMounted(false), 200);
+    return () => clearTimeout(timer);
+  }, [open]);
+
   function pathCannotShow(p: string) {
     return ['/login', '/register', '/forgot-password'].some((x) => p.includes(x));
   }
@@ -38,6 +53,7 @@ export const Navbar: React.FC = () => {
     <header className="fixed top-0 inset-x-0 z-50 px-3 sm:px-5 pt-3">
       <div className="max-w-[1320px] mx-auto">
         <nav
+          aria-label="Main navigation"
           className={`nav-capsule flex items-center justify-between rounded-full pl-4 pr-2 py-2 transition-all duration-300 ${
             scrolled ? 'shadow-[0_16px_40px_rgba(30,50,30,0.14)] bg-white/85' : 'bg-white/65'
           }`}
@@ -54,6 +70,7 @@ export const Navbar: React.FC = () => {
                 <Link
                   key={l.name}
                   to={l.to}
+                  aria-current={active ? 'page' : undefined}
                   className={`px-3.5 py-2 rounded-full text-[13px] font-medium transition-colors ${
                     active ? 'text-brand-deep bg-brand-fresh/15' : 'text-foreground-secondary hover:text-foreground hover:bg-black/5'
                   }`}
@@ -66,6 +83,7 @@ export const Navbar: React.FC = () => {
 
           {/* Right actions */}
           <div className="flex items-center gap-2">
+            <div className="hidden sm:block"><LanguageSwitcher compact /></div>
             <Link
               to="/login"
               className="hidden sm:inline-flex px-4 py-2 text-[13px] font-semibold text-foreground hover:text-brand-deep transition-colors"
@@ -81,8 +99,10 @@ export const Navbar: React.FC = () => {
             </Link>
             <button
               onClick={() => setOpen((v) => !v)}
-              className="xl:hidden p-2 text-foreground-secondary hover:text-foreground"
-              aria-label="Menu"
+              className="xl:hidden p-3 text-foreground-secondary hover:text-foreground"
+              aria-label={open ? 'Close menu' : 'Open menu'}
+              aria-expanded={open}
+              aria-controls="mobile-nav"
             >
               {open ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
@@ -90,37 +110,37 @@ export const Navbar: React.FC = () => {
         </nav>
 
         {/* Mobile drawer */}
-        <AnimatePresence>
-          {open && (
-            <motion.div
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.2 }}
-              className="xl:hidden mt-2 bg-white/90 backdrop-blur-xl border border-border rounded-3xl p-4 shadow-glass"
-            >
-              <div className="flex flex-col gap-1">
-                {navLinks.map((l) => (
-                  <Link
-                    key={l.name}
-                    to={l.to}
-                    onClick={() => setOpen(false)}
-                    className="px-4 py-3 rounded-2xl text-sm font-medium text-foreground hover:bg-brand-subtle"
-                  >
-                    {l.name}
-                  </Link>
-                ))}
+        {drawerMounted && (
+          <div
+            id="mobile-nav"
+            className="xl:hidden mt-2 bg-white/90 backdrop-blur-xl border border-border rounded-3xl p-4 shadow-glass"
+            style={{
+              opacity: drawerShown ? 1 : 0,
+              transform: drawerShown ? 'translateY(0)' : 'translateY(-10px)',
+              transition: 'opacity 200ms ease, transform 200ms ease',
+            }}
+          >
+            <div className="flex flex-col gap-1">
+              {navLinks.map((l) => (
                 <Link
-                  to="/login"
+                  key={l.name}
+                  to={l.to}
                   onClick={() => setOpen(false)}
-                  className="mt-2 px-4 py-3 rounded-2xl text-sm font-semibold text-brand-deep bg-brand-fresh/15 text-center"
+                  className="px-4 py-3 rounded-2xl text-sm font-medium text-foreground hover:bg-brand-subtle"
                 >
-                  Sign In
+                  {l.name}
                 </Link>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+              ))}
+              <Link
+                to="/login"
+                onClick={() => setOpen(false)}
+                className="mt-2 px-4 py-3 rounded-2xl text-sm font-semibold text-brand-deep bg-brand-fresh/15 text-center"
+              >
+                Sign In
+              </Link>
+            </div>
+          </div>
+        )}
       </div>
     </header>
   );

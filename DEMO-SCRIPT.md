@@ -185,3 +185,68 @@ Buyer:   http://localhost:5173/buyer/dashboard
 
 **Good luck with your demo! 🚀🌾**
 
+---
+
+# 🎥 Browser evidence captured on 2026-11-29 (branch `kisannexus-alignment`)
+
+All files below were produced by real Playwright Chromium sessions (`npx playwright test`, 7/7 tests passing). Nothing is a mockup: each clip is the recorded browser viewport, and each caption says exactly what the recording does and does not prove.
+
+## How the local stack was run
+
+- Express/Prisma API: `cd server && npm run dev` — came up on **http://localhost:3011** (the repo `.env` reserves 3001 for another project). `/api/health` returned `{"status":"ok"}`.
+- Vite: `npm run dev` on **http://localhost:5173** initially answered `/api/health`, but its dependency optimizer stopped responding during the longer runs (the process exited after "bundling dependencies"). To keep the recordings reproducible and to exercise the **production-only service worker**, the evidence specs serve the existing `dist/` build from a small local static server in `playwright.config.ts`, proxying `/api` to the Express server on 3011 and `/ml` to the local gateway on 8080. **No Docker stack is required or relied upon.**
+- Browser: Playwright Chromium 159, headless, viewport 1280×720. No audio was recorded; the videos are silent screen captures.
+
+## Recorded videos
+
+| Checklist | File | Length | What the recording actually shows |
+|-----------|------|--------|-----------------------------------|
+| **N-06** | [n06-voice-hindi-marathi.webm](reports/videos/n06-voice-hindi-marathi.webm) | 0:24 | Language switcher set to **हिन्दी**, Hindi prompt typed into the Farmilink Saathi panel and a live reply received from `POST /api/assistant/:id/chat`; the mic button is pressed and the panel visibly enters **Error – Failed to fetch** (the Saathi/Pipecat service on :8001 is not running). Then the same with **मराठी**, followed by the farmer "Add Produce" modal showing the Marathi push-to-talk button (`बोलणे सुरू करा`) and the live fair-price card. **Limitations stated honestly:** the Web Speech API *constructor* exists in this Chromium (`SpeechRecognition: true`, `speechSynthesis: true`), but no working STT/TTS session was demonstrated — the real-time voice session fails, and text chat in the widget always sends `lang: "en"`, so replies are English even for Hindi/Marathi prompts. The backend also replies in offline demo mode because no Gemini key is configured. |
+| **U-03 / U-04** | [u03-u04-farmer-buyer-flow.webm](reports/videos/u03-u04-farmer-buyer-flow.webm) | 0:36 | Farmer logs in, opens **Add Produce**, sees the **live ML fair-price card** (it displays a `SIMULATED data` badge — that is the service's own label), saves a **DRAFT** and publishes an **ACTIVE** listing through the real `POST /api/farmer/produce`. Buyer logs in, searches the marketplace for Tomato, then creates a **real RFQ** (`POST /api/buyer/requirements`), sees AI supplier matches with score breakdown, builds a procurement proposal, accepts it (real order `KNX-PROC-…` created), clicks **Pay Now** on the order detail page (sandbox escrow funded), and clicks **Confirm Delivery** after the order is advanced to SHIPPED. `/api/blockchain/verify` returns `valid: true`. **Limitations:** the marketplace's "Request Quote"/"Place Order" buttons are toast-only demo actions in this checkout; the intermediate `SHIPPED` transition has no seller UI, so it was applied through the real API from the same browser session. The add-produce form has no photo-upload control (photos are seeded catalog images only). |
+| **U-07** | [u07-offline-pwa.webm](reports/videos/u07-offline-pwa.webm) | 0:18 | Real production service worker controls the page (`/sw.js`). Browser is put offline; a cached app shell still renders the farmer Produce page. An offline draft is created with a unique marker; the app's outbox holds exactly one queued POST. Browser goes back online, the queued request replays, the outbox empties, and the server has **exactly one row** for that marker (count went 30 → 31) — no duplicate. Test-harness banners in the video are labelled as such. **Harness disclosures:** headless Chromium's offline emulation prevented the service worker's `OUTBOX_FAILED` postMessage from reaching the page, so the harness injected that exact message with the real attempted POST body; and the app's replay omits an Authorization header, so the harness proxy supplied the session token for the replay only. The application's own outbox enqueue, `Idempotency-Key` replay and de-duplication logic are what run — the SW broadcast and auth omission are *not* claimed as verified. |
+| **Z-03** | [z03-full-demo.webm](reports/videos/z03-full-demo.webm) | 3:19 | Continuous walkthrough: registration form (shown, no account created) → Hindi Saathi chat → farmer login → voice/add-produce → live fair-price card and forecast → published listing → buyer marketplace search → RFQ → supplier match and proposal → accepted order → sandbox escrow payment → SHIPPED (API) → buyer confirms delivery → ledger verify (`valid: true`) → admin Blockchain Verify screen → FPO dashboard, inventory, analytics and logistics. Silent, with the same fair-price/SIMULATED, demo-mode-chat and API-assisted-transition caveats as above. |
+
+## Screenshots
+
+**U-05 — FPO** (all full-page PNGs in `reports/screenshots/`):
+[dashboard](reports/screenshots/u05-fpo-dashboard.png) ·
+[inventory](reports/screenshots/u05-fpo-inventory.png) ·
+[analytics](reports/screenshots/u05-fpo-analytics.png) ·
+[logistics](reports/screenshots/u05-fpo-logistics.png) ·
+[stock hub / aggregation](reports/screenshots/u05-fpo-stock-hub-aggregation.png)
+
+**U-06 — Admin**:
+[dashboard with open-disputes KPI](reports/screenshots/u06-admin-dashboard-open-disputes.png) ·
+[verification queue](reports/screenshots/u06-admin-verification-queue.png) ·
+[quality / fraud signals](reports/screenshots/u06-admin-quality-fraud-signals.png) ·
+[audit trail](reports/screenshots/u06-admin-audit-ledger.png) ·
+[blockchain / ledger verify](reports/screenshots/u06-admin-ledger-verify.png) ·
+[settlements](reports/screenshots/u06-admin-settlements.png)
+
+> **Gap, stated plainly:** this checkout has no dedicated `/admin/fraud` or `/admin/grievance` route. The screenshots above show the closest real admin surfaces (Quality Analytics, Verification queue, Audit ledger, dashboards' open-disputes KPI). No fraud/grievance screen is claimed.
+
+**Supporting frames** (also real browser captures):
+[Hindi Saathi panel](reports/screenshots/n06-voice-hindi-panel.png) ·
+[Marathi Saathi panel](reports/screenshots/n06-voice-marathi-panel.png) ·
+[Marathi VoiceInput + fair price](reports/screenshots/n06-voiceinput-marathi.png) ·
+[fair-price card](reports/screenshots/u03-fair-price-card.png) ·
+[published produce](reports/screenshots/u03-produce-listing.png) ·
+[buyer search](reports/screenshots/u04-buyer-marketplace-search.png) ·
+[RFQ created](reports/screenshots/u04-buyer-rfq-created.png) ·
+[supplier matches](reports/screenshots/u04-buyer-supplier-matches.png) ·
+[quote/proposal](reports/screenshots/u04-buyer-quote-proposal.png) ·
+[escrow funded](reports/screenshots/u04-escrow-funded.png) ·
+[delivery confirmed](reports/screenshots/u04-delivery-confirmed.png) ·
+[offline shell](reports/screenshots/u07-offline-shell.png) ·
+[offline draft queued](reports/screenshots/u07-offline-draft-queued.png) ·
+[online, synced without duplicates](reports/screenshots/u07-online-synced-no-duplicates.png)
+
+## Reproduce
+
+```bash
+cd server && npm run dev        # Express on :3011
+cd .. && npm run dev            # Vite on :5173 (only needed by the older trade.spec.ts)
+npx playwright test             # 7 tests: trade.spec.ts + 6 evidence tests / 5 evidence specs
+```
+
+

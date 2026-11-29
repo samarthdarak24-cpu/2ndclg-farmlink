@@ -7,7 +7,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Listing, Notification, User
+from ..models import Listing, User
+from ..modules.notifications import notify
 from ..security import require
 from ..services.ledger import append
 
@@ -123,12 +124,12 @@ def coldchain_reading(
 ):
     alert = not (2.0 <= payload.temperature_c <= 8.0)
     if alert:
-        db.add(
-            Notification(
-                user_id=user["sub"],
-                kind="COLD_CHAIN_ALERT",
-                message=f"Cold-chain temperature {payload.temperature_c} C outside 2-8 C",
-            )
+        notify(
+            db,
+            user["sub"],
+            "COLD_CHAIN_ALERT",
+            "Cold-chain alert",
+            f"Cold-chain temperature {payload.temperature_c} C outside 2-8 C",
         )
     append(
         db,

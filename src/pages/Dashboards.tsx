@@ -83,8 +83,24 @@ export const AdminDashboard: React.FC = () => {
   useRefresh();
   const [overview, setOverview] = useState<any>(null);
   const [orders, setOrders] = useState<any[]>([]);
+  const [verification, setVerification] = useState<any[]>([]);
+  const [fraud, setFraud] = useState<any[]>([]);
+  const [grievances, setGrievances] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [acting, setActing] = useState('');
+
+  const loadGovernance = React.useCallback(() => {
+    Promise.all([
+      httpAdmin.getVerificationQueue(),
+      httpAdmin.getFraudQueue(),
+      httpAdmin.getGrievances(),
+    ]).then(([ver, fr, gr]) => {
+      if (ver.success) setVerification(ver.data ?? []);
+      if (fr.success) setFraud(fr.data ?? []);
+      if (gr.success) setGrievances(gr.data ?? []);
+    }).catch(() => { /* the KPI panel still renders */ });
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -105,8 +121,19 @@ export const AdminDashboard: React.FC = () => {
         setError('Unable to load platform overview.');
       }
     });
+    loadGovernance();
     return () => { cancelled = true; };
-  }, []);
+  }, [loadGovernance]);
+
+  const runAction = async (key: string, action: () => Promise<any>) => {
+    setActing(key);
+    try {
+      await action();
+      loadGovernance();
+    } finally {
+      setActing('');
+    }
+  };
 
   const inr = (n: number) => `₹${(n ?? 0).toLocaleString('en-IN')}`;
 
@@ -207,6 +234,120 @@ export const AdminDashboard: React.FC = () => {
                             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold border border-border bg-background-secondary/60">
                               {o.status}
                             </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Panel>
+          </div>
+
+          {/* U-06: verification, fraud review and grievance queues. These call
+              the FastAPI admin/grievance routes and act on real rows. */}
+          <div className="grid lg:grid-cols-2 gap-4 mt-5">
+            <Panel title="Verification queue" subtitle={`${verification.length} account${verification.length === 1 ? '' : 's'} awaiting review`}>
+              {verification.length === 0 ? (
+                <p className="text-sm text-foreground-secondary">No pending verifications.</p>
+              ) : (
+                <ul className="space-y-2">
+                  {verification.slice(0, 8).map((u: any) => (
+                    <li key={u.id} className="flex items-center justify-between gap-3 rounded-xl border border-border px-3 py-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-foreground truncate">{u.name}</p>
+                        <p className="text-[11px] text-foreground-secondary">{u.role}</p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={acting === `verify-${u.id}`}
+                        onClick={() => runAction(`verify-${u.id}`, () => httpAdmin.verifyUser(u.id))}
+                        className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-brand-primary text-white text-xs font-semibold px-3 py-1.5 disabled:opacity-50"
+                      >
+                        <Check className="w-3.5 h-3.5" /> Verify
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Panel>
+
+            <Panel title="Fraud review" subtitle={`${fraud.length} order${fraud.length === 1 ? '' : 's'} held for review`}>
+              {fraud.length === 0 ? (
+                <p className="text-sm text-foreground-secondary">No orders under fraud review.</p>
+              ) : (
+                <ul className="space-y-2">
+                  {fraud.slice(0, 8).map((o: any) => (
+                    <li key={o.id} className="rounded-xl border border-border px-3 py-2">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <p className="text-sm font-mono font-semibold text-foreground">{o.id.slice(0, 8)}</p>
+                          <p className="text-[11px] text-foreground-secondary">fraud score {Number(o.fraud_score ?? 0).toFixed(2)}</p>
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            disabled={acting === `fraud-${o.id}`}
+                            onClick={() => runAction(`fraud-${o.id}`, () => httpAdmin.reviewOrder(o.id, 'APPROVE'))}
+                            className="inline-flex items-center gap-1 rounded-lg bg-brand-primary text-white text-xs font-semibold px-3 py-1.5 disabled:opacity-50"
+                          >
+                            <Check className="w-3.5 h-3.5" /> Approve
+                          </button>
+                          <button
+                            type="button"
+                            disabled={acting === `fraud-${o.id}`}
+                            onClick={() => runAction(`fraud-${o.id}`, () => httpAdmin.reviewOrder(o.id, 'REJECT', 'Admin fraud review'))}
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-300 text-red-700 text-xs font-semibold px-3 py-1.5 disabled:opacity-50"
+                          >
+                            <X className="w-3.5 h-3.5" /> Reject
+                          </button>
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Panel>
+          </div>
+
+          <div className="mt-5">
+            <Panel title="Grievances" subtitle={`${grievances.filter((g: any) => g.status === 'OPEN').length} open · 72-hour dispute window`}>
+              {grievances.length === 0 ? (
+                <p className="text-sm text-foreground-secondary">No grievances raised.</p>
+              ) : (
+                <div className="overflow-x-auto rounded-2xl border border-border">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border">
+                        <th className="py-2.5 px-4 font-semibold">Grievance</th>
+                        <th className="py-2.5 px-4 font-semibold">Order</th>
+                        <th className="py-2.5 px-4 font-semibold">Reason</th>
+                        <th className="py-2.5 px-4 font-semibold">Status</th>
+                        <th className="py-2.5 px-4 font-semibold" />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/60">
+                      {grievances.slice(0, 10).map((g: any) => (
+                        <tr key={g.id}>
+                          <td className="py-3 px-4 font-mono font-semibold text-brand-deep">{g.id.slice(0, 8)}</td>
+                          <td className="py-3 px-4 font-mono text-foreground-secondary">{String(g.order_id).slice(0, 8)}</td>
+                          <td className="py-3 px-4 text-foreground max-w-xs truncate">{g.reason}</td>
+                          <td className="py-3 px-4">
+                            <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${g.status === 'OPEN' ? 'border-amber-300 bg-amber-50 text-amber-700' : 'border-emerald-300 bg-emerald-50 text-emerald-700'}`}>
+                              {g.status}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            {g.status === 'OPEN' && (
+                              <button
+                                type="button"
+                                disabled={acting === `grievance-${g.id}`}
+                                onClick={() => runAction(`grievance-${g.id}`, () => httpAdmin.resolveGrievance(g.id))}
+                                className="inline-flex items-center gap-1 rounded-lg bg-brand-primary text-white text-xs font-semibold px-3 py-1.5 disabled:opacity-50"
+                              >
+                                <ShieldCheck className="w-3.5 h-3.5" /> Resolve
+                              </button>
+                            )}
                           </td>
                         </tr>
                       ))}

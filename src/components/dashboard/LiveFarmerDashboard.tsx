@@ -221,17 +221,15 @@ export const LiveFarmerDashboard: React.FC = () => {
             icon={<Scale className="w-5 h-5" />}
             iconWrap="bg-emerald-50 text-emerald-700"
             label="Total Produce Listed"
-            value={qtl(vProduce || 12.6)}
+            value={qtl(vProduce)}
             sub={subProduce}
-            delta="+12%"
-            deltaUp
           />
           <KpiCard
             delay={0.1}
             icon={<ClipboardList className="w-5 h-5" />}
             iconWrap="bg-blue-50 text-blue-600"
             label="Active Orders"
-            value={String(Math.round(vOrders) || 4)}
+            value={String(Math.round(vOrders))}
             sub={subOrders}
           />
           <KpiCard
@@ -239,17 +237,15 @@ export const LiveFarmerDashboard: React.FC = () => {
             icon={<IndianRupee className="w-5 h-5" />}
             iconWrap="bg-violet-50 text-violet-600"
             label="Total Earnings"
-            value={INR(vEarnings || 184350)}
+            value={INR(vEarnings)}
             sub="This Month"
-            delta="+18.6%"
-            deltaUp
           />
           <KpiCard
             delay={0.2}
             icon={<Hourglass className="w-5 h-5" />}
             iconWrap="bg-amber-50 text-amber-600"
             label="Pending Payments"
-            value={INR(vPending || 42680)}
+            value={INR(vPending)}
             sub="In Escrow"
           />
         </div>

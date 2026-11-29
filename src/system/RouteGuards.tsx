@@ -27,19 +27,11 @@ import React from 'react';
 import { Navigate, useLocation, Link } from 'react-router-dom';
 import { ShieldAlert, Loader2, ArrowLeft } from 'lucide-react';
 import { useAuth } from './AuthContext';
+import { canAccessRole, landingForRole, normaliseRole } from './guardPredicate.js';
 
 export type GuardRole = 'FARMER' | 'FPO' | 'BUYER' | 'ADMIN';
 
-/** Landing section for each role, used when a guard has to bounce someone. */
-const HOME_FOR: Record<GuardRole, string> = {
-  FARMER: '/farmer/dashboard',
-  FPO: '/fpo/dashboard',
-  BUYER: '/buyer/dashboard',
-  ADMIN: '/admin/dashboard',
-};
-
-export const homeForRole = (role?: string | null): string =>
-  HOME_FOR[(role ?? '').toUpperCase() as GuardRole] ?? '/login';
+export const homeForRole = (role?: string | null): string => landingForRole(role);
 
 /**
  * The role the app should trust for routing.
@@ -61,10 +53,7 @@ export function useSessionRole(): { role: GuardRole | null; ready: boolean; user
   }, [user]);
 
   const source = user ?? persisted;
-  const raw = (source?.role ?? '').toString().toUpperCase();
-  const role = (['FARMER', 'FPO', 'BUYER', 'ADMIN'] as const).includes(raw as GuardRole)
-    ? (raw as GuardRole)
-    : null;
+  const role = normaliseRole(source?.role) as GuardRole | null;
 
   return {
     role,
@@ -157,8 +146,26 @@ export const RoleRoute: React.FC<{ allow: GuardRole; children: React.ReactNode }
 
   if (!ready) return <SessionLoading />;
   if (!role) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
-  if (role === 'ADMIN' || role === allow) return <>{children}</>;
+  if (canAccessRole(role, allow)) return <>{children}</>;
   return <ForbiddenPage required={allow} actual={role} />;
+};
+
+/**
+ * Bare zone entry (/farmer, /fpo, /buyer, /admin).
+ *
+ * Previously these URLs were not registered at all and fell through to the
+ * public home page. Signed-in users now land on their dashboard; a wrong-role
+ * visitor is sent to their own zone instead of being stranded on the marketing
+ * site. Unauthenticated visitors go to /login with the attempted path kept.
+ */
+export const ZoneRootRoute: React.FC<{ section: GuardRole }> = ({ section }) => {
+  const { role, ready } = useSessionRole();
+  const location = useLocation();
+
+  if (!ready) return <SessionLoading />;
+  if (!role) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  if (canAccessRole(role, section)) return <Navigate to={homeForRole(section)} replace />;
+  return <Navigate to={homeForRole(role)} replace />;
 };
 
 export default RoleRoute;

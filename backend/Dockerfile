@@ -10,6 +10,7 @@ COPY tests ./tests
 COPY pytest.ini ./pytest.ini
 COPY alembic.ini ./alembic.ini
 COPY alembic ./alembic
+COPY seed_demo_data.py ./seed_demo_data.py
 
 EXPOSE 8000
 

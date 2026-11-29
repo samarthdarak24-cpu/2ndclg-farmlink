@@ -20,6 +20,7 @@ class User(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True, default=uid)
     phone: Mapped[str] = mapped_column(String)
     phone_hash: Mapped[str] = mapped_column(String, unique=True, index=True)
+    email: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     name: Mapped[str] = mapped_column(String)
     password_hash: Mapped[str] = mapped_column(String)
     role: Mapped[str] = mapped_column(String, index=True)
@@ -184,9 +185,18 @@ class Notification(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True, default=uid)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     kind: Mapped[str] = mapped_column(String)
-    message: Mapped[str] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(String, default="")
+    body: Mapped[str] = mapped_column(Text)
     read: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ColdChainReading(Base):
+    __tablename__ = "cold_chain_readings"
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=uid)
+    order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), index=True)
+    temp_c: Mapped[float] = mapped_column(Float)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class AIDecision(Base):
@@ -205,4 +215,20 @@ class IdempotencyKey(Base):
     key: Mapped[str] = mapped_column(String, primary_key=True)
     scope: Mapped[str] = mapped_column(String, primary_key=True)
     response: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AggregationBatch(Base):
+    """FPO-pooled produce batch. Persisted in PostgreSQL (session-only before this)."""
+    __tablename__ = "aggregation_batches"
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=uid)
+    fpo_id: Mapped[str] = mapped_column(String, index=True)
+    batch_code: Mapped[str] = mapped_column(String, default="")
+    crop: Mapped[str] = mapped_column(String, default="Produce")
+    crop_id: Mapped[str] = mapped_column(String, default="")
+    quantity_kg: Mapped[float] = mapped_column(Float, default=0)
+    value_inr: Mapped[float] = mapped_column(Float, default=0)
+    grade: Mapped[str] = mapped_column(String, default="A")
+    status: Mapped[str] = mapped_column(String, default="READY")
+    items: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

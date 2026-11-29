@@ -11,7 +11,7 @@ test:
 	docker compose exec -T ml-service pytest -q
 
 eval:
-	python ml-service/evaluate.py --module all
+	docker compose exec -T ml-service python evaluate.py --module all
 
 seed:
 	python scripts/seed_demo_data.py

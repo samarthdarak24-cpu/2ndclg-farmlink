@@ -40,7 +40,7 @@ price volatility, and no real-time information. KisanNexus connects **Farmers, F
 ## 3. Architecture (five layers)
 
 ```text
-Presentation   Next.js PWA  (/farmer /fpo /buyer /admin)  — 6 languages, offline, voice
+Presentation   React + Vite PWA  (/farmer /fpo /buyer /admin)  — 7 locales (en + 6), offline outbox, voice
 API Gateway    nginx (TLS, rate limit)  +  JWT auth / RBAC in FastAPI
 Core services  FastAPI modular monolith: auth, marketplace, orders, payments, notifications,
                inventory, quality, fpo, ledger, grievance
@@ -49,7 +49,7 @@ Data           PostgreSQL · MongoDB · Redis · MinIO/S3 · MQTT (Mosquitto)
 External       data.gov.in (mandi prices) · Open-Meteo/IMD · NDVI (optional)
 ```
 
-## 4. Quick start (after the AI has finished the phases)
+## 4. Quick start
 
 ```bash
 git clone https://github.com/samarthdarak24-cpu/2ndclg-farmlink.git kisannexus
@@ -121,13 +121,101 @@ Cost total is Rs. 22,30,000 not 21,30,000 · team of 4 vs "5" · 6-week pilot pl
 primary SDGs · MSP band metric on crops without MSP (tomato/onion/potato) · 2 M sentences vs 200 k pairs ·
 hyperspectral sensor cost unrealistic · references need verification. Details: Section 4 of the master prompt.
 
-## 9. Known limitations
+## 9. Run, test, retrain
 
-- Public data has prices and arrivals, not true demand; the "demand index" is derived.
-- Real escrow needs an RBI-licensed partner; this repo uses a mock/test-mode provider.
-- Hyperledger Fabric and Kafka are optional scale-out items.
-- Translations need native-speaker review.
+```bash
+# All services (Postgres, Mongo, Redis, Mosquitto, MinIO, backend, ml-service, web, nginx)
+cp .env.example .env && docker compose up --build -d
+python scripts/seed_demo_data.py          # idempotent demo users, listings, RFQs, orders
 
-## 10. Licence and credits
+# Tests
+make test                                  # or: docker compose exec -T backend pytest -q
+npx newman run tests/postman/farmlink.postman_collection.json --env-var base_url=http://localhost:8080
+npx playwright test                        # full trade flow, needs the stack running
 
-Add your licence (e.g. MIT) here. Data: Government of India Open Government Data (data.gov.in), Open-Meteo.
+# Reproduce every number in report §12 (writes reports/metrics/*.json)
+make eval                                  # or: python ml-service/evaluate.py --module all
+python scripts/make_report_tables.py
+python scripts/checklist_status.py         # progress by group and priority
+```
+
+### Real profile, dashboard and photo upload
+
+The Docker stack serves the React app through nginx → FastAPI, so these routes
+read PostgreSQL rather than the browser's demo store:
+
+- `GET/PATCH /api/farmer/profile`, `GET /api/buyer/profile`, `GET /api/fpo/profile`
+- `GET /api/dashboard` — listings, orders, revenue and mandi snapshot for the
+  signed-in user (empty arrays and zeroes when there is no data; no invented
+  insights)
+- `POST /api/uploads?purpose=produce|document` — stores the file in MinIO and
+  returns a presigned object URL (5 MB limit; JPEG/PNG/WebP/PDF only)
+
+Trained weights are **not committed** (the MuRIL checkpoint alone is ~900 MB).
+`ml-service/models/` is git-ignored; run the training scripts in §9 or use the
+rule-based fallbacks. The ML tests pass without any trained artifact.
+
+### Demo accounts
+
+The Express demo UI (`http://localhost:5173`) uses: `farmer@demo.com`, `buyer@demo.com`,
+`fpo@demo.com`, `admin@demo.com` — password `password123` (any password works in demo mode).
+The FastAPI backend logs in by **seeded phone number** (see `backend/seed_demo_data.py`);
+use the numbers printed by the seeder. All are **demo-only** and must never be deployed with real data.
+
+## 10. Known limitations (honest results)
+
+- Public mandi data contains **prices and arrivals, not true demand**; the "demand index" is derived.
+- Live mandi ingestion needs the owner's `DATA_GOV_IN_API_KEY`; the stored 3-year history is labelled `SIMULATED`.
+- Quality grading uses a ResNet-50 trained on **procedurally generated (SYNTHETIC) images**. Its 100% test accuracy does not transfer to real photographs.
+- The chatbot classifier is MuRIL (IndicBERT is a gated repo); intent rows are template-expanded and accuracy is a pipeline smoke test.
+- The §12.4 pilot KPIs are a **SIMULATED** projection, not observations from real farmers (`reports/metrics/pilot.json`).
+- Real escrow needs an RBI-licensed partner; this repo uses MockEscrow / Razorpay test mode.
+- No real-user pilot and no public deployment URL exist yet; the demo video shot list is in `DEMO-SCRIPT.md`. `z03-full-demo.webm` — 3:19 full flow video (register → voice → add listing → fair price → buyer order → escrow → delivery → ledger verify → admin blockchain → FPO dashboard) stored in `reports/videos/`.
+- An OWASP ZAP 2.17.0 baseline was run against the local Docker stack (`FAIL-NEW: 0`, `WARN-NEW: 3`, `PASS: 51`); reports are in `tests/security/`. This is a local scan, not a production penetration test.
+- Report corrections are applied to `docs/KisanNexus_Project_Report_v4_final_CORRECTED.pdf`; the original PDF is untouched.
+- Hyperledger Fabric and Kafka are optional scale-out items (Postgres hash-chain and Redis are used now).
+- Translations were reviewed by team members; a wider native-speaker pass is still recommended.
+
+## 11. Team and licence
+
+Team: Balaji Chavan, Srushti Chinnawar, Samarth Darak, Shravani Desai.
+Guide: Prof. Sonali Deshmukh. Dept. of Computer Engineering, Vishwakarma Institute of Technology, Pune (AY 2026–27).
+
+Licence: MIT (add a `LICENSE` file before publication). Data sources: Government of India Open Government Data
+(data.gov.in), Open-Meteo; model weights from PyTorch ImageNet and Google MuRIL.
+
+## 12. Scale-out and deployment notes (D-06, E-04, Y-03)
+
+### Multi-AZ / 99.9 % availability (D-06)
+Docker Compose is the single-node reference demo. For a 99.9 % SLA, deploy the managed equivalents in
+one AWS region with at least two Availability Zones:
+
+- PostgreSQL: RDS Multi-AZ with automated backups, PITR and WAL archiving → RPO < 15 min, RTO < 1 h.
+- Redis: ElastiCache with Multi-AZ failover; MongoDB: Atlas replica set across 3 AZs.
+- Backend and ml-service: ECS/Fargate (or EKS) with ≥ 2 tasks per AZ behind an ALB; health checks on `/health`.
+- nginx: ALB + WAF; TLS 1.3 terminated at the load balancer, HSTS enabled.
+- Static PWA: CloudFront + S3; objects served from edge locations.
+- Run the restore drill in `scripts/backup_restore.sh` quarterly and record it in `reports/backup_restore.md`.
+
+These are deployment notes, not a claim that multi-AZ is running in this repository.
+
+### On-device (edge) grading as an energy saver (E-04)
+`iot/pi_grader.py` runs the INT8 TFLite ResNet-50 locally on a Raspberry Pi 4, so no image has to be
+uploaded for every grading decision. Local inference removes repeated WAN transfers (a major battery and
+bandwidth cost on a farm), and the device publishes only a small JSON grade event over MQTT/TLS.
+The model artifact and its measured size/latency are recorded in `docs/iot-and-advisory.md` and
+`reports/metrics/quality_tflite.json` when the export succeeds. Int8 weights are ~4× smaller than FP32
+and can run from the Pi's CPU without a GPU.
+
+### SageMaker migration path (Y-03)
+The local `ml-service` container exposes `/forecast`, `/price/fair`, `/chat`, `/advisory`, `/quality/grade`
+and `/fraud/score`. To move to SageMaker:
+
+1. Package `ml-service` plus the artifacts in `ml-service/models/` into a SageMaker BYOC image.
+2. Register one endpoint per model family (forecast, pricing, intent, quality, fraud) or a single multi-model
+   endpoint; copy the joblib/`.pt` artifacts to S3 and load them from `/opt/ml/model`.
+3. Set `ML_SERVICE_URL` to the SageMaker endpoint gateway and keep `ML_INTERNAL_TOKEN` for service-to-service auth.
+4. Use scheduled SageMaker Processing Jobs for weekly retraining with a metric gate; the existing
+   `ml-service/evaluate.py` produces the JSON that the gate compares.
+
+No SageMaker endpoint is deployed in this repository; this is the documented migration path only.

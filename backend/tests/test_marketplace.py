@@ -18,7 +18,12 @@ def test_listing_edit_close_and_fair_label(client: TestClient):
         headers=headers,
     ).json()
     assert created["label"] in {"BELOW_FAIR", "FAIR", "ABOVE_FAIR"}
-    assert len(created["reasons"]) >= 2
+    # F-10: with a trained GBR the endpoint returns SHAP top-3. Without the
+    # artifact it returns the rule engine's own contributions, which can be
+    # fewer than three because zero-impact factors are not invented.
+    assert len(created["reasons"]) >= 1
+    if "shap" in created.get("model_version", ""):
+        assert len(created["reasons"]) == 3
 
     patched = client.patch(
         f"/api/listings/{created['id']}",

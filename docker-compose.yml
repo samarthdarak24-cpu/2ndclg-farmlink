@@ -60,6 +60,9 @@ services:
       redis:
         condition: service_started
     command: sh -c "python -m app.init_db && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    # Read-only access to the shared dataset written by ml-service training jobs.
+    volumes:
+      - ./ml-service/data:/app/data:ro
     expose:
       - "8000"
     restart: unless-stopped
@@ -69,6 +72,10 @@ services:
     env_file: .env
     depends_on:
       - redis
+    volumes:
+      - ./ml-service/models:/app/models
+      - ./ml-service/data:/app/data
+      - ./reports:/app/reports
     command: uvicorn app.main:app --host 0.0.0.0 --port 8001
     expose:
       - "8001"

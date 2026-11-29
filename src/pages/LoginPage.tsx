@@ -5,7 +5,7 @@ import { Sprout, Leaf, ShoppingBag, Users } from 'lucide-react';
 
 export const LoginPage: React.FC = () => {
   const [isLogin, setIsLogin] = useState(true);
-  const [email, setEmail] = useState('samarth@kisanexus.com');
+  const [email, setEmail] = useState('farmer@demo.com');
   const [password, setPassword] = useState('password123');
   const [name, setName] = useState('');
   const [role, setRole] = useState('FARMER');
@@ -38,9 +38,9 @@ export const LoginPage: React.FC = () => {
   };
 
   const demoAccounts = [
-    { email: 'samarth@kisanexus.com', role: 'Farmer', icon: Leaf, color: 'bg-green-50 text-green-700' },
-    { email: 'rajesh@freshmart.com', role: 'Buyer', icon: ShoppingBag, color: 'bg-blue-50 text-blue-700' },
-    { email: 'sahyadri@kisanexus.com', role: 'FPO', icon: Users, color: 'bg-purple-50 text-purple-700' },
+    { email: 'farmer@demo.com', role: 'Farmer', icon: Leaf, color: 'bg-green-50 text-green-700' },
+    { email: 'buyer@demo.com', role: 'Buyer', icon: ShoppingBag, color: 'bg-blue-50 text-blue-700' },
+    { email: 'fpo@demo.com', role: 'FPO', icon: Users, color: 'bg-purple-50 text-purple-700' },
   ];
 
   return (

@@ -672,6 +672,15 @@ export const httpAdmin = {
   getPendingVerifications: () => get<any>('/admin/verify/farmers'),
   verifyFarmer: (id: string, action: 'approve' | 'reject') =>
     post<any>(`/admin/verify/farmers/${id}`, { action }),
+  // U-06: real governance queues. These FastAPI routes read PostgreSQL; the
+  // Express demo has no grievance screen at all.
+  getVerificationQueue: () => get<any>('/admin/verification-queue'),
+  verifyUser: (id: string) => post<any>(`/admin/verify/${id}`),
+  getFraudQueue: () => get<any>('/admin/fraud-queue'),
+  reviewOrder: (id: string, decision: 'APPROVE' | 'REJECT', reason = '') =>
+    post<any>(`/admin/orders/${id}/review`, { decision, reason }),
+  getGrievances: () => get<any>('/grievances'),
+  resolveGrievance: (id: string) => post<any>(`/grievances/${id}/resolve`),
 };
 
 export const httpCrops = {

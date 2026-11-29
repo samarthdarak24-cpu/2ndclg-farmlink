@@ -8,6 +8,7 @@ import {
   Plus, ListOrdered, Brain, Tractor, ShieldCheck, ScrollText, Banknote,
 } from 'lucide-react';
 import Logo from '../Logo';
+import { LanguageSwitcher } from '../LanguageSwitcher';
 import { useSystem } from '../../system/SystemContext';
 import { useAuth } from '../../system/AuthContext';
 import { useAppMode } from '../../system/AppModeContext';
@@ -414,7 +415,8 @@ export const DashboardLayout: React.FC<{ role: string; children: React.ReactNode
             </div>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3">
+            <LanguageSwitcher compact />
             {/* Notifications Bell */}
             <div className="relative">
               <button

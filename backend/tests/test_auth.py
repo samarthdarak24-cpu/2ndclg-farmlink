@@ -45,6 +45,23 @@ def test_register_login_and_consent(client: TestClient):
     assert login.json()["user"]["role"] == "FARMER"
 
 
+def test_register_envelope_and_me_profile(client: TestClient):
+    """The UI needs a token plus a persisted profile, not just JWT claims."""
+    response = register(client, "9000000009")
+    body = response.json()
+    assert body["token"] and body["access_token"]
+    assert body["user"]["name"] == "Test Farmer"
+
+    me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {body['token']}"})
+    assert me.status_code == 200
+    profile = me.json()
+    assert profile["id"] == body["id"]
+    assert profile["name"] == "Test Farmer"
+    assert profile["district"] == "Pune"
+    assert profile["land_hectares"] == 1.5
+    assert profile["role"] == "FARMER"
+
+
 def test_wrong_role_forbidden(client: TestClient):
     register(client, "9000000002", role="BUYER", name="Buyer")
     with SessionLocal() as db:
@@ -83,13 +100,12 @@ def test_data_export_and_erasure(client: TestClient):
 
 
 def test_login_rate_limit(client: TestClient):
-    limited = TestClient(client.app, client=("10.99.99.99", 1234))
     for _ in range(5):
-        response = limited.post(
+        response = client.post(
             "/api/auth/login", json={"phone": "x", "password": "wrong"}
         )
         assert response.status_code == 401
-    sixth = limited.post("/api/auth/login", json={"phone": "x", "password": "wrong"})
+    sixth = client.post("/api/auth/login", json={"phone": "x", "password": "wrong"})
     assert sixth.status_code == 429
 
 

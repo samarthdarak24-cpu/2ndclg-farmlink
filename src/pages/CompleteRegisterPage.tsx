@@ -6,6 +6,7 @@ import {
   Building, FileText, Leaf, Globe, Shield, CheckCircle
 } from 'lucide-react';
 import { register as apiRegister } from '../system/api-client';
+import { LANGUAGES, LANGUAGE_NAMES, setLang, type Lang } from '../i18n';
 
 type UserRole = 'farmer' | 'fpo' | 'buyer';
 
@@ -35,6 +36,9 @@ const formFields: Record<UserRole, FormField[]> = {
     { name: 'email', label: 'Email', type: 'email', icon: <Mail />, placeholder: 'Enter your email', required: true },
     { name: 'village', label: 'Village / City', type: 'text', icon: <MapPin />, placeholder: 'Enter your village or city', required: true },
     { name: 'state', label: 'State', type: 'select', icon: <MapPin />, placeholder: 'Select your state', required: true, options: stateOptions },
+    { name: 'district', label: 'District', type: 'text', icon: <MapPin />, placeholder: 'E.g., Pune (used for nearest-buyer matching)' },
+    { name: 'gender', label: 'Gender (optional)', type: 'select', icon: <User />, placeholder: 'Prefer not to say', options: ['Female', 'Male', 'Other', 'Prefer not to say'] },
+    { name: 'landHectares', label: 'Land size in hectares (optional)', type: 'number', icon: <Leaf />, placeholder: 'E.g., 1.5' },
     { name: 'mainCrop', label: 'Main Crop', type: 'text', icon: <Leaf />, placeholder: 'E.g., Wheat, Rice, Cotton', required: true },
     { name: 'password', label: 'Password', type: 'password', icon: <Lock />, placeholder: 'Create a password (min 8 characters)', required: true },
     { name: 'confirmPassword', label: 'Confirm Password', type: 'password', icon: <Lock />, placeholder: 'Confirm your password', required: true },
@@ -86,9 +90,11 @@ export const CompleteRegisterPage: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [language, setLanguage] = useState('English');
+  const [language, setLanguage] = useState<Lang>('en');
   const [showLanguageDropdown, setShowLanguageDropdown] = useState(false);
   const [agreeToTerms, setAgreeToTerms] = useState(false);
+  const [shareAnalytics, setShareAnalytics] = useState(false);
+  const [storeChatLogs, setStoreChatLogs] = useState(false);
 
   const [formData, setFormData] = useState<Record<string, string>>({});
 
@@ -123,7 +129,19 @@ export const CompleteRegisterPage: React.FC = () => {
         formData.email,
         formData.password,
         roleMap[role],
-        formData.mobile
+        formData.mobile,
+        {
+          language,
+          state: formData.state || '',
+          district: formData.district || formData.village || formData.location || '',
+          gender: formData.gender || undefined,
+          land_hectares: formData.landHectares ? Number(formData.landHectares) : undefined,
+          consents: [
+            { purpose: 'marketplace', granted: true, language },
+            { purpose: 'analytics', granted: shareAnalytics, language },
+            { purpose: 'chat_logs', granted: storeChatLogs, language },
+          ],
+        },
       );
 
       localStorage.setItem('kn_user', JSON.stringify(user));
@@ -163,7 +181,7 @@ export const CompleteRegisterPage: React.FC = () => {
                 className="flex items-center gap-2 px-4 py-2 rounded-full bg-gray-50 text-sm text-gray-700 hover:bg-gray-100 transition-all border border-gray-200"
               >
                 <Globe className="w-4 h-4" />
-                <span>{language}</span>
+                <span>{LANGUAGE_NAMES[language]}</span>
                 <motion.span 
                   animate={{ rotate: showLanguageDropdown ? 180 : 0 }}
                   className="text-xs transition-transform"
@@ -180,17 +198,18 @@ export const CompleteRegisterPage: React.FC = () => {
                     exit={{ opacity: 0, y: -10, scale: 0.95 }}
                     className="absolute right-0 mt-2 w-40 bg-white rounded-xl shadow-lg border border-gray-200 overflow-hidden z-50"
                   >
-                    {['English', 'Hindi', 'Marathi'].map((lang) => (
+                    {LANGUAGES.map((code) => (
                       <button
-                        key={lang}
+                        key={code}
                         onClick={() => {
-                          setLanguage(lang);
+                          setLanguage(code);
+                          setLang(code);
                           setShowLanguageDropdown(false);
                         }}
                         className="w-full text-left px-4 py-3 text-sm hover:bg-gray-50 transition-colors flex items-center justify-between"
                       >
-                        <span>{lang}</span>
-                        {language === lang && <CheckCircle className="w-4 h-4 text-[#1a4a2e]" />}
+                        <span>{LANGUAGE_NAMES[code]}</span>
+                        {language === code && <CheckCircle className="w-4 h-4 text-[#1a4a2e]" />}
                       </button>
                     ))}
                   </motion.div>
@@ -340,6 +359,30 @@ export const CompleteRegisterPage: React.FC = () => {
                   <button type="button" className="text-[#1a4a2e] font-semibold hover:underline">
                     Privacy Policy
                   </button>
+                </span>
+              </label>
+
+              {/* DPDP: granular, optional consent — never bundled with the terms. */}
+              <label className="flex items-start gap-3 cursor-pointer group mt-3">
+                <input
+                  type="checkbox"
+                  checked={shareAnalytics}
+                  onChange={(e) => setShareAnalytics(e.target.checked)}
+                  className="w-5 h-5 mt-0.5 rounded border-2 border-gray-300 text-[#1a4a2e] focus:ring-[#1a4a2e] focus:ring-2"
+                />
+                <span className="text-sm text-gray-600 leading-relaxed">
+                  Share anonymised usage data to improve the platform (optional)
+                </span>
+              </label>
+              <label className="flex items-start gap-3 cursor-pointer group mt-2">
+                <input
+                  type="checkbox"
+                  checked={storeChatLogs}
+                  onChange={(e) => setStoreChatLogs(e.target.checked)}
+                  className="w-5 h-5 mt-0.5 rounded border-2 border-gray-300 text-[#1a4a2e] focus:ring-[#1a4a2e] focus:ring-2"
+                />
+                <span className="text-sm text-gray-600 leading-relaxed">
+                  Store my assistant chat messages to improve answers (optional)
                 </span>
               </label>
             </motion.div>

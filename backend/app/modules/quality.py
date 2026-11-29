@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
-from ..clients.ml_client import _post
+from ..clients.ml_client import _post_file
 from ..db import get_db
 from ..models import QualityReading
 from ..security import require
@@ -24,9 +24,11 @@ async def grade_image(
     content = await file.read(MAX_BYTES + 1)
     if len(content) > MAX_BYTES:
         raise HTTPException(413, "Image exceeds 5 MB")
-    result = _post(
+    result = _post_file(
         "/quality/grade",
-        {"filename": file.filename, "size": len(content), "content_type": file.content_type},
+        filename=file.filename or "photo.jpg",
+        content=content,
+        content_type=file.content_type,
     )
     if result is None:
         raise HTTPException(503, "Quality model unavailable")

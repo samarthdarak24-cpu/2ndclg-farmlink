@@ -46,12 +46,12 @@ const columns = [
 
 export const Footer: React.FC = () => {
   return (
-    <footer className="mt-24 bg-brand-dark text-white/80">
+    <footer className="mt-24 bg-brand-dark text-white/85">
       <div className="max-w-[1320px] mx-auto px-5 sm:px-8 py-16">
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-10">
           <div className="col-span-2 lg:col-span-2">
             <Logo light size={34} />
-            <p className="mt-4 text-sm text-white/60 leading-relaxed max-w-xs">
+            <p className="mt-4 text-sm text-white/75 leading-relaxed max-w-xs">
               AI-powered agricultural marketplace connecting farmers, FPOs and buyers with transparent pricing and intelligent supply chains.
             </p>
             <div className="mt-6 flex items-center gap-3">
@@ -64,13 +64,13 @@ export const Footer: React.FC = () => {
 
           {columns.map((col) => (
             <div key={col.title}>
-              <h4 className="text-[11px] font-mono font-bold uppercase tracking-wider text-white/40 mb-4">
+              <h4 className="text-[11px] font-mono font-bold uppercase tracking-wider text-white/75 mb-4">
                 {col.title}
               </h4>
               <ul className="space-y-2.5 text-sm">
                 {col.links.map((l) => (
                   <li key={l.label}>
-                    <Link to={l.to} className="text-white/65 hover:text-brand-fresh transition-colors">
+                    <Link to={l.to} className="text-white/80 hover:text-brand-fresh transition-colors">
                       {l.label}
                     </Link>
                   </li>
@@ -80,7 +80,7 @@ export const Footer: React.FC = () => {
           ))}
         </div>
 
-        <div className="mt-14 pt-6 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-white/45">
+        <div className="mt-14 pt-6 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-white/75">
           <p>© 2026 KisanNexus. Built for a smarter agricultural ecosystem.</p>
           <div className="flex items-center gap-5">
             <span>ISO 9001:2015</span>

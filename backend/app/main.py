@@ -10,12 +10,38 @@ from slowapi import _rate_limit_exceeded_handler
 
 from .config import settings
 from .limiting import limiter
-from .modules import admin, assistant, auth, fpo, grievance, ledger, marketplace, orders, payments, quality
+from .modules import (
+    admin,
+    assistant,
+    auth,
+    compat,
+    fpo,
+    grievance,
+    iot,
+    ledger,
+    marketplace,
+    notifications,
+    orders,
+    payments,
+    profiles,
+    quality,
+    uploads,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("kisannexus")
 
 app = FastAPI(title="KisanNexus API", version="1.0.0", docs_url="/api/docs")
+
+
+@app.on_event("startup")
+def ensure_tables():
+    """Create any missing tables (e.g. aggregation_batches added after initial DB setup)."""
+    from .db import Base, engine
+    from . import models  # noqa: F401 - register all mappers
+    Base.metadata.create_all(bind=engine)
+
+
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
@@ -59,7 +85,23 @@ async def unhandled(request: Request, exc: Exception):
     )
 
 
-for module in (auth, marketplace, orders, payments, quality, fpo, ledger, grievance, assistant, admin):
+for module in (
+    auth,
+    compat,
+    marketplace,
+    orders,
+    payments,
+    quality,
+    fpo,
+    ledger,
+    grievance,
+    assistant,
+    admin,
+    notifications,
+    iot,
+    profiles,
+    uploads,
+):
     app.include_router(module.router)
 
 

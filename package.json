@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc -b --noEmit && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "node seed-verify.mjs && node dom-smoke.mjs && node dashboard-live.mjs && node checkall-test.mjs",
@@ -15,7 +15,8 @@
     "test:checkall": "node checkall-test.mjs && node checkall-browser.mjs",
     "test:checkall:unit": "node checkall-test.mjs",
     "test:checkall:browser": "node checkall-browser.mjs",
-    "test:api-surface": "node api-surface-test.mjs"
+    "test:api-surface": "node api-surface-test.mjs",
+    "typecheck": "tsc -b --noEmit"
   },
   "dependencies": {
     "@pipecat-ai/client-js": "^1.13.0",
@@ -35,6 +36,7 @@
     "tailwind-merge": "^3.6.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@tailwindcss/vite": "^4.3.3",
     "@types/node": "^24.13.3",
     "@types/react": "^19.2.18",
@@ -43,6 +45,7 @@
     "autoprefixer": "^10.5.4",
     "fake-indexeddb": "^6.2.5",
     "jsdom": "^30.0.1",
+    "lighthouse": "^13.6.0",
     "oxlint": "^1.79.0",
     "postcss": "^8.5.26",
     "tailwindcss": "^4.3.3",

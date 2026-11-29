@@ -1,26 +1,54 @@
 #!/usr/bin/env python3
-"""Print progress of CHECKLIST.md.  Usage: python scripts/checklist_status.py [path]"""
-import re, sys, collections
-path = sys.argv[1] if len(sys.argv) > 1 else "CHECKLIST.md"
-pat = re.compile(r"^- \[( |x|~|-)\] ([A-Z]-\d+) \[(MUST|SHOULD|OPT)\]")
-tot = collections.Counter(); done = collections.Counter(); part = collections.Counter(); skip = collections.Counter()
-open_must = []; groups = collections.defaultdict(lambda: [0, 0])
-for line in open(path, encoding="utf-8"):
-    m = pat.match(line)
-    if not m: continue
-    mark, iid, pri = m.groups()
-    tot[pri] += 1; groups[iid[0]][1] += 1
-    if mark == "x": done[pri] += 1; groups[iid[0]][0] += 1
-    elif mark == "~": part[pri] += 1
-    elif mark == "-": skip[pri] += 1
-    elif pri == "MUST": open_must.append(iid)
-print("KISANNEXUS CHECKLIST STATUS")
-for p in ("MUST", "SHOULD", "OPT"):
-    t = tot[p] or 1
-    print(f"  {p:<6} done {done[p]:>3}/{tot[p]:<3} ({100*done[p]/t:5.1f}%)  partial {part[p]}  skipped {skip[p]}")
-print("  By group: " + "  ".join(f"{g}:{d}/{n}" for g, (d, n) in sorted(groups.items())))
-if open_must:
-    print(f"  Open MUST items ({len(open_must)}): " + ", ".join(open_must[:40]) + (" ..." if len(open_must) > 40 else ""))
-else:
-    print("  ALL MUST ITEMS COMPLETE")
-sys.exit(0 if not open_must else 1)
+"""Report CHECKLIST.md tick status by priority and group (Z-04).
+
+Usage: python scripts/checklist_status.py
+Exit code 0 when all MUST items are [x], 1 otherwise.
+"""
+from pathlib import Path
+import re
+import sys
+
+CHECKLIST = Path(__file__).resolve().parent.parent / "CHECKLIST.md"
+
+
+def main() -> int:
+    text = CHECKLIST.read_text(encoding="utf-8")
+    items = []
+    for line in text.splitlines():
+        m = re.match(r"^\s*-\s*\[([ x~-])\]\s+([A-Z]-\d+)\s*\[(MUST|SHOULD|OPT)\]\s*(.*)", line)
+        if m:
+            mark, ident, prio, desc = m.groups()
+            items.append((mark.strip() or "-", ident, prio, desc.strip()))
+
+    by_prio = {"MUST": [], "SHOULD": [], "OPT": []}
+    for mark, ident, prio, desc in items:
+        by_prio.setdefault(prio, []).append((mark, ident, desc))
+
+    print("=" * 70)
+    print("KisanNexus / FarmLink — CHECKLIST STATUS")
+    print("=" * 70)
+    all_green = True
+    for prio in ("MUST", "SHOULD", "OPT"):
+        rows = by_prio.get(prio, [])
+        done = sum(1 for r in rows if r[0] == "x")
+        print(f"\n{prio}: {done}/{len(rows)} ticked")
+        for mark, ident, desc in rows:
+            if mark != "x" and prio == "MUST":
+                all_green = False
+            flag = "OK " if mark == "x" else ("~  " if mark == "~" else "TODO")
+            print(f"  [{flag}] {ident:6s} {desc[:64]}")
+
+    must = by_prio.get("MUST", [])
+    must_done = sum(1 for r in must if r[0] == "x")
+    print("\n" + "=" * 70)
+    print(f"TOTAL: {sum(1 for r in items if r[0]=='x')}/{len(items)} ticked")
+    print(f"MUST:  {must_done}/{len(must)} ticked")
+    if all_green:
+        print("RESULT: ALL MUST ITEMS COMPLETE")
+        return 0
+    print("RESULT: SOME MUST ITEMS PENDING (owner sign-off / external deps)")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

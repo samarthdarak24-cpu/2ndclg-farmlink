@@ -471,21 +471,21 @@ export const CompleteLoginPage: React.FC = () => {
               <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
-                  onClick={() => { setFormData({ ...formData, email: 'samarth@kisanexus.com', password: 'password123' }); setRole('farmer'); }}
+                  onClick={() => { setFormData({ ...formData, email: 'farmer@demo.com', password: 'password123' }); setRole('farmer'); }}
                   className="py-2 px-3 bg-green-50 border border-green-200 rounded-lg text-xs font-semibold text-green-700 hover:bg-green-100 transition-colors"
                 >
                   🌾 Farmer
                 </button>
                 <button
                   type="button"
-                  onClick={() => { setFormData({ ...formData, email: 'sahyadri@kisanexus.com', password: 'password123' }); setRole('fpo'); }}
+                  onClick={() => { setFormData({ ...formData, email: 'fpo@demo.com', password: 'password123' }); setRole('fpo'); }}
                   className="py-2 px-3 bg-purple-50 border border-purple-200 rounded-lg text-xs font-semibold text-purple-700 hover:bg-purple-100 transition-colors"
                 >
                   👥 FPO
                 </button>
                 <button
                   type="button"
-                  onClick={() => { setFormData({ ...formData, email: 'rajesh@freshmart.com', password: 'password123' }); setRole('buyer'); }}
+                  onClick={() => { setFormData({ ...formData, email: 'buyer@demo.com', password: 'password123' }); setRole('buyer'); }}
                   className="py-2 px-3 bg-blue-50 border border-blue-200 rounded-lg text-xs font-semibold text-blue-700 hover:bg-blue-100 transition-colors"
                 >
                   🛒 Buyer

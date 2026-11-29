@@ -12,13 +12,19 @@ import { clearSession, handleUnauthorized } from './session-expiry';
 // while the rest of the app went through the proxy, and the two disagreed.
 const API_BASE = import.meta.env.VITE_API_BASE || '/api';
 
-// Get auth token from localStorage
+// Get auth token from localStorage. A previous version stored the literal
+// string "undefined" when the backend used a different token key; ignore it so
+// a stale value never turns into `Authorization: Bearer undefined`.
 function getToken(): string | null {
-  return localStorage.getItem('kisanexus_token');
+  const raw = localStorage.getItem('kisanexus_token');
+  return raw && raw !== 'undefined' ? raw : null;
 }
 
 // Set auth token
 function setToken(token: string) {
+  if (!token || token === 'undefined') {
+    throw new Error('Login response did not include a usable token');
+  }
   localStorage.setItem('kisanexus_token', token);
 }
 
@@ -76,23 +82,53 @@ export interface AuthUser {
 }
 
 export async function login(email: string, password: string, role?: string): Promise<{ token: string; user: AuthUser }> {
-  const data = await apiFetch<{ token: string; user: AuthUser }>('/auth/login', {
+  // FastAPI returns `access_token`; the older Express-shaped envelope used
+  // `token`. Accept both so the session is never stored as "undefined".
+  const data = await apiFetch<{ token?: string; access_token?: string; user: AuthUser }>('/auth/login', {
     method: 'POST',
     body: JSON.stringify({ email, password, role }),
   });
-  setToken(data.token);
+  const token = data.token || data.access_token || '';
+  setToken(token);
   localStorage.setItem('kisanexus_user', JSON.stringify(data.user));
-  return data;
+  return { token, user: data.user };
 }
 
-export async function register(name: string, email: string, password: string, role: string, phone?: string): Promise<{ token: string; user: AuthUser }> {
-  const data = await apiFetch<{ token: string; user: AuthUser }>('/auth/register', {
+export interface RegisterProfile {
+  language?: string;
+  state?: string;
+  district?: string;
+  gender?: string;
+  land_hectares?: number;
+  consents?: { purpose: string; granted: boolean; language: string }[];
+}
+
+export async function register(
+  name: string,
+  email: string,
+  password: string,
+  role: string,
+  phone?: string,
+  profile: RegisterProfile = {},
+): Promise<{ token: string; user: AuthUser }> {
+  // FastAPI returns `access_token` plus a `user` object; the legacy Express
+  // route returned `token`. Accept both so registration never stores
+  // "undefined" as the session token or user.
+  const data = await apiFetch<{
+    token?: string;
+    access_token?: string;
+    user?: AuthUser;
+    id?: string;
+    role?: string;
+  }>('/auth/register', {
     method: 'POST',
-    body: JSON.stringify({ name, email, password, role, phone }),
+    body: JSON.stringify({ name, email, password, role, phone, ...profile }),
   });
-  setToken(data.token);
-  localStorage.setItem('kisanexus_user', JSON.stringify(data.user));
-  return data;
+  const token = data.token || data.access_token || '';
+  const user: AuthUser = data.user || ({ id: data.id || '', name, role: data.role || role } as AuthUser);
+  setToken(token);
+  localStorage.setItem('kisanexus_user', JSON.stringify(user));
+  return { token, user };
 }
 
 export function logout() {
