@@ -1368,5 +1368,40 @@ export async function fallbackDispatcher<T>(method: string, path: string, body?:
     });
   }
 
+  // ---------------------------------------------------------- assistant message (mock)
+  if (cleanPath === '/assistant/message' && method === 'POST') {
+    const text = String((body as any)?.text || '').toLowerCase();
+    let reply = "I'm Saathi, your farming assistant. I'm running in demo mode — ask me about crops, prices, weather, or government schemes.";
+    let intent = 'general';
+    if (text.includes('price') || text.includes('rate') || text.includes('mandi')) {
+      reply = 'Crop prices vary by market and variety. Check Live Mandi in your dashboard for today’s rates, or tell me your crop and location for an estimate.';
+      intent = 'price_query';
+    } else if (text.includes('weather') || text.includes('rain')) {
+      reply = 'Weather data comes from Open-Meteo. Check your farmer dashboard header for live temperature, humidity, and gas readings.';
+      intent = 'weather_query';
+    } else if (text.includes('crop') || text.includes('farm') || text.includes('grow')) {
+      reply = 'For crop advice, use AI Intelligence in your dashboard or scan produce with the AI Quality Scanner to check grade and defects.';
+      intent = 'crop_query';
+    } else if (text.includes('scheme') || text.includes('government') || text.includes('subsidy')) {
+      reply = 'Browse Government Schemes in your dashboard for active central and state schemes with eligibility and application links.';
+      intent = 'scheme_query';
+    } else if (text.includes('order') || text.includes('buy') || text.includes('sell')) {
+      reply = 'Visit Marketplace to list produce or place orders. Use Orders to track your active shipments.';
+      intent = 'market_query';
+    }
+    return ok({
+      reply,
+      intent,
+      confidence: 0.85,
+      entities: {},
+      actions: [],
+      model_version: 'saathi-demo-v1',
+      navigateTo: null,
+      lang: (body as any)?.lang ?? 'en',
+      assistantName: 'Saathi',
+      timestamp: new Date().toISOString(),
+    });
+  }
+
   return err(`Endpoint not mocked: ${method} ${path}`, 'NOT_FOUND');
 }
