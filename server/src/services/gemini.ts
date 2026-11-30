@@ -72,11 +72,17 @@ export async function generateWithFunctions(opts: {
     };
     if (tools.length) body.tools = tools;
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
+
     const resp = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
+      signal: controller.signal,
     });
+
+    clearTimeout(timeoutId);
 
     if (!resp.ok) {
       const errText = await resp.text().catch(() => "");
@@ -129,15 +135,20 @@ export async function simpleGemini(systemInstruction: string, userMessage: strin
   const model = getGeminiModel();
   const url = `${GEMINI_BASE}/${model}:generateContent?key=${apiKey}`;
 
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 5000);
+
   const resp = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: systemInstruction }] },
-      contents: [{ role: "user", parts: [{ text: userMessage }] }],
-      generationConfig: { temperature: 0.5, maxOutputTokens: 512 },
-    }),
-  });
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemInstruction }] },
+        contents: [{ role: "user", parts: [{ text: userMessage }] }],
+        generationConfig: { temperature: 0.5, maxOutputTokens: 512 },
+      }),
+      signal: controller.signal,
+    });
+  clearTimeout(timeoutId);
   if (!resp.ok) {
     const errText = await resp.text().catch(() => "");
     throw new Error(`Gemini API ${resp.status}: ${errText.slice(0, 200)}`);

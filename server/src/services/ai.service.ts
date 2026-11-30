@@ -20,8 +20,8 @@ const client = new OpenAI({
 //      instead of paying the timeout on every single request.
 // ---------------------------------------------------------------------------
 
-const AI_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS || 12000);
-const AI_COOLDOWN_MS = Number(process.env.AI_COOLDOWN_MS || 60000);
+const AI_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS || 5000);
+const AI_COOLDOWN_MS = Number(process.env.AI_COOLDOWN_MS || 10000);
 
 let providerDownUntil = 0;
 
@@ -82,7 +82,7 @@ export interface ChatCompletionOptions {
  */
 export async function generateChatCompletion(options: ChatCompletionOptions): Promise<string> {
   const {
-    model = 'ox-alpha', // Free model from aihubmix.com
+    model = 'gpt-3.5-turbo', // Working model from aihubmix.com
     messages,
     maxTokens = 2048,
     temperature = 0.7,
@@ -156,7 +156,7 @@ export async function generateAssistantResponse(
   userMessage: string,
   userRole: string,
   context?: Record<string, any>
-): Promise<string> {
+): Promise<string | null> {
   const systemPrompt = getSystemPrompt(userRole, context);
 
   const messages: ChatMessage[] = [
@@ -166,9 +166,9 @@ export async function generateAssistantResponse(
 
   const reply = await generateChatCompletion({ messages });
 
-  // Never surface the internal marker to a user — give a useful offline answer.
+  // Return null when provider is down so callers can fall through to rule-based handler.
   if (isFallback(reply)) {
-    return offlineAssistantReply(userMessage, userRole);
+    return null;
   }
   return reply;
 }

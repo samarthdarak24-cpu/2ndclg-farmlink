@@ -3,8 +3,10 @@ import { prisma } from "../index.js";
 import {
   generateWithFunctions,
   isGeminiConfigured,
+  simpleGemini,
   type GeminiFunction,
 } from "../services/gemini.js";
+import { generateAssistantResponse } from "../services/ai.service.js";
 
 const router = Router();
 
@@ -360,11 +362,17 @@ async function ruleBasedHandler(
       `Namaste ${ctx.name}! I'm ${ASSISTANT_NAME}, your farming assistant. I can list your produce and orders, create or update listings, check mandi prices, and open pages for you. Try saying "show my produce" or "create tomato 50 quintal 2800 rupees".`
     );
   }
+  if (/how.*(are|r).*(you|u)|hows it going|what.?s up/i.test(m)) {
+    return finish(`I'm doing well, thank you! I'm ${ASSISTANT_NAME}, your farming assistant. Ask me about mandi prices, your produce listings, orders, or government schemes.`);
+  }
   if (/(help|what can you do|how.*work)/i.test(m)) {
     return finish(noKeyReply(lang));
   }
   if (/(thank|धन्यवाद|thanks|dhanyavaad)/i.test(m)) {
     return finish("You're always welcome! Let me know if you need anything else for your farm.");
+  }
+  if (/my.*(transaction|order|sales|earning|payment)/i.test(m)) {
+    return finish(await runAction("listMyOrders", {}, ctx));
   }
 
   // DELETE  (checked before LIST so "delete my X listing" is not swallowed by the list matcher)
@@ -547,13 +555,54 @@ router.post("/message", async (req, res) => {
         reply = finalText;
       } catch (aiErr: unknown) {
         const aiMsg = aiErr instanceof Error ? aiErr.message : String(aiErr);
-        console.error("[voice-assistant] Gemini unavailable, falling back to offline handler:", aiMsg);
-        if (/403|PERMISSION_DENIED|denied access|401|400|404|API key|invalid/i.test(aiMsg)) {
-          geminiUnavailable = true;
+        console.error("[voice-assistant] Gemini function-calling failed:", aiMsg);
+        // Function calling may not be supported by this model/proxy (thought_signature
+        // required, model not found, etc.). Fall back to plain text completion so the
+        // assistant can still answer general questions conversationally.
+        try {
+          reply = await simpleGemini(systemInstruction, String(message));
+          console.log("[voice-assistant] Gemini text completion succeeded");
+        } catch (textErr: unknown) {
+          const textMsg = textErr instanceof Error ? textErr.message : String(textErr);
+          console.error("[voice-assistant] Gemini text completion also failed:", textMsg);
+          if (/403|PERMISSION_DENIED|denied access|401|400|404|API key|invalid/i.test(aiMsg + textMsg)) {
+            geminiUnavailable = true;
+          }
+          // Try aihubmix as a final fallback before rule-based handler.
+          let usedMix = false;
+          if (process.env.AIHUBMIX_API_KEY && process.env.AIHUBMIX_API_KEY.trim().length > 0) {
+            try {
+              const aiReply = await generateAssistantResponse(String(message), ctx.role, { lang: String(lang), name: ctx.name });
+              if (aiReply !== null && aiReply !== "__AI_UNAVAILABLE__") {
+                reply = aiReply;
+                usedMix = true;
+                console.log("[voice-assistant] aihubmix assistant succeeded");
+                navigateTo = null;
+                const navMatch = reply.match(/\[NAVIGATE:\s*([^\]]+)\]/i);
+                if (navMatch) {
+                  const key = navMatch[1].trim().toLowerCase();
+                  navigateTo = PAGES[key] || (key.startsWith("/") ? key : null);
+                  reply = reply.replace(navMatch[0], "").trim();
+                }
+              } else {
+                const fb = await ruleBasedHandler(String(message), ctx, String(lang));
+                reply = fb.reply;
+                navigateTo = fb.navigateTo;
+              }
+            } catch (mixErr: unknown) {
+              const mixMsg = mixErr instanceof Error ? mixErr.message : String(mixErr);
+              console.error("[voice-assistant] aihubmix also failed:", mixMsg);
+              const fb = await ruleBasedHandler(String(message), ctx, String(lang));
+              reply = fb.reply;
+              navigateTo = fb.navigateTo;
+            }
+          } else {
+            const fb = await ruleBasedHandler(String(message), ctx, String(lang));
+            reply = fb.reply;
+            navigateTo = fb.navigateTo;
+          }
+          if (!usedMix) {}
         }
-        const fb = await ruleBasedHandler(String(message), ctx, String(lang));
-        reply = fb.reply;
-        navigateTo = fb.navigateTo;
       }
     } else {
       const fb = await ruleBasedHandler(String(message), ctx, String(lang));
