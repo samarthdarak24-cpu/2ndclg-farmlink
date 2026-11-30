@@ -12,6 +12,7 @@ import { LanguageSwitcher } from '../LanguageSwitcher';
 import { useSystem } from '../../system/SystemContext';
 import { useAuth } from '../../system/AuthContext';
 import { useAppMode } from '../../system/AppModeContext';
+import { useLang } from '../../i18n/index.ts';
 import { httpFarmer } from '../../system/http';
 import { db, emit } from '../../system/store';
 import { getActorIds } from '../../system/session';
@@ -21,60 +22,60 @@ import { connectRealtime } from '../../system/realtime';
 
 const navByRole: Record<string, { label: string; icon: React.ElementType; to: string; badge?: string; newBadge?: boolean }[]> = {
   farmer: [
-    { label: 'Dashboard', icon: LayoutDashboard, to: '/farmer/dashboard' },
-    { label: 'My Produce', icon: ListOrdered, to: '/farmer/produce' },
-    { label: 'Add Produce', icon: Plus, to: '/farmer/produce' },
-    { label: 'Orders', icon: FileText, to: '/farmer/orders' },
-    { label: 'Smart Logistics', icon: Truck, to: '/farmer/logistics', newBadge: true },
-    { label: 'AI Intelligence', icon: Brain, to: '/farmer/ai-intelligence', newBadge: true },
-    { label: 'Payments', icon: CreditCard, to: '/farmer/payments' },
-    { label: 'Live Mandi', icon: TrendingDown, to: '/farmer/price' },
-    { label: 'Quality Verify', icon: ShieldCheck, to: '/farmer/quality-verify' },
-    { label: 'Traceability', icon: MapPin, to: '/farmer/traceability' },
-    { label: 'Government Schemes', icon: ScrollText, to: '/farmer/schemes' },
-    { label: 'Settings', icon: Settings, to: '/farmer/farm' },
+    { label: 'nav.dashboard', icon: LayoutDashboard, to: '/farmer/dashboard' },
+    { label: 'nav.myProduce', icon: ListOrdered, to: '/farmer/produce' },
+    { label: 'nav.addProduce', icon: Plus, to: '/farmer/produce' },
+    { label: 'nav.orders', icon: FileText, to: '/farmer/orders' },
+    { label: 'nav.smartLogistics', icon: Truck, to: '/farmer/logistics', newBadge: true },
+    { label: 'nav.aiIntelligence', icon: Brain, to: '/farmer/ai-intelligence', newBadge: true },
+    { label: 'nav.payments', icon: CreditCard, to: '/farmer/payments' },
+    { label: 'nav.liveMandi', icon: TrendingDown, to: '/farmer/price' },
+    { label: 'nav.qualityVerify', icon: ShieldCheck, to: '/farmer/quality-verify' },
+    { label: 'nav.traceability', icon: MapPin, to: '/farmer/traceability' },
+    { label: 'nav.govSchemes', icon: ScrollText, to: '/farmer/schemes' },
+    { label: 'nav.settings', icon: Settings, to: '/farmer/farm' },
   ],
   fpo: [
-    { label: 'Dashboard', icon: LayoutDashboard, to: '/fpo/dashboard' },
-    { label: 'Marketplace', icon: ShoppingBag, to: '/fpo/marketplace' },
-    { label: 'Farmers', icon: Users, to: '/fpo/farmers' },
-    { label: 'Produce', icon: Package, to: '/fpo/produce' },
-    { label: 'Inventory', icon: Boxes, to: '/fpo/inventory' },
-    { label: 'Orders', icon: FileText, to: '/fpo/orders' },
-    { label: 'Quality', icon: Shield, to: '/fpo/quality' },
-    { label: 'Payments', icon: CreditCard, to: '/fpo/payments' },
-    { label: 'Logistics', icon: Truck, to: '/fpo/logistics' },
-    { label: 'AI Insights', icon: BarChart3, to: '/fpo/ai-insights' },
-    { label: 'Blockchain', icon: Shield, to: '/fpo/blockchain' },
+    { label: 'nav.dashboard', icon: LayoutDashboard, to: '/fpo/dashboard' },
+    { label: 'nav.marketplace', icon: ShoppingBag, to: '/fpo/marketplace' },
+    { label: 'nav.farmers', icon: Users, to: '/fpo/farmers' },
+    { label: 'nav.produce', icon: Package, to: '/fpo/produce' },
+    { label: 'nav.inventory', icon: Boxes, to: '/fpo/inventory' },
+    { label: 'nav.orders', icon: FileText, to: '/fpo/orders' },
+    { label: 'nav.quality', icon: Shield, to: '/fpo/quality' },
+    { label: 'nav.payments', icon: CreditCard, to: '/fpo/payments' },
+    { label: 'nav.logistics', icon: Truck, to: '/fpo/logistics' },
+    { label: 'nav.aiInsights', icon: BarChart3, to: '/fpo/ai-insights' },
+    { label: 'nav.blockchain', icon: Shield, to: '/fpo/blockchain' },
   ],
   buyer: [
-    { label: 'Dashboard', icon: LayoutDashboard, to: '/buyer/dashboard' },
-    { label: 'Marketplace', icon: ShoppingBag, to: '/buyer/marketplace' },
-    { label: 'Requirements', icon: Layers, to: '/buyer/requirements' },
-    { label: 'Orders', icon: FileText, to: '/buyer/orders' },
-    { label: 'Quality', icon: Shield, to: '/buyer/quality' },
-    { label: 'Payments', icon: CreditCard, to: '/buyer/payments' },
-    { label: 'Suppliers', icon: Users, to: '/buyer/suppliers' },
-    { label: 'Traceability', icon: MapPin, to: '/buyer/traceability' },
-    { label: 'AI Insights', icon: BarChart3, to: '/buyer/ai-insights' },
-    { label: 'Blockchain', icon: Shield, to: '/buyer/blockchain' },
+    { label: 'nav.dashboard', icon: LayoutDashboard, to: '/buyer/dashboard' },
+    { label: 'nav.marketplace', icon: ShoppingBag, to: '/buyer/marketplace' },
+    { label: 'nav.requirements', icon: Layers, to: '/buyer/requirements' },
+    { label: 'nav.orders', icon: FileText, to: '/buyer/orders' },
+    { label: 'nav.quality', icon: Shield, to: '/buyer/quality' },
+    { label: 'nav.payments', icon: CreditCard, to: '/buyer/payments' },
+    { label: 'nav.suppliers', icon: Users, to: '/buyer/suppliers' },
+    { label: 'nav.traceability', icon: MapPin, to: '/buyer/traceability' },
+    { label: 'nav.aiInsights', icon: BarChart3, to: '/buyer/ai-insights' },
+    { label: 'nav.blockchain', icon: Shield, to: '/buyer/blockchain' },
   ],
   admin: [
-    { label: 'Dashboard', icon: LayoutDashboard, to: '/admin/dashboard' },
-    { label: 'Users', icon: Users, to: '/admin/users' },
-    { label: 'Farmers', icon: Sprout, to: '/admin/farmers' },
-    { label: 'FPOs', icon: Layers, to: '/admin/fpos' },
-    { label: 'Buyers', icon: ShoppingBag, to: '/admin/buyers' },
-    { label: 'Produce', icon: Package, to: '/admin/produce' },
-    { label: 'Orders', icon: FileText, to: '/admin/orders' },
-    { label: 'Payments', icon: CreditCard, to: '/admin/payments' },
-    { label: 'Settlements', icon: Banknote, to: '/admin/settlements' },
-    { label: 'Verification', icon: BadgeDollarSign, to: '/admin/verification' },
-    { label: 'Reports', icon: BarChart3, to: '/admin/reports' },
-    { label: 'Schemes', icon: Landmark, to: '/admin/schemes' },
-    { label: 'Analytics', icon: BarChart3, to: '/admin/analytics' },
-    { label: 'Live Mandi', icon: TrendingDown, to: '/admin/mandi' },
-    { label: 'Blockchain', icon: Shield, to: '/admin/blockchain' },
+    { label: 'nav.dashboard', icon: LayoutDashboard, to: '/admin/dashboard' },
+    { label: 'nav.users', icon: Users, to: '/admin/users' },
+    { label: 'nav.farmers', icon: Sprout, to: '/admin/farmers' },
+    { label: 'nav.fpos', icon: Layers, to: '/admin/fpos' },
+    { label: 'nav.buyers', icon: ShoppingBag, to: '/admin/buyers' },
+    { label: 'nav.produce', icon: Package, to: '/admin/produce' },
+    { label: 'nav.orders', icon: FileText, to: '/admin/orders' },
+    { label: 'nav.payments', icon: CreditCard, to: '/admin/payments' },
+    { label: 'nav.settlements', icon: Banknote, to: '/admin/settlements' },
+    { label: 'nav.verification', icon: BadgeDollarSign, to: '/admin/verification' },
+    { label: 'nav.reports', icon: BarChart3, to: '/admin/reports' },
+    { label: 'nav.schemes', icon: Landmark, to: '/admin/schemes' },
+    { label: 'nav.analytics', icon: BarChart3, to: '/admin/analytics' },
+    { label: 'nav.liveMandi', icon: TrendingDown, to: '/admin/mandi' },
+    { label: 'nav.blockchain', icon: Shield, to: '/admin/blockchain' },
   ],
 };
 
@@ -83,6 +84,7 @@ const roleLabel: Record<string, string> = {
 };
 
 export const DashboardLayout: React.FC<{ role: string; children: React.ReactNode }> = ({ role, children }) => {
+  const { t } = useLang();
   const nav = navByRole[role] || navByRole.farmer;
   const { pathname } = useLocation();
   const navigate = useNavigate();
@@ -341,7 +343,7 @@ export const DashboardLayout: React.FC<{ role: string; children: React.ReactNode
                 }`}
               >
                 <Icon className="w-4 h-4" />
-                <span className="flex-1">{item.label}</span>
+                <span className="flex-1">{t(item.label)}</span>
                 {item.newBadge && (
                   <span className="px-1.5 py-0.5 rounded-md bg-brand-fresh/25 text-brand-fresh text-[9px] font-bold uppercase tracking-wider">new</span>
                 )}
@@ -666,7 +668,7 @@ export const DashboardLayout: React.FC<{ role: string; children: React.ReactNode
               const Icon = item.icon;
               return (
                 <Link key={item.to} to={item.to} onClick={() => setMobileOpen(false)} className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-white/70">
-                  <Icon className="w-4 h-4" /> {item.label}
+                  <Icon className="w-4 h-4" /> {t(item.label)}
                 </Link>
               );
             })}
