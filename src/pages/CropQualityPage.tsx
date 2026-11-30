@@ -671,7 +671,6 @@ export const CropQualityPage: React.FC = () => {
                           </div>
                         </div>
                       </div>
-                      </div>
                     </div>
 
                     {selectedScan.onionAnalysis && (

@@ -426,21 +426,16 @@ export const httpAI = {
   qualityCheck: (data: { produceId?: string; imageUrl: string }) =>
     post<any>('/ai/quality', data),
   /**
-   * Saathi conversational assistant (multilingual, function-calling).
-   * Backed by POST /api/assistant/:userId/chat, which answers from live platform
-   * data and can drive safe UI actions via `navigateTo`.
+   * Saathi conversational assistant, backed by the authenticated FastAPI route.
    */
   assistant: async (
     message: string,
     lang = 'en',
-    conversationHistory: Array<{ role: string; text: string }> = []
+    _conversationHistory: Array<{ role: string; text: string }> = []
   ) => {
-    const uid = getCurrentUserId() ?? 'demo';
-    const res = await post<any>(`/assistant/${uid}/chat`, {
-      message,
+    const res = await post<any>('/assistant/message', {
+      text: message,
       lang,
-      conversationHistory,
-      userId: uid,
     });
     if (!res.success) {
       return res as ApiResponse<{ reply: string; navigateTo: string | null }>;

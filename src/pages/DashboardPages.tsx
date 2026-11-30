@@ -1642,7 +1642,6 @@ const AssistantPage: React.FC<{ role: 'FARMER' | 'FPO' | 'BUYER' }> = ({ role })
   const [msgs, setMsgs] = useState<{ role: 'user' | 'ai'; text: string }[]>([]);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
-  const [convId, setConvId] = useState<string | undefined>();
 
   const send = async () => {
     if (!text.trim()) return;
@@ -1650,15 +1649,13 @@ const AssistantPage: React.FC<{ role: 'FARMER' | 'FPO' | 'BUYER' }> = ({ role })
     setMsgs((m) => [...m, { role: 'user', text: userText }]);
     setText('');
     setBusy(true);
-    const r = await httpAI.assistant(userText, convId);
+    const r = await httpAI.assistant(userText, 'en');
     setBusy(false);
     if (r.success) {
       const data = r.data as any;
-      // Handle both { conversationId, response } and { role, text } shapes
-      setConvId(data.conversationId);
-      setMsgs((m) => [...m, { role: 'ai', text: data.response || data.text || 'No response' }]);
+      setMsgs((m) => [...m, { role: 'ai', text: data.reply || data.response || data.text || 'No response' }]);
     } else {
-      setMsgs((m) => [...m, { role: 'ai', text: `Error: ${r.message}. Make sure the backend server is running on port 3001.` }]);
+      setMsgs((m) => [...m, { role: 'ai', text: `Error: ${r.message}. Please check your connection and sign in again.` }]);
     }
   };
 
