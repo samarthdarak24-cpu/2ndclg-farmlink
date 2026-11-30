@@ -73,6 +73,7 @@ export const CropQualityPage: React.FC = () => {
   const [scanForm, setScanForm] = useState({ crop: 'Grape', variety: 'Thompson Seedless', batch: `GRP-${new Date().toISOString().slice(0,10).replace(/-/g,'')}` });
   const [certResult, setCertResult] = useState<any>(null);
   const [uploadedImage, setUploadedImage] = useState<string>('');
+  const [uploadedImageBase64, setUploadedImageBase64] = useState<string>('');
   const [previewUrl, setPreviewUrl] = useState<string>('');
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -134,7 +135,11 @@ export const CropQualityPage: React.FC = () => {
     setUploadedImage(url);
     setPreviewUrl(url);
     const reader = new FileReader();
-    reader.onload = (ev) => { setUploadedImage(ev.target?.result as string); };
+    reader.onload = (ev) => {
+      const b64 = ev.target?.result as string;
+      setUploadedImageBase64(b64);
+      setUploadedImage(b64);
+    };
     reader.readAsDataURL(file);
   };
 
@@ -173,7 +178,8 @@ export const CropQualityPage: React.FC = () => {
       let roboflowConfidence = 0;
       if (scanForm.crop.toLowerCase() === 'onion') {
         try {
-          const rf = await roboflowInfer(imageUrl);
+          // Pass base64 data URL — Roboflow's servers cannot fetch blob: URLs.
+          const rf = await roboflowInfer(undefined, uploadedImageBase64 || undefined);
           const rfData = rf.data || rf;
           const rfDetections = rfData.detections || [];
           detections = rfDetections.map((d: any) => ({

@@ -257,8 +257,14 @@ export async function getCertificate(certNumber: string) {
 
 // ============ ROBOFLOW (onion detection) ============
 
-export async function roboflowInfer(imageUrl: string) {
-  return apiFetch<any>('/roboflow/infer', { method: 'POST', body: JSON.stringify({ imageUrl }) });
+export async function roboflowInfer(
+  imageUrl?: string,
+  imageBase64?: string,
+) {
+  return apiFetch<any>('/roboflow/infer', {
+    method: 'POST',
+    body: JSON.stringify({ imageUrl, imageBase64 }),
+  });
 }
 
 // ============ MARKET / MANDI ============
