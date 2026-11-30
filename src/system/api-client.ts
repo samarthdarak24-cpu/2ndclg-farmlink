@@ -255,6 +255,12 @@ export async function getCertificate(certNumber: string) {
   return apiFetch<any>(`/quality/certificates/${certNumber}`);
 }
 
+// ============ ROBOFLOW (onion detection) ============
+
+export async function roboflowInfer(imageUrl: string) {
+  return apiFetch<any>('/roboflow/infer', { method: 'POST', body: JSON.stringify({ imageUrl }) });
+}
+
 // ============ MARKET / MANDI ============
 
 export async function getMarkets() {

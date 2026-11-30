@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Shield, Camera, Upload, Eye, Award, CheckCircle, AlertTriangle, RefreshCw, QrCode, Download, BarChart3, Star, TrendingUp, Cpu, Wifi, Check, X, Loader2 } from 'lucide-react';
-import { analyzeQuality, getQualityScans } from '../system/api-client';
+import { analyzeQuality, getQualityScans, roboflowInfer } from '../system/api-client';
 import { cropImage } from '../system/cropImages';
 import { httpQuality } from '../system/http';
 import { DashboardLayout } from '../components/dashboard/DashboardLayout';
@@ -168,19 +168,52 @@ export const CropQualityPage: React.FC = () => {
       
       const grade = final >= 90 ? 'A+' : final >= 80 ? 'A' : final >= 70 ? 'B' : final >= 60 ? 'C' : 'D';
 
-      const detections: Detection[] = Array.from({ length: 8 + Math.floor(Math.random() * 8) }, (_, i) => {
-        const isFresh = Math.random() > (100 - final) / 100;
-        const isDamaged = !isFresh && Math.random() > 0.5;
-        return {
-          x: 5 + (i % 4) * 23 + Math.random() * 5,
-          y: 10 + Math.floor(i / 4) * 28 + Math.random() * 5,
-          w: 18 + Math.random() * 8,
-          h: 16 + Math.random() * 7,
-          label: isFresh ? 'Fresh' : isDamaged ? 'Minor Damage' : 'Spoiled',
-          confidence: 0.78 + Math.random() * 0.18,
-          color: isFresh ? '#22c55e' : isDamaged ? '#f97316' : '#ef4444',
-        };
-      });
+      // Real Roboflow onion detection when Onion is selected; otherwise mock.
+      let detections: Detection[] = [];
+      let roboflowConfidence = 0;
+      if (scanForm.crop.toLowerCase() === 'onion') {
+        try {
+          const rf = await roboflowInfer(imageUrl);
+          const rfData = rf.data || rf;
+          const rfDetections = rfData.detections || [];
+          detections = rfDetections.map((d: any) => ({
+            x: d.x,
+            y: d.y,
+            w: d.w,
+            h: d.h,
+            label: d.label,
+            confidence: d.confidence,
+            color: d.label?.toLowerCase().includes('fresh') || d.label?.toLowerCase().includes('good')
+              ? '#22c55e'
+              : d.label?.toLowerCase().includes('damage') || d.label?.toLowerCase().includes('minor')
+                ? '#f97316'
+                : '#ef4444',
+          }));
+          roboflowConfidence = detections.length
+            ? detections.reduce((s, d) => s + d.confidence, 0) / detections.length
+            : 0;
+        } catch {
+          // Fall through to mock detections below if Roboflow is unavailable.
+        }
+      }
+
+      if (!detections.length) {
+        // No Roboflow result (non-onion crop, or inference failed): mock detections.
+        detections = Array.from({ length: 8 + Math.floor(Math.random() * 8) }, (_, i) => {
+          const isFresh = Math.random() > (100 - final) / 100;
+          const isDamaged = !isFresh && Math.random() > 0.5;
+          return {
+            x: 5 + (i % 4) * 23 + Math.random() * 5,
+            y: 10 + Math.floor(i / 4) * 28 + Math.random() * 5,
+            w: 18 + Math.random() * 8,
+            h: 16 + Math.random() * 7,
+            label: isFresh ? 'Fresh' : isDamaged ? 'Minor Damage' : 'Spoiled',
+            confidence: 0.78 + Math.random() * 0.18,
+            color: isFresh ? '#22c55e' : isDamaged ? '#f97316' : '#ef4444',
+          };
+        });
+        roboflowConfidence = 0.87 + Math.random() * 0.1;
+      }
 
       const newScan: QualityScan = {
         id: result.scan?.id || 'scan-' + Date.now(),
@@ -198,9 +231,9 @@ export const CropQualityPage: React.FC = () => {
         producedAt: new Date().toISOString(),
         blockchainHash: result.certificate?.verificationHash,
         certificateId: result.certificate?.certificateNumber,
-        detectionMethod: 'YOLOv8',
-        modelVersion: 'yolov8-grape-v1.0',
-        detectionConfidence: 0.87 + Math.random() * 0.1,
+        detectionMethod: scanForm.crop.toLowerCase() === 'onion' && roboflowConfidence > 0 ? 'Roboflow' : 'YOLOv8',
+        modelVersion: scanForm.crop.toLowerCase() === 'onion' && roboflowConfidence > 0 ? 'onion-detection-final-tpnik/2' : 'yolov8-grape-v1.0',
+        detectionConfidence: scanForm.crop.toLowerCase() === 'onion' && roboflowConfidence > 0 ? roboflowConfidence : 0.87 + Math.random() * 0.1,
         processingTime: Number((0.3 + Math.random() * 0.4).toFixed(2)),
         iotQualityScore: iotScore,
         imageQualityScore: imgScore,

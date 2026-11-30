@@ -22,6 +22,7 @@
     "dotenv": "^17.4.2",
     "express": "^4.19.0",
     "express-validator": "^7.3.2",
+    "inference-sdk": "^0.0.1",
     "jsonwebtoken": "^9.0.3",
     "openai": "^7.8.0",
     "ws": "^8.21.3",

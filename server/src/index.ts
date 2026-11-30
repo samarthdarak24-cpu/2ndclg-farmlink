@@ -20,6 +20,7 @@ import { weatherService } from './services/weather.service.js';
 import { initWebSocket, notifyUser, notifyNewOrder, notifyPaymentReceived, notifyQualityComplete, notifyOrderStatusUpdate } from './lib/websocket.js';
 import blockchainRouter from './routes/blockchain.js';
 import qualityRouter from './routes/quality.js';
+import roboflowRouter from './routes/roboflow.js';
 import codeAssistantRouter from './routes/code-assistant.js';
 import voiceAssistantRouter from './routes/voice-assistant.js';
 import farmerProduceRouter from './routes/farmerProduce.js';
@@ -2194,6 +2195,7 @@ app.use('/api/assistant', voiceAssistantRouter);
 // ============ QUALITY ROUTES ============
 
 app.use('/api/quality', qualityRouter);
+app.use('/api/roboflow', roboflowRouter);
 app.use('/api/code', codeAssistantRouter);
 app.use('/api/farmer', farmerProduceRouter);
 
