@@ -738,7 +738,7 @@ export const CropQualityPage: React.FC = () => {
                           </div>
                         </div>
                       </div>
-                    })
+                    )}
 
                     <div className="grid grid-cols-3 gap-4 mb-6">
                     {[
@@ -772,7 +772,8 @@ export const CropQualityPage: React.FC = () => {
                   )}
                 </div>
               </div>
-            ) : (
+              </div>
+              ) : (
               <div className="bg-white rounded-3xl p-16 text-center border border-border">
                 <Camera size={48} className="mx-auto mb-4 text-foreground-secondary opacity-30" />
                 <p className="text-foreground-secondary font-medium">Run a scan to see results here</p>
