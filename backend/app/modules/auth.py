@@ -40,6 +40,7 @@ class RegisterIn(BaseModel):
     state: str = ""
     district: str = ""
     gender: str | None = None
+    shg_member: bool = False
     land_hectares: float | None = None
     consents: list[ConsentIn] = Field(default_factory=list)
 
@@ -81,6 +82,7 @@ def register(payload: RegisterIn, db: Session = Depends(get_db)):
         state=payload.state,
         district=payload.district,
         gender=payload.gender,
+        is_shg_member=payload.shg_member,
         land_hectares=payload.land_hectares,
         is_verified=(role == "FARMER"),
     )

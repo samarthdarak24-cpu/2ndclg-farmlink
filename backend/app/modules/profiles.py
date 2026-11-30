@@ -27,6 +27,7 @@ class ProfilePatch(BaseModel):
     state: str | None = None
     district: str | None = None
     gender: str | None = None
+    shg_member: bool | None = None
     land_hectares: float | None = Field(default=None, ge=0, le=1000)
 
 
@@ -41,6 +42,7 @@ def _user_payload(user: User) -> dict:
         "state": user.state,
         "district": user.district,
         "gender": user.gender,
+        "shgMember": bool(user.is_shg_member),
         "landHectares": user.land_hectares,
         "isVerified": user.is_verified,
         "avatar": "",
@@ -80,7 +82,10 @@ def update_farmer_profile(
     record = db.get(User, user["sub"])
     if record is None:
         raise HTTPException(404, "User not found")
-    for field, value in payload.model_dump(exclude_none=True).items():
+    data = payload.model_dump(exclude_none=True)
+    if "shg_member" in data:
+        record.is_shg_member = bool(data.pop("shg_member"))
+    for field, value in data.items():
         setattr(record, field, value)
     db.commit()
     db.refresh(record)

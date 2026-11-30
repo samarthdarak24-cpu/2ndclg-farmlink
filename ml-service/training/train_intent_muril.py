@@ -15,6 +15,7 @@ Outputs
 """
 import csv
 import json
+import os
 import random
 from pathlib import Path
 
@@ -32,7 +33,12 @@ MODEL_NAME = "google/muril-base-cased"
 LANGS = ["hi", "mr", "kn", "te", "ta", "pa"]
 INTENTS_ORDER = ["price_query", "weather_advisory", "scheme_info", "market_linkage", "complaint", "navigation"]
 MAX_LEN = 48
-EPOCHS = 4
+# The shipped weights were trained for 4 epochs: argmax is correct on all six
+# intents, but every probability sits near 0.20 against a 0.167 uniform
+# baseline, so the confidence gate in app/chat.py rarely lets it override the
+# keyword rule. Raise MURIL_EPOCHS to sharpen the distribution; that was not
+# done for the committed artifact, so metrics here stay at 4 epochs.
+EPOCHS = int(os.environ.get("MURIL_EPOCHS", "4"))
 BATCH = 8
 SEED = 20261129
 
@@ -116,10 +122,13 @@ def main() -> None:
     # Evaluate on held-out rows, grouped by language.
     model.eval()
     per_lang: dict[str, dict] = {}
+    confidences: list[float] = []
     with torch.no_grad():
         for text, label, lang in test_rows:
             enc = tokenizer(text, truncation=True, padding="max_length", max_length=MAX_LEN, return_tensors="pt")
-            pred = int(model(**enc).logits.argmax(dim=1))
+            probs = torch.softmax(model(**enc).logits, dim=1)[0]
+            pred = int(probs.argmax())
+            confidences.append(float(probs[pred]))
             bucket = per_lang.setdefault(lang, {"rows": 0, "correct": 0})
             bucket["rows"] += 1
             bucket["correct"] += int(pred == label)
@@ -142,6 +151,8 @@ def main() -> None:
         "train_rows": len(train_rows),
         "test_rows": len(test_rows),
         "overall_accuracy": round(correct / total * 100, 2) if total else None,
+        "mean_confidence": round(sum(confidences) / len(confidences), 4) if confidences else None,
+        "uniform_baseline": round(1 / len(INTENTS_ORDER), 4),
         "per_language": per_lang,
         "epochs": EPOCHS,
         "history": history,

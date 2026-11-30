@@ -95,6 +95,8 @@ export const CompleteRegisterPage: React.FC = () => {
   const [agreeToTerms, setAgreeToTerms] = useState(false);
   const [shareAnalytics, setShareAnalytics] = useState(false);
   const [storeChatLogs, setStoreChatLogs] = useState(false);
+  // U-11: optional SHG / women-farmer tag, never bundled with required fields.
+  const [shgMember, setShgMember] = useState(false);
 
   const [formData, setFormData] = useState<Record<string, string>>({});
 
@@ -135,6 +137,7 @@ export const CompleteRegisterPage: React.FC = () => {
           state: formData.state || '',
           district: formData.district || formData.village || formData.location || '',
           gender: formData.gender || undefined,
+          shg_member: role === 'farmer' ? shgMember : undefined,
           land_hectares: formData.landHectares ? Number(formData.landHectares) : undefined,
           consents: [
             { purpose: 'marketplace', granted: true, language },
@@ -385,6 +388,20 @@ export const CompleteRegisterPage: React.FC = () => {
                   Store my assistant chat messages to improve answers (optional)
                 </span>
               </label>
+              {role === 'farmer' && (
+                <label className="flex items-start gap-3 cursor-pointer group mt-2">
+                  <input
+                    type="checkbox"
+                    checked={shgMember}
+                    onChange={(e) => setShgMember(e.target.checked)}
+                    className="w-5 h-5 mt-0.5 rounded border-2 border-gray-300 text-[#1a4a2e] focus:ring-[#1a4a2e] focus:ring-2"
+                  />
+                  <span className="text-sm text-gray-600 leading-relaxed">
+                    I am a member of an SHG / women-farmer group (optional) — used only to
+                    surface relevant schemes and training.
+                  </span>
+                </label>
+              )}
             </motion.div>
 
             {/* Register Button */}

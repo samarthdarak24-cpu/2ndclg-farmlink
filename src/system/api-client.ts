@@ -79,6 +79,7 @@ export interface AuthUser {
   email: string;
   role: string;
   avatar?: string;
+  shgMember?: boolean;
 }
 
 export async function login(email: string, password: string, role?: string): Promise<{ token: string; user: AuthUser }> {
@@ -99,6 +100,7 @@ export interface RegisterProfile {
   state?: string;
   district?: string;
   gender?: string;
+  shg_member?: boolean;
   land_hectares?: number;
   consents?: { purpose: string; granted: boolean; language: string }[];
 }
@@ -367,6 +369,46 @@ export async function getBuyerProfile() {
 
 export async function updateBuyerProfile(data: Partial<BuyerProfile>) {
   return apiFetch<any>('/buyer/profile', { method: 'PUT', body: JSON.stringify(data) });
+}
+
+// ============ VOICE (N-09 flag-gated server provider) ============
+// These calls intentionally bypass fallbackDispatcher: a missing provider key
+// must surface as an explicit error, never as a fabricated transcript.
+
+export async function voiceTranscribe(
+  audioBase64: string,
+  language: string,
+): Promise<{ transcript: string }> {
+  const token = getToken();
+  const res = await fetch(`${API_BASE}/voice/stt`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ audio_base64: audioBase64, language }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || data.error || `Voice transcription failed (${res.status})`);
+  return data as { transcript: string };
+}
+
+export async function voiceSynthesize(
+  text: string,
+  language: string,
+): Promise<{ audio_base64: string; mime_type: string }> {
+  const token = getToken();
+  const res = await fetch(`${API_BASE}/voice/tts`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ text, language }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || data.error || `Voice synthesis failed (${res.status})`);
+  return data as { audio_base64: string; mime_type: string };
 }
 
 export { apiFetch };

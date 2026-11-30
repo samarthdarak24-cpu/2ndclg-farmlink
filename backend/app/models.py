@@ -28,6 +28,8 @@ class User(Base):
     state: Mapped[str] = mapped_column(String, default="")
     district: Mapped[str] = mapped_column(String, default="")
     gender: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Optional SHG / women-farmer group tag (U-11). Never required for onboarding.
+    is_shg_member: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     land_hectares: Mapped[float | None] = mapped_column(Float, nullable=True)
     fpo_id: Mapped[str | None] = mapped_column(ForeignKey("fpos.id"), nullable=True)
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False)

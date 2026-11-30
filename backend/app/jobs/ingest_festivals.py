@@ -9,7 +9,25 @@ import datetime as dt
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-FESTIVALS_CSV = ROOT / "ml-service" / "data" / "festivals.csv"
+# The CSV lives beside the ML service in the repo, but the backend image is
+# built from ./backend and mounts the shared data at /app/data, so a single
+# ROOT-relative path is wrong in the container ("/ml-service/data/...").
+# Try every layout the code actually runs in and use the first that exists.
+_CANDIDATES = (
+    ROOT / "ml-service" / "data" / "festivals.csv",
+    Path("/app/data/festivals.csv"),
+    Path(__file__).resolve().parents[2] / "data" / "festivals.csv",
+)
+
+
+def _default_path() -> Path:
+    for candidate in _CANDIDATES:
+        if candidate.exists():
+            return candidate
+    return _CANDIDATES[0]
+
+
+FESTIVALS_CSV = _default_path()
 
 
 def load(path: str | Path | None = None) -> list[dict]:

@@ -29,6 +29,7 @@ from .modules import (
     quality,
     sms,
     uploads,
+    voice,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -40,9 +41,24 @@ app = FastAPI(title="KisanNexus API", version="1.0.0", docs_url="/api/docs")
 @app.on_event("startup")
 def ensure_tables():
     """Create any missing tables (e.g. aggregation_batches added after initial DB setup)."""
+    from sqlalchemy import inspect, text
+
     from .db import Base, engine
     from . import models  # noqa: F401 - register all mappers
     Base.metadata.create_all(bind=engine)
+    # Lightweight additive migration for columns introduced after the first deploy.
+    # create_all() never alters existing tables, so add the optional U-11 column here.
+    inspector = inspect(engine)
+    if "users" in inspector.get_table_names():
+        columns = {column["name"] for column in inspector.get_columns("users")}
+        if "is_shg_member" not in columns:
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "ALTER TABLE users ADD COLUMN is_shg_member "
+                        "BOOLEAN NOT NULL DEFAULT FALSE"
+                    )
+                )
 
 
 app.state.limiter = limiter
@@ -107,6 +123,7 @@ for module in (
     profiles,
     sms,
     uploads,
+    voice,
 ):
     app.include_router(module.router)
 
