@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Shield, Camera, Upload, Eye, Award, CheckCircle, AlertTriangle, RefreshCw, QrCode, Download, BarChart3, Star, TrendingUp, Cpu, Wifi, Check, X, Loader2 } from 'lucide-react';
+import { Shield, Camera, Upload, Eye, Award, CheckCircle, AlertTriangle, RefreshCw, QrCode, Download, BarChart3, Star, TrendingUp, Cpu, Check, X, Loader2 } from 'lucide-react';
 import { analyzeQuality, getQualityScans, roboflowInfer } from '../system/api-client';
 import { cropImage } from '../system/cropImages';
 import { httpQuality } from '../system/http';
@@ -418,40 +418,12 @@ export const CropQualityPage: React.FC = () => {
 
               <div className="bg-white rounded-3xl p-8 border border-border shadow-sm">
                 <div className="flex items-center gap-2 mb-6">
-                  <Wifi size={20} className="text-brand-deep" />
-                  <h2 className="font-black text-lg text-foreground">Live IoT Sensors</h2>
-                  <span className="ml-auto text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-600 border border-emerald-200">Demo Mode</span>
+                  <Camera size={20} className="text-brand-deep" />
+                  <h2 className="font-black text-lg text-foreground">AI Detection Summary</h2>
                 </div>
-                <div className="grid grid-cols-2 gap-4">
-                  {[
-                    { label: 'Temperature', value: '27.4°C', optimal: true, icon: '🌡️', bar: 82 },
-                    { label: 'Humidity', value: '68%', optimal: true, icon: '💧', bar: 68 },
-                    { label: 'Gas (MQ-5)', value: '142 ppm', optimal: true, icon: '🌬️', bar: 55 },
-                    { label: 'Light', value: '540 lux', optimal: true, icon: '💡', bar: 75 },
-                  ].map(sensor => (
-                    <div key={sensor.label} className="bg-surface rounded-xl p-4">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-lg">{sensor.icon}</span>
-                        <span className={`text-xs font-bold px-1.5 py-0.5 rounded-full ${sensor.optimal ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
-                          {sensor.optimal ? 'Optimal' : 'Warning'}
-                        </span>
-                      </div>
-                      <p className="text-xs text-foreground-secondary mb-1">{sensor.label}</p>
-                      <p className="text-xl font-black text-foreground">{sensor.value}</p>
-                      <div className="mt-2 h-1.5 bg-border rounded-full overflow-hidden">
-                        <div className="h-full bg-brand-deep rounded-full" style={{ width: `${sensor.bar}%` }} />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <div className="mt-4 p-3 rounded-xl bg-brand-sage/10 border border-brand-sage/20">
-                  <p className="text-xs font-semibold text-brand-deep mb-1">IoT Quality Score</p>
-                  <div className="flex items-end gap-2">
-                    <span className="text-2xl font-black text-brand-deep">86</span>
-                    <span className="text-sm text-foreground-secondary mb-0.5">/ 100</span>
-                  </div>
-                  <p className="text-[10px] text-foreground-secondary mt-1">Combined from all sensor readings</p>
-                </div>
+                <p className="text-sm text-foreground-secondary">
+                  Scan results for {scanForm.crop} appear in the results tab after you run an analysis.
+                </p>
               </div>
             </div>
           </motion.div>
@@ -574,30 +546,6 @@ export const CropQualityPage: React.FC = () => {
                                 </div>
                                 <div className="h-2 bg-border rounded-full overflow-hidden">
                                   <div className={`h-full ${m.color} rounded-full`} style={{ width: `${m.value}%` }} />
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                        <div className="bg-surface rounded-xl p-4">
-                          <div className="flex justify-between items-center mb-2">
-                            <span className="text-xs font-semibold text-foreground-secondary">IoT Quality (30%)</span>
-                            <span className="text-sm font-black text-foreground">{selectedScan.iotQualityScore || 86}%</span>
-                          </div>
-                          <div className="space-y-2">
-                            {[
-                              { label: 'Temperature', value: selectedScan.iotData ? Math.round(92 - Math.abs(selectedScan.iotData.temperature - 27) * 5) : 88, color: 'bg-orange-500' },
-                              { label: 'Humidity', value: selectedScan.iotData ? Math.round(95 - Math.abs(selectedScan.iotData.humidity - 65) * 1.5) : 82, color: 'bg-blue-500' },
-                              { label: 'Gas Quality', value: selectedScan.iotData ? Math.round(90 - (selectedScan.iotData.gasPpm - 100) * 0.3) : 78, color: 'bg-teal-500' },
-                              { label: 'Light Exposure', value: selectedScan.iotData ? Math.round(85 - Math.abs(selectedScan.iotData.lightLux - 500) * 0.05) : 80, color: 'bg-yellow-500' },
-                            ].map(m => (
-                              <div key={m.label}>
-                                <div className="flex justify-between text-xs mb-1">
-                                  <span className="text-foreground-secondary">{m.label}</span>
-                                  <span className="font-semibold text-foreground">{m.value}%</span>
-                                </div>
-                                <div className="h-2 bg-border rounded-full overflow-hidden">
-                                  <div className={`h-full ${m.color} rounded-full`} style={{ width: `${Math.min(100, Math.max(0, m.value))}%` }} />
                                 </div>
                               </div>
                             ))}
