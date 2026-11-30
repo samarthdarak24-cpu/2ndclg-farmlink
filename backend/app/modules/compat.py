@@ -14,7 +14,7 @@ All responses are wrapped in ``{"success": true, "data": <payload>}``.
 """
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -35,6 +35,7 @@ from ..models import (
     User,
 )
 from ..security import current_user, decrypt_field
+from ..services.pdf import certificate_pdf
 
 router = APIRouter(prefix="/api", tags=["compat"])
 
@@ -917,6 +918,51 @@ def compat_add_trace_event(batch_code: str, body: dict, user: dict = Depends(cur
 @router.post("/quality/{scan_id}/certificate")
 def compat_quality_certificate(scan_id: str, user: dict = Depends(current_user), db: Session = Depends(get_db)):
     return ok({"scanId": scan_id, "certificateNumber": f"QC-{scan_id[:8].upper()}", "status": "ISSUED"})
+
+
+@router.get("/quality/{scan_id}/certificate.pdf")
+def compat_quality_certificate_pdf(
+    scan_id: str,
+    user: dict = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """The certificate as a real PDF file.
+
+    The UI's certificate buttons used to only raise a toast, so no file was ever
+    produced. This route builds the document from the stored QualityReading row
+    and returns it as an attachment.
+    """
+    reading = db.get(QualityReading, scan_id)
+    if reading is None:
+        raise HTTPException(404, "Quality scan not found")
+
+    listing = db.get(Listing, reading.listing_id) if reading.listing_id else None
+    owner = db.get(User, listing.seller_id) if listing is not None and listing.seller_id else None
+    confidence = float(reading.confidence or 0)
+    certificate_number = f"QC-{str(reading.id)[:8].upper()}"
+
+    pdf_bytes = certificate_pdf(
+        {
+            "certificate_number": certificate_number,
+            "crop": (listing.crop if listing else "Produce"),
+            "grade": reading.grade or "—",
+            # The stored confidence is a 0..1 score; present it on the 0..100 scale
+            # the UI uses, and do not inflate it to a "quality percentage".
+            "score": round(confidence * 100, 1) if confidence <= 1 else round(confidence, 1),
+            "scan_id": str(reading.id),
+            "hash": str(reading.id),
+            "issued_at": _day(reading.created_at),
+            "farmer": (owner.name if owner else "—"),
+            "district": (getattr(owner, "district", "") if owner else ""),
+            "data_source": "IoT_READING" if reading.device_id != "manual" else "MANUAL_ENTRY",
+        }
+    )
+    filename = f"quality-certificate-{certificate_number}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/farmer/orders")

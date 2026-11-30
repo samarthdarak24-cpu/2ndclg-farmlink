@@ -255,6 +255,31 @@ export async function getCertificate(certNumber: string) {
   return apiFetch<any>(`/quality/certificates/${certNumber}`);
 }
 
+// ============ ONION QUALITY VERIFICATION ============
+
+export async function onionScan(data: {
+  crop: string;
+  variety?: string;
+  imageUrl?: string;
+  imageBase64?: string;
+  modelId?: string;
+  confidence?: number;
+}) {
+  return apiFetch<any>('/quality/onion/scan', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+// ============ ROBOFLOW FUSION ============
+
+export async function roboflowFuse(data: { vision: any; gas: any; environment: any }) {
+  return apiFetch<any>('/roboflow/fuse', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
 // ============ ROBOFLOW (onion detection) ============
 
 export async function roboflowInfer(

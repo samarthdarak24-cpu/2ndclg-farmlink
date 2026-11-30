@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useBuyerPayments, type PaymentRow } from './buyerLive';
 import { httpEscrow, httpPayments } from '../../system/http';
+import { downloadDocument } from '../../system/api-client';
 import { syncNow } from '../../system/backend-sync';
 import { db, emit, nextId } from '../../system/store';
 import { CheckAllBar, CheckAllStatus, Checkbox, useSelection } from '../selection';
@@ -534,7 +535,20 @@ const BuyerPayments: React.FC = () => {
                   </button>
                 )}
                 {selectedPayment.invoiceAvailable && (
-                  <button onClick={() => toast.success(`Downloading invoice for ${selectedPayment.orderId}...`)} className="flex-1 h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] flex items-center justify-center gap-2">
+                  <button
+                    onClick={async () => {
+                      try {
+                        await downloadDocument(
+                          `/orders/${selectedPayment.orderId}/invoice.pdf`,
+                          `invoice-${selectedPayment.orderId}.pdf`,
+                        );
+                        toast.success('Invoice PDF saved.');
+                      } catch (err) {
+                        toast.error(err instanceof Error ? err.message : 'Invoice download failed');
+                      }
+                    }}
+                    className="flex-1 h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] flex items-center justify-center gap-2"
+                  >
                     <Download className="w-4 h-4" /> Download Receipt
                   </button>
                 )}

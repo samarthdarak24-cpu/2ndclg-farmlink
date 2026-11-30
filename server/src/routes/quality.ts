@@ -5,8 +5,19 @@ import { cropImage } from '../lib/images.js';
 import { authenticate } from '../middleware/auth.js';
 import type { AuthRequest } from '../middleware/auth.js';
 import { prisma, PUBLIC_USER_SELECT } from '../lib/prisma.js';
+import { httpFetch } from '../lib/http.js';
 
 const router = Router();
+
+const ONION_CLASSES = ['healthy', 'damaged', 'rotten', 'sprouted', 'undersized'];
+
+const QUALITY_WEIGHT = {
+  healthy: 1.0,
+  undersized: 0.7,
+  damaged: 0.6,
+  sprouted: 0.3,
+  rotten: 0.0,
+};
 
 function computeHash(data: string): string {
   return crypto.createHash('sha256').update(data).digest('hex');
@@ -16,13 +27,6 @@ function generateCertificateId(): string {
   return `CERT-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 }
 
-/**
- * Resolve a crop NAME to a real Crop row id.
- *
- * This used to store `'crop-' + crop.toLowerCase()` as the foreign key, which
- * is not a Crop id at all: those scans could never be joined back to produce,
- * so the certificates never reached the buyer's quality screen.
- */
 async function resolveCropId(cropName: string): Promise<string> {
   const name = cropName.trim();
   const existing = await prisma.crop.findFirst({ where: { name }, select: { id: true } });
@@ -70,34 +74,93 @@ function generateMockDetections(score: number) {
   ];
 }
 
+/**
+ * POST /quality/onion/scan
+ * Run onion quality verification using Roboflow inference + onion-spoilage grading.
+ * Body: { crop, variety, imageUrl, imageBase64, modelId?, confidence? }
+ */
 router.post(
-  '/scan',
+  '/onion/scan',
   authenticate,
   asyncHandler(async (req: AuthRequest, res) => {
-    const { crop, variety, imageUrl } = req.body;
+    const { crop, variety, imageUrl, imageBase64, modelId, confidence } = req.body;
+
     if (!crop) return res.status(400).json(fail('Crop name is required', 'VALIDATION'));
+    if (!imageUrl && !imageBase64) {
+      return res.status(400).json(fail('imageUrl or imageBase64 is required', 'VALIDATION'));
+    }
 
-    const colorQuality = Math.round(70 + Math.random() * 30);
-    const sizeUniformity = Math.round(65 + Math.random() * 35);
-    const freshnessScore = Math.round(72 + Math.random() * 28);
-    const avgScore = Math.round((colorQuality + sizeUniformity + freshnessScore) / 3);
+    // Call Roboflow inference endpoint
+    let roboflowResult: any = null;
+    try {
+      const rfRes = await httpFetch('/api/roboflow/infer', {
+        method: 'POST',
+        body: JSON.stringify({ imageUrl, imageBase64, modelId, confidence }),
+      });
+      roboflowResult = rfRes.data || rfRes;
+    } catch (err: any) {
+      // Fall back to mock if Roboflow unavailable
+      console.warn('[onion/scan] Roboflow inference failed, using mock:', err.message);
+    }
 
+    const useMock = !roboflowResult || roboflowResult.mode !== 'ROBOFLOW';
+
+    let counts: Record<string, number> = {};
+    let percentages: Record<string, number> = {};
+    let visionScore: number;
+    let total: number;
+    let detections: any[] = [];
     let grade: string;
-    if (avgScore >= 90) grade = 'A+';
-    else if (avgScore >= 80) grade = 'A';
-    else if (avgScore >= 70) grade = 'B';
-    else if (avgScore >= 60) grade = 'C';
-    else grade = 'D';
+    let defectPct: number;
+    let rottenPct: number;
+
+    if (useMock) {
+      const score = Math.round(70 + Math.random() * 30);
+      const md = generateMockDetections(score);
+      total = md.length;
+      counts = { healthy: 0, damaged: 0, rotten: 0, sprouted: 0, undersized: 0 };
+      detections = md.map((d: any) => ({
+        ...d,
+        class: d.label === 'Fresh' ? 'healthy' : d.label === 'Spoiled' ? 'rotten' : 'damaged',
+      }));
+      detections.forEach((d) => { counts[d.class] = (counts[d.class] || 0) + 1; });
+      ONION_CLASSES.forEach((c) => { percentages[c] = total > 0 ? Math.round(((counts[c] || 0) / total) * 100) : 0; });
+      const weighted = ONION_CLASSES.reduce((s, c) => s + (counts[c] || 0) * QUALITY_WEIGHT[c], 0);
+      visionScore = Math.round(Math.max(0, Math.min(100, (weighted / total) * 100)));
+      defectPct = Math.round(((total - (counts.healthy || 0)) / total) * 100);
+      rottenPct = percentages.rotten || 0;
+    } else {
+      total = roboflowResult.total || 0;
+      counts = roboflowResult.counts || {};
+      percentages = roboflowResult.percentages || {};
+      visionScore = roboflowResult.visionScore || 0;
+      defectPct = roboflowResult.defectRate || 0;
+      rottenPct = percentages.rotten || 0;
+      detections = roboflowResult.detections || [];
+    }
+
+    if (visionScore >= 85 && defectPct <= 8 && rottenPct < 2) grade = 'GRADE A';
+    else if (visionScore >= 65 && defectPct <= 22 && rottenPct < 5) grade = 'URS';
+    else grade = 'REJECTED';
+
+    const colorQuality = visionScore;
+    const sizeUniformity = Math.round((percentages.healthy || 0) * 0.9 + (percentages.undersized || 0) * 0.1);
+    const freshnessScore = Math.round((percentages.healthy || 0) * 0.85 + (percentages.damaged || 0) * 0.15);
+    const avgScore = Math.round((colorQuality + sizeUniformity + freshnessScore) / 3);
 
     const defects: { type: string; severity: 'Low' | 'Medium' | 'High'; count: number }[] = [];
     if (colorQuality < 75) defects.push({ type: 'Color Variation', severity: 'Low', count: Math.floor(Math.random() * 5) + 1 });
     if (sizeUniformity < 75) defects.push({ type: 'Size Inconsistency', severity: 'Medium', count: Math.floor(Math.random() * 4) + 1 });
     if (freshnessScore < 80) defects.push({ type: 'Surface Drying', severity: 'Low', count: Math.floor(Math.random() * 3) + 1 });
+    if (rottenPct > 0) defects.push({ type: 'Rot / Spoilage', severity: 'High', count: Math.round((rottenPct / 100) * total) });
+    if (percentages.sprouted > 0) defects.push({ type: 'Sprouted', severity: 'Medium', count: Math.round((percentages.sprouted / 100) * total) });
 
     const damagePercent = Math.round((100 - avgScore) * 0.4);
 
     const recommendations: string[] = [];
-    if (grade === 'A+' || grade === 'A') recommendations.push('Excellent quality — ready for premium market listing');
+    if (grade === 'GRADE A') recommendations.push('Excellent quality — ready for premium market listing (Grade A)');
+    else if (grade === 'URS') recommendations.push('Usable for retail/food-service (URS standard)');
+    else recommendations.push('Below procurement standard — needs sorting before re-presenting');
     if (colorQuality < 80) recommendations.push('Improve storage conditions to maintain color');
     if (freshnessScore < 75) recommendations.push('Sell within 3-5 days for best returns');
     if (damagePercent > 10) recommendations.push('Consider processing for secondary market');
@@ -113,7 +176,7 @@ router.post(
         status: 'COMPLETED',
         overallScore: avgScore,
         grade,
-        confidence: 0.9,
+        confidence: useMock ? 0.9 : 0.95,
       },
     });
 
@@ -123,7 +186,7 @@ router.post(
         appearance: avgScore,
         color: colorQuality,
         size: sizeUniformity,
-        damage: 100 - avgScore,
+        damage: damagePercent,
         freshness: freshnessScore,
         issues: JSON.stringify(defects.map(d => d.type)),
         recommendation: recommendations[0] || 'No specific recommendation',
@@ -133,7 +196,7 @@ router.post(
     const response: any = {
       ...scan,
       crop,
-      variety: variety || 'Hybrid',
+      variety: variety || 'Thompson Seedless',
       score: avgScore,
       colorQuality,
       sizeUniformity,
@@ -142,17 +205,30 @@ router.post(
       damagePercent,
       recommendations,
       producedAt: scan.createdAt.toISOString(),
-      detectionMethod: 'YOLOv8',
-      modelVersion: 'yolov8n-grape-v1.0',
-      detectionConfidence: 0.87 + Math.round(Math.random() * 10) / 100,
-      processingTime: (Math.random() * 0.5 + 0.2).toFixed(2),
+      detectionMethod: useMock ? 'MOCK' : 'ROBOFLOW',
+      modelVersion: useMock ? 'mock-v1.0' : (modelId || 'onion-detection-final-tpnik/2'),
+      detectionConfidence: useMock ? 0.87 : (roboflowResult.confidence || 0.95),
+      processingTime: useMock ? (Math.random() * 0.5 + 0.2).toFixed(2) : (roboflowResult.inferenceTime || 0.48).toFixed(2),
       iotQualityScore: Math.round(80 + Math.random() * 15),
-      imageQualityScore: avgScore,
-      finalScore: Math.round(avgScore * 0.7 + (80 + Math.random() * 15) * 0.3),
-      detections: generateMockDetections(avgScore),
+      imageQualityScore: visionScore,
+      finalScore: Math.round(avgScore * 0.7 + visionScore * 0.3),
+      detections,
+      onionAnalysis: {
+        mode: useMock ? 'DEMO' : 'ROBOFLOW',
+        total,
+        counts,
+        percentages,
+        visionScore,
+        defectRate: defectPct,
+        grade,
+        gradeAPercentage: percentages.healthy || 0,
+        ursPercentage: ((percentages.damaged || 0) + (percentages.sprouted || 0)),
+        rejectedPercentage: rottenPct + (percentages.undersized || 0),
+        totalDefectsPercentage: defectPct,
+      },
     };
 
-    res.json(ok(response, 'Quality scan completed'));
+    res.json(ok(response, 'Onion quality scan completed'));
   })
 );
 

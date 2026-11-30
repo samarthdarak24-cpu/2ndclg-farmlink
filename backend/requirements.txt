@@ -19,3 +19,7 @@ pytest-asyncio>=0.23
 paho-mqtt>=2.1
 pymongo>=4.8
 mongomock>=4.3
+
+# Server-side PDF rendering for invoices and quality certificates.
+# Without this the download buttons produced no file at all.
+reportlab==5.1.2

@@ -12,7 +12,7 @@ existing rows instead of duplicating them.
 from sqlalchemy import select
 
 from app.db import SessionLocal
-from app.models import FPO, Listing, Order, Payment, RFQ, Quote, User
+from app.models import FPO, Listing, Order, Payment, QualityReading, RFQ, Quote, User
 from app.security import encrypt_field, hash_password, phone_lookup
 from app.services.ledger import append
 
@@ -135,7 +135,31 @@ def main() -> None:
             )
             created_orders += 1
 
-        if created_users or created_listings or created_rfqs or created_orders:
+        # Quality readings back the Certificates tab. Without at least one,
+        # /api/quality/scans is empty and there is no certificate to download.
+        # Idempotent: one reading per existing listing.
+        listing_ids = db.scalars(
+            select(Listing.id).where(Listing.seller_id == farmer.id)
+        ).all()
+        existing_scans = set(
+            db.scalars(select(QualityReading.listing_id)).all()
+        )
+        created_scans = 0
+        for index, listing_id in enumerate(listing_ids):
+            if listing_id in existing_scans:
+                continue
+            db.add(
+                QualityReading(
+                    listing_id=listing_id,
+                    device_id="pi-grader-demo",
+                    grade=("A+", "A", "B")[index % 3],
+                    confidence=(0.96, 0.91, 0.84)[index % 3],
+                    drift_pct=1.4,
+                )
+            )
+            created_scans += 1
+
+        if created_users or created_listings or created_rfqs or created_orders or created_scans:
             append(
                 db,
                 "SEED_DEMO_DATA",
@@ -144,13 +168,15 @@ def main() -> None:
                     "listings": created_listings,
                     "rfqs": created_rfqs,
                     "orders": created_orders,
+                    "quality_scans": created_scans,
                 },
             )
         db.commit()
 
     print(
         f"Seed complete: {created_users} users, {created_listings} listings, "
-        f"{created_rfqs} RFQs, {created_orders} orders created "
+        f"{created_rfqs} RFQs, {created_orders} orders, "
+        f"{created_scans} quality scans created "
         "(existing rows reused). Demo login: password123."
     )
 

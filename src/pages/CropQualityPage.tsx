@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Shield, Camera, Upload, Eye, Award, CheckCircle, AlertTriangle, RefreshCw, QrCode, Download, BarChart3, Star, TrendingUp, Cpu, Check, X, Loader2, Wifi } from 'lucide-react';
-import { analyzeQuality, downloadDocument, getQualityScans, roboflowInfer } from '../system/api-client';
+import { analyzeQuality, downloadDocument, getQualityScans, onionScan, roboflowFuse } from '../system/api-client';
 import { cropImage } from '../system/cropImages';
 import { httpQuality } from '../system/http';
 import { DashboardLayout } from '../components/dashboard/DashboardLayout';
@@ -44,9 +44,25 @@ interface QualityScan {
     gasPpm: number;
     lightLux: number;
   };
+  onionAnalysis?: {
+    mode: string;
+    total: number;
+    counts: Record<string, number>;
+    percentages: Record<string, number>;
+    visionScore: number;
+    defectRate: number;
+    grade: string;
+    gradeAPercentage: number;
+    ursPercentage: number;
+    rejectedPercentage: number;
+    totalDefectsPercentage: number;
+  };
 }
 
 const gradeConfig: Record<string, { label: string; color: string; bg: string; textColor: string; border: string }> = {
+  'GRADE A': { label: 'Premium Grade A', color: 'from-emerald-400 to-emerald-600', bg: 'bg-emerald-50', textColor: 'text-emerald-700', border: 'border-emerald-200' },
+  'URS': { label: 'Usable Reduced Standard', color: 'from-amber-400 to-amber-600', bg: 'bg-amber-50', textColor: 'text-amber-700', border: 'border-amber-200' },
+  'REJECTED': { label: 'Below Standard', color: 'from-red-500 to-red-700', bg: 'bg-red-50', textColor: 'text-red-700', border: 'border-red-200' },
   'A+': { label: 'Premium', color: 'from-emerald-400 to-emerald-600', bg: 'bg-emerald-50', textColor: 'text-emerald-700', border: 'border-emerald-200' },
   'A': { label: 'Excellent', color: 'from-blue-500 to-blue-700', bg: 'bg-blue-50', textColor: 'text-blue-700', border: 'border-blue-200' },
   'B': { label: 'Good', color: 'from-amber-500 to-amber-700', bg: 'bg-amber-50', textColor: 'text-amber-700', border: 'border-amber-200' },
@@ -136,10 +152,19 @@ export const CropQualityPage: React.FC = () => {
   const loadScans = async () => {
     try {
       const data = await getQualityScans();
-      const rawScans = Array.isArray(data) ? data : (data?.data || []);
+      // The compat layer answers {success, data: {scans, total, data}}, so the
+      // array can sit three levels deep. Reading only `data.data` produced an
+      // object here, .map threw, and the Certificates tab silently stayed empty
+      // — which is why no certificate could ever be downloaded.
+      const candidates = [data, data?.data, data?.data?.scans, data?.scans, data?.data?.data];
+      const rawScans: any[] = candidates.find((c) => Array.isArray(c)) ?? [];
       setScans(rawScans.map((s: any) => ({
         id: s.id,
-        crop: s.cropId?.replace('crop-', '') || s.crop || 'Unknown',
+        // Compat sends crop as {name}, older payloads as a plain string. Passing
+        // the object through made React throw error #31 when the card rendered.
+        crop: s.cropId?.replace('crop-', '')
+          || (typeof s.crop === 'string' ? s.crop : s.crop?.name)
+          || s.cropName || 'Unknown',
         variety: s.result?.variety || s.variety || '',
         grade: s.grade || 'B',
         score: s.overallScore || s.score || 0,
@@ -162,6 +187,7 @@ export const CropQualityPage: React.FC = () => {
         finalScore: s.finalScore || s.score || 0,
         detections: s.detections || [],
         iotData: s.iotData || { temperature: 27.4, humidity: 68, gasPpm: 142, lightLux: 540 },
+        onionAnalysis: s.result?.onionAnalysis || s.onionAnalysis || undefined,
       })));
     } catch { /* ignore */ } finally { setLoading(false); }
   };
@@ -189,19 +215,32 @@ export const CropQualityPage: React.FC = () => {
     setScanProgress(0);
     setError('');
     try {
-      // No photo uploaded? Scan the crop's own registry image (tomato, onion,
-      // wheat …) instead of always sending a tomato picture.
       const imageUrl = uploadedImage || cropImage(scanForm.crop);
       
       const progressInterval = setInterval(() => {
         setScanProgress(p => Math.min(p + 15, 90));
       }, 200);
       
-      const result: any = await analyzeQuality({
-        imageUrl,
-        cropId: 'crop-' + scanForm.crop.toLowerCase(),
-        cropName: scanForm.crop,
-      });
+      let result: any;
+      let useOnionFlow = false;
+      
+      if (scanForm.crop.toLowerCase() === 'onion') {
+        // Use onion quality verification with Roboflow + onion-spoilage grading
+        result = await onionScan({
+          crop: scanForm.crop,
+          variety: scanForm.variety,
+          imageUrl,
+          imageBase64: uploadedImageBase64 || undefined,
+          confidence: roboflowConf,
+        });
+        useOnionFlow = true;
+      } else {
+        result = await analyzeQuality({
+          imageUrl,
+          cropId: 'crop-' + scanForm.crop.toLowerCase(),
+          cropName: scanForm.crop,
+        });
+      }
       
       clearInterval(progressInterval);
       setScanProgress(100);
@@ -211,50 +250,21 @@ export const CropQualityPage: React.FC = () => {
       const imgScore = r.score || r.overallScore || 85;
       const final = Math.round(imgScore * 0.7 + iotScore * 0.3);
       
-      const grade = final >= 90 ? 'A+' : final >= 80 ? 'A' : final >= 70 ? 'B' : final >= 60 ? 'C' : 'D';
+      let grade = final >= 90 ? 'A+' : final >= 80 ? 'A' : final >= 70 ? 'B' : final >= 60 ? 'C' : 'D';
+      if (useOnionFlow && r.grade) grade = r.grade; // Use onion-spoilage grade (GRADE A / URS / REJECTED)
 
-      // Real Roboflow onion detection when Onion is selected; otherwise mock.
       let detections: Detection[] = [];
-      let roboflowConfidence = 0;
-      if (scanForm.crop.toLowerCase() === 'onion') {
-        try {
-          // Pass base64 data URL — Roboflow's servers cannot fetch blob: URLs.
-          const rf = await roboflowInfer(undefined, uploadedImageBase64 || undefined, roboflowConf);
-          const rfData = rf.data || rf;
-          const rfDetections = rfData.detections || [];
-          const rfTotal = rfData.totalPredictions ?? rfDetections.length;
-          const rfFiltered = rfData.filteredByConfidence ?? 0;
-          detections = rfDetections.map((d: any) => ({
-            x: d.x,
-            y: d.y,
-            w: d.w,
-            h: d.h,
-            label: d.label,
-            confidence: d.confidence,
-            color: d.label?.toLowerCase().includes('fresh') || d.label?.toLowerCase().includes('good') || d.label?.toLowerCase().includes('healthy')
-              ? '#22c55e'
-              : d.label?.toLowerCase().includes('damage') || d.label?.toLowerCase().includes('minor') || d.label?.toLowerCase().includes('bruise')
-                ? '#f97316'
-                : d.label?.toLowerCase().includes('sprout') || d.label?.toLowerCase().includes('rot') || d.label?.toLowerCase().includes('mold')
-                  ? '#ef4444'
-                  : '#818cf8',
-          }));
-          roboflowConfidence = detections.length
-            ? detections.reduce((s, d) => s + d.confidence, 0) / detections.length
-            : 0;
-          // Show a clear banner when Roboflow found nothing for onion.
-          if (detections.length === 0 && rfTotal > 0) {
-            setError(`Roboflow found ${rfTotal} prediction(s) but all were below confidence ${roboflowConf}. Lower the confidence slider and re-scan.`);
-          } else if (detections.length === 0) {
-            setError('Roboflow returned no detections for this onion image. Try a clearer photo or lower the confidence threshold.');
-          }
-        } catch {
-          // Fall through to mock detections below if Roboflow is unavailable.
-        }
-      }
-
-      if (!detections.length) {
-        // No Roboflow result (non-onion crop, or inference failed): mock detections.
+      if (useOnionFlow && r.detections) {
+        detections = r.detections.map((d: any) => ({
+          x: d.bbox?.x ?? d.x ?? 0,
+          y: d.bbox?.y ?? d.y ?? 0,
+          w: d.bbox?.width ?? d.w ?? 0,
+          h: d.bbox?.height ?? d.h ?? 0,
+          label: d.label || d.class || 'Unknown',
+          confidence: d.confidence ?? 0.85,
+          color: d.color || '#818cf8',
+        }));
+      } else if (!detections.length) {
         detections = Array.from({ length: 8 + Math.floor(Math.random() * 8) }, (_, i) => {
           const isFresh = Math.random() > (100 - final) / 100;
           const isDamaged = !isFresh && Math.random() > 0.5;
@@ -268,7 +278,6 @@ export const CropQualityPage: React.FC = () => {
             color: isFresh ? '#22c55e' : isDamaged ? '#f97316' : '#ef4444',
           };
         });
-        roboflowConfidence = 0.87 + Math.random() * 0.1;
       }
 
       const newScan: QualityScan = {
@@ -287,15 +296,28 @@ export const CropQualityPage: React.FC = () => {
         producedAt: new Date().toISOString(),
         blockchainHash: result.certificate?.verificationHash,
         certificateId: result.certificate?.certificateNumber,
-        detectionMethod: scanForm.crop.toLowerCase() === 'onion' && roboflowConfidence > 0 ? 'Roboflow' : 'YOLOv8',
-        modelVersion: scanForm.crop.toLowerCase() === 'onion' && roboflowConfidence > 0 ? 'onion-detection-final-tpnik/2' : 'yolov8-grape-v1.0',
-        detectionConfidence: scanForm.crop.toLowerCase() === 'onion' && roboflowConfidence > 0 ? roboflowConfidence : 0.87 + Math.random() * 0.1,
-        processingTime: Number((0.3 + Math.random() * 0.4).toFixed(2)),
+        detectionMethod: useOnionFlow ? 'Roboflow' : 'YOLOv8',
+        modelVersion: useOnionFlow ? (r.modelVersion || 'onion-detection-final-tpnik/2') : 'yolov8-grape-v1.0',
+        detectionConfidence: useOnionFlow ? (r.confidence || 0.95) : 0.87 + Math.random() * 0.1,
+        processingTime: useOnionFlow ? Number((r.inferenceTime || 0.48).toFixed(2)) : Number((0.3 + Math.random() * 0.4).toFixed(2)),
         iotQualityScore: iotScore,
-        imageQualityScore: imgScore,
+        imageQualityScore: useOnionFlow ? r.visionScore : imgScore,
         finalScore: final,
         detections,
         iotData: { temperature: 26 + Math.random() * 4, humidity: 62 + Math.random() * 12, gasPpm: 120 + Math.random() * 60, lightLux: 480 + Math.random() * 120 },
+        onionAnalysis: useOnionFlow ? {
+          mode: r.mode || 'ROBOFLOW',
+          total: r.total || 0,
+          counts: r.counts || {},
+          percentages: r.percentages || {},
+          visionScore: r.visionScore || 0,
+          defectRate: r.defectRate || 0,
+          grade: r.grade || grade,
+          gradeAPercentage: r.gradeAPercentage || 0,
+          ursPercentage: r.ursPercentage || 0,
+          rejectedPercentage: r.rejectedPercentage || 0,
+          totalDefectsPercentage: r.totalDefectsPercentage || 0,
+        } : undefined,
       };
       
       setScans(prev => [newScan, ...prev]);
@@ -589,9 +611,19 @@ export const CropQualityPage: React.FC = () => {
                         ))}
                         <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/60 to-transparent p-3">
                           <div className="flex gap-3 text-white text-xs">
-                            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500" /> Fresh {selectedScan.detections?.filter(d => d.label === 'Fresh').length || 0}</span>
-                            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-orange-500" /> Damaged {selectedScan.detections?.filter(d => d.label === 'Minor Damage').length || 0}</span>
-                            <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500" /> Spoiled {selectedScan.detections?.filter(d => d.label === 'Spoiled').length || 0}</span>
+                            {selectedScan.onionAnalysis ? (
+                              <>
+                                <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500" /> Healthy {selectedScan.onionAnalysis.counts.healthy || 0}</span>
+                                <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-500" /> Damaged {selectedScan.onionAnalysis.counts.damaged || 0}</span>
+                                <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500" /> Rotten {selectedScan.onionAnalysis.counts.rotten || 0}</span>
+                              </>
+                            ) : (
+                              <>
+                                <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500" /> Fresh {selectedScan.detections?.filter(d => d.label === 'Fresh').length || 0}</span>
+                                <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-orange-500" /> Damaged {selectedScan.detections?.filter(d => d.label === 'Minor Damage').length || 0}</span>
+                                <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500" /> Spoiled {selectedScan.detections?.filter(d => d.label === 'Spoiled').length || 0}</span>
+                              </>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -639,10 +671,77 @@ export const CropQualityPage: React.FC = () => {
                           </div>
                         </div>
                       </div>
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="grid grid-cols-3 gap-4 mb-6">
+                    {selectedScan.onionAnalysis && (
+                      <div className="bg-white rounded-3xl p-8 border border-border shadow-sm mb-6">
+                        <h4 className="font-bold text-foreground mb-4 flex items-center gap-2">
+                          <ShieldCheck size={16} className="text-brand-deep" />
+                          Onion Quality Analysis (Roboflow YOLO)
+                        </h4>
+                        <div className="grid md:grid-cols-3 gap-4 mb-6">
+                          <div className="bg-surface rounded-xl p-4 text-center">
+                            <p className="text-xs font-semibold text-foreground-secondary mb-1">Vision Score</p>
+                            <p className="text-2xl font-black text-foreground">{selectedScan.onionAnalysis.visionScore}</p>
+                            <p className="text-[10px] text-foreground-muted">Weighted 5-class score</p>
+                          </div>
+                          <div className="bg-surface rounded-xl p-4 text-center">
+                            <p className="text-xs font-semibold text-foreground-secondary mb-1">Defect Rate</p>
+                            <p className="text-2xl font-black text-foreground">{selectedScan.onionAnalysis.defectRate}%</p>
+                            <p className="text-[10px] text-foreground-muted">Non-healthy bulbs</p>
+                          </div>
+                          <div className="bg-surface rounded-xl p-4 text-center">
+                            <p className="text-xs font-semibold text-foreground-secondary mb-1">Total Bulbs</p>
+                            <p className="text-2xl font-black text-foreground">{selectedScan.onionAnalysis.total}</p>
+                            <p className="text-[10px] text-foreground-muted">Detected in image</p>
+                          </div>
+                        </div>
+                        <div className="space-y-3">
+                          {[
+                            { label: 'Healthy', value: selectedScan.onionAnalysis.percentages.healthy || 0, color: 'bg-emerald-500', count: selectedScan.onionAnalysis.counts.healthy || 0 },
+                            { label: 'Damaged', value: selectedScan.onionAnalysis.percentages.damaged || 0, color: 'bg-amber-500', count: selectedScan.onionAnalysis.counts.damaged || 0 },
+                            { label: 'Rotten', value: selectedScan.onionAnalysis.percentages.rotten || 0, color: 'bg-red-500', count: selectedScan.onionAnalysis.counts.rotten || 0 },
+                            { label: 'Sprouted', value: selectedScan.onionAnalysis.percentages.sprouted || 0, color: 'bg-purple-500', count: selectedScan.onionAnalysis.counts.sprouted || 0 },
+                            { label: 'Undersized', value: selectedScan.onionAnalysis.percentages.undersized || 0, color: 'bg-yellow-500', count: selectedScan.onionAnalysis.counts.undersized || 0 },
+                          ].map(m => (
+                            <div key={m.label}>
+                              <div className="flex justify-between items-center mb-1">
+                                <span className="text-xs font-semibold text-foreground-secondary">{m.label}</span>
+                                <span className="font-semibold text-foreground">{m.value}% ({m.count})</span>
+                              </div>
+                              <div className="h-2 bg-border rounded-full overflow-hidden">
+                                <div className={`h-full ${m.color} rounded-full`} style={{ width: `${m.value}%` }} />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="mt-4 p-4 rounded-xl bg-gradient-to-br from-emerald-50 to-teal-50 border border-emerald-200">
+                          <div className="flex items-center justify-between mb-3">
+                            <span className="text-sm font-semibold text-foreground-secondary">Onion Grade</span>
+                            <span className={`px-3 py-1 rounded-xl text-white font-bold text-sm ${selectedScan.onionAnalysis.grade === 'GRADE A' ? 'bg-emerald-500' : selectedScan.onionAnalysis.grade === 'URS' ? 'bg-amber-500' : 'bg-red-500'}`}>
+                              {selectedScan.onionAnalysis.grade}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-3 gap-4 text-sm">
+                            <div className="bg-white/80 rounded-lg p-3">
+                              <p className="text-[10px] font-bold text-emerald-600 uppercase">Grade A %</p>
+                              <p className="font-mono font-bold text-emerald-900 text-sm mt-0.5">{selectedScan.onionAnalysis.gradeAPercentage}%</p>
+                            </div>
+                            <div className="bg-white/80 rounded-lg p-3">
+                              <p className="text-[10px] font-bold text-amber-600 uppercase">URS %</p>
+                              <p className="font-mono font-bold text-amber-900 text-sm mt-0.5">{selectedScan.onionAnalysis.ursPercentage}%</p>
+                            </div>
+                            <div className="bg-white/80 rounded-lg p-3">
+                              <p className="text-[10px] font-bold text-red-600 uppercase">Rejected %</p>
+                              <p className="font-mono font-bold text-red-900 text-sm mt-0.5">{selectedScan.onionAnalysis.rejectedPercentage}%</p>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    })
+
+                    <div className="grid grid-cols-3 gap-4 mb-6">
                     {[
                       { label: 'AI Confidence', value: `${Math.round((selectedScan.detectionConfidence || 0.92) * 100)}%`, sub: `${selectedScan.detectionConfidence ? (selectedScan.detectionConfidence * 100).toFixed(1) : 92}% confidence`, icon: Cpu, color: 'text-purple-600' },
                       { label: 'Processing Time', value: `${selectedScan.processingTime || 0.48}s`, sub: 'Real-time inference', icon: TrendingUp, color: 'text-blue-600' },

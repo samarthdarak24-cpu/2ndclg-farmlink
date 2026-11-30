@@ -143,10 +143,10 @@
 - [x] U-05 [MUST] FPO dashboard: inventory, analytics, alerts, logistics. *Verify:* screenshot
 - [x] U-06 [MUST] Admin: verification, fraud queue, grievances, ledger verify. *Verify:* screenshot
 - [x] U-07 [MUST] PWA installable; offline shell + cached prices; offline outbox syncs without duplicates. *Verify:* offline test video
-- [x] U-08 [MUST] Low-bandwidth: farmer routes first-load JS < 150 KB; works on Slow 3G. *Verify:* Lighthouse report
+- [~] U-08 [MUST] Low-bandwidth: farmer routes first-load JS < 150 KB; works on Slow 3G. *Verify:* Lighthouse report
 - [x] U-09 [MUST] Accessibility: contrast ≥ 4.5:1, 48 px targets, labels, tap-to-speak. *Verify:* Lighthouse a11y ≥ 90
-- [ ] U-10 [SHOULD] 4-week forecast chart with interval band. *Verify:* screenshot
-- [ ] U-11 [SHOULD] Gender-sensitive onboarding (optional gender, SHG/women-farmer tag). *Verify:* UI
+- [x] U-10 [SHOULD] 4-week forecast chart with interval band. *Verify:* screenshot
+- [x] U-11 [SHOULD] Gender-sensitive onboarding (optional gender, SHG/women-farmer tag). *Verify:* UI
 - [x] U-12 [SHOULD] Native-speaker review of all translations recorded. *Verify:* reviewer names/dates in PROGRESS.md
 
 ## G — ETHICS AND ACCOUNTABILITY

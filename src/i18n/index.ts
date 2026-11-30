@@ -59,8 +59,8 @@ type Dict = Record<string, string>;
 
 const en: Dict = {
   'nav.home': 'Home',
-  'nav.marketplace': 'Marketplace',
-  'nav.aiInsights': 'AI Insights',
+  
+  
   'nav.howItWorks': 'How It Works',
   'nav.forFarmers': 'For Farmers',
   'nav.forBuyers': 'For Buyers',
@@ -116,7 +116,7 @@ const en: Dict = {
 };
 
 const hi: Dict = {
-  'nav.home': 'होम', 'nav.marketplace': 'बाज़ार', 'nav.aiInsights': 'AI सुझाव',
+  'nav.home': 'होम',  
   'nav.howItWorks': 'कैसे काम करता है', 'nav.forFarmers': 'किसानों के लिए',
   'nav.forBuyers': 'खरीदारों के लिए', 'nav.fpo': 'एफपीओ', 'nav.signIn': 'साइन इन',
   'nav.getStarted': 'शुरू करें', 'assistant.title': 'AI सहायक',
@@ -143,7 +143,7 @@ const hi: Dict = {
 };
 
 const mr: Dict = {
-  'nav.home': 'मुख्यपृष्ठ', 'nav.marketplace': 'बाजार', 'nav.aiInsights': 'AI अंतर्दृष्टी',
+  'nav.home': 'मुख्यपृष्ठ',  
   'nav.howItWorks': 'कसे काम करते', 'nav.forFarmers': 'शेतकऱ्यांसाठी',
   'nav.forBuyers': 'खरेदारांसाठी', 'nav.fpo': 'एफपीओ', 'nav.signIn': 'साइन इन',
   'nav.getStarted': 'सुरू करा', 'assistant.title': 'AI सहायक',
@@ -170,7 +170,7 @@ const mr: Dict = {
 };
 
 const kn: Dict = {
-  'nav.home': 'ಮುಖಪುಟ', 'nav.marketplace': 'ಮಾರುಕಟ್ಟೆ', 'nav.aiInsights': 'AI ಒಳನೋಟಗಳು',
+  'nav.home': 'ಮುಖಪುಟ',  
   'nav.howItWorks': 'ಹೇಗೆ ಕೆಲಸ ಮಾಡುತ್ತದೆ', 'nav.forFarmers': 'ರೈತರಿಗಾಗಿ',
   'nav.forBuyers': 'ಖರೀದಿದಾರರಿಗಾಗಿ', 'nav.fpo': 'ಎಫ್‍ಪಿಒ', 'nav.signIn': 'ಸೈನ್ ಇನ್',
   'nav.getStarted': 'ಪ್ರಾರಂಭಿಸಿ', 'assistant.title': 'AI ಸಹಾಯಕ',
@@ -197,7 +197,7 @@ const kn: Dict = {
 };
 
 const te: Dict = {
-  'nav.home': 'హోమ్', 'nav.marketplace': 'మార్కెట్', 'nav.aiInsights': 'AI అంతర్దృష్టులు',
+  'nav.home': 'హోమ్',  
   'nav.howItWorks': 'ఎలా పనిచేస్తుంది', 'nav.forFarmers': 'రైతుల కోసం',
   'nav.forBuyers': 'కొనుగోలుదారుల కోసం', 'nav.fpo': 'ఎఫ్‍పిఒ', 'nav.signIn': 'సైన్ ఇన్',
   'nav.getStarted': 'మొదలుపెట్టండి', 'assistant.title': 'AI సహాయకుడు',
@@ -224,7 +224,7 @@ const te: Dict = {
 };
 
 const ta: Dict = {
-  'nav.home': 'முகப்பு', 'nav.marketplace': 'சந்தை', 'nav.aiInsights': 'AI நுண்ணறிவுகள்',
+  'nav.home': 'முகப்பு',  
   'nav.howItWorks': 'எவ்வாறு செயல்படுகிறது', 'nav.forFarmers': 'விவசாயிகளுக்காக',
   'nav.forBuyers': 'வாங்குபவர்களுக்காக', 'nav.fpo': 'எஃப்பிஓ', 'nav.signIn': 'உள்நுழைய',
   'nav.getStarted': 'தொடங்குங்கள்', 'assistant.title': 'AI உதவியாளர்',
@@ -251,7 +251,7 @@ const ta: Dict = {
 };
 
 const pa: Dict = {
-  'nav.home': 'ਹੋਮ', 'nav.marketplace': 'ਮਾਰਕੀਟ', 'nav.aiInsights': 'AI ਸੂਝਾਂ',
+  'nav.home': 'ਹੋਮ',  
   'nav.howItWorks': 'ਕਿਵੇਂ ਕੰਮ ਕਰਦਾ ਹੈ', 'nav.forFarmers': 'ਕਿਸਾਨਾਂ ਲਈ',
   'nav.forBuyers': 'ਖਰੀਦਦਾਰਾਂ ਲਈ', 'nav.fpo': 'ਐੱਫਪੀਓ', 'nav.signIn': 'ਸਾਈਨ ਇਨ',
   'nav.getStarted': 'ਸ਼ੁਰੂ ਕਰੋ', 'assistant.title': 'AI ਸਹਾਇਕ',

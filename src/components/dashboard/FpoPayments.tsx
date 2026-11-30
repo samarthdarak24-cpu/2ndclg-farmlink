@@ -11,6 +11,7 @@ import {
 } from 'recharts';
 import { useFpoPayments, useFpoRevenueTrend, type FpoPaymentRow } from './fpoLive';
 import { httpEscrow } from '../../system/http';
+import { downloadDocument } from '../../system/api-client';
 import { CheckAllBar, CheckAllStatus, Checkbox, useSelection } from '../selection';
 
 type PaymentTab = 'All' | 'Receivable' | 'Received' | 'Farmer Settlements' | 'Platform Fees';
@@ -152,7 +153,29 @@ const FpoPayments: React.FC = () => {
           <p className="text-sm text-foreground-secondary mt-1">Track receivables, settlements, and platform fees</p>
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={() => toast.success('Downloading invoice...')} className="px-4 py-2.5 bg-white border border-border rounded-lg text-sm font-medium text-foreground hover:bg-background-secondary transition-colors shadow-sm flex items-center gap-2">
+          <button
+            onClick={async () => {
+              // Page-level action: save one invoice per listed order. Previously
+              // this only showed a toast and produced no file.
+              const orderIds = Array.from(new Set(payments.map((p) => p.orderId).filter(Boolean)));
+              if (!orderIds.length) {
+                toast.error('No invoices to download yet.');
+                return;
+              }
+              let saved = 0;
+              for (const orderId of orderIds) {
+                try {
+                  await downloadDocument(`/orders/${orderId}/invoice.pdf`, `invoice-${orderId}.pdf`);
+                  saved += 1;
+                } catch {
+                  // One failed order must not abandon the rest.
+                }
+              }
+              if (saved) toast.success(`Saved ${saved} invoice PDF${saved === 1 ? '' : 's'}.`);
+              else toast.error('Invoice download failed.');
+            }}
+            className="px-4 py-2.5 bg-white border border-border rounded-lg text-sm font-medium text-foreground hover:bg-background-secondary transition-colors shadow-sm flex items-center gap-2"
+          >
             <Download className="w-4 h-4" /> Download Invoice
           </button>
           <button onClick={() => toast.success('Opening payment settings...')} className="px-4 py-2.5 bg-brand-deep text-white rounded-lg text-sm font-medium hover:bg-brand-primary transition-colors shadow-sm">

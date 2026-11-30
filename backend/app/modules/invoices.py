@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from html import escape
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import HTMLResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..models import Listing, Order, Payment, User
 from ..security import require
+from ..services.pdf import invoice_pdf
 
 router = APIRouter(prefix="/api", tags=["invoices"])
 
@@ -197,6 +198,27 @@ def order_invoice_html(
     """Printable HTML invoice (use browser Print -> Save as PDF)."""
     payload = build_invoice_payload(db, _load_order_for_user(order_id, user, db))
     return HTMLResponse(render_invoice_html(payload))
+
+
+@router.get("/orders/{order_id}/invoice.pdf")
+def order_invoice_pdf(
+    order_id: str,
+    user: dict = Depends(require("BUYER", "FARMER", "FPO", "ADMIN")),
+    db: Session = Depends(get_db),
+):
+    """The invoice as a real PDF file (Content-Disposition: attachment).
+
+    The HTML route below needs a manual "Print -> Save as PDF" step, which is
+    not a download; this one returns bytes the browser saves directly.
+    """
+    payload = build_invoice_payload(db, _load_order_for_user(order_id, user, db))
+    pdf_bytes = invoice_pdf(payload)
+    filename = f"invoice-{payload['invoice_number']}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/orders/{order_id}/invoice.json")
