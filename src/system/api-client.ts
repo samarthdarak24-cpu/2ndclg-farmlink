@@ -260,10 +260,11 @@ export async function getCertificate(certNumber: string) {
 export async function roboflowInfer(
   imageUrl?: string,
   imageBase64?: string,
+  confidence?: number,
 ) {
   return apiFetch<any>('/roboflow/infer', {
     method: 'POST',
-    body: JSON.stringify({ imageUrl, imageBase64 }),
+    body: JSON.stringify({ imageUrl, imageBase64, confidence }),
   });
 }
 
@@ -421,6 +422,44 @@ export async function voiceSynthesize(
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.detail || data.error || `Voice synthesis failed (${res.status})`);
   return data as { audio_base64: string; mime_type: string };
+}
+
+/**
+ * Download a server-rendered document (invoice / certificate) as a real file.
+ *
+ * The download buttons used to only raise a toast, so nothing was ever saved.
+ * This fetches the bytes with the auth header (a plain <a href> would arrive
+ * without a token and 401), then hands them to the browser as a blob.
+ */
+export async function downloadDocument(path: string, fallbackName: string): Promise<string> {
+  const token = getToken();
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (res.status === 401) {
+    handleUnauthorized();
+    throw new Error('Session expired');
+  }
+  if (!res.ok) {
+    throw new Error(`Download failed (${res.status})`);
+  }
+
+  // Prefer the filename the server chose; fall back to the caller's.
+  const disposition = res.headers.get('Content-Disposition') || '';
+  const match = /filename="?([^";]+)"?/i.exec(disposition);
+  const filename = match?.[1] || fallbackName;
+
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  // Revoking immediately can cancel the save in some browsers.
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  return filename;
 }
 
 export { apiFetch };

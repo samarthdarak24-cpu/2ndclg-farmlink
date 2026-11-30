@@ -7,7 +7,7 @@ const router = Router();
 
 const ROBOFLOW_API_KEY = process.env.ROBOFLOW_API_KEY;
 const ROBOFLOW_MODEL_ID = process.env.ROBOFLOW_MODEL_ID || 'onion-detection-final-tpnik/2';
-const ROBOFLOW_CONFIDENCE = Number(process.env.ROBOFLOW_CONFIDENCE || 0.3);
+const ROBOFLOW_CONFIDENCE = Number(process.env.ROBOFLOW_CONFIDENCE || 0.15);
 
 if (!ROBOFLOW_API_KEY) {
   console.warn(
@@ -59,19 +59,25 @@ router.post(
       // Filter by confidence so weak/incorrect boxes don't pollute the UI.
       const detections = rawDetections
         .filter((p: any) => Number(p.confidence) >= conf)
-        .map((p: any) => ({
-          x: p.x,
-          y: p.y,
-          w: p.width,
-          h: p.height,
-          label: p.class,
-          confidence: p.confidence,
-          color: p.class?.toLowerCase().includes('fresh') || p.class?.toLowerCase().includes('good')
-            ? '#22c55e'
-            : p.class?.toLowerCase().includes('damage') || p.class?.toLowerCase().includes('minor')
-              ? '#f97316'
-              : '#ef4444',
-        }));
+        .map((p: any) => {
+          const label = p.class;
+          const lower = String(label).toLowerCase();
+          // Onion-specific class color mapping (extend as your dataset classes change).
+          let color = '#ef4444'; // default: spoiled/red
+          if (lower.includes('fresh') || lower.includes('good') || lower.includes('healthy')) color = '#22c55e';
+          else if (lower.includes('damage') || lower.includes('minor') || lower.includes('bruise')) color = '#f97316';
+          else if (lower.includes('sprout') || lower.includes('rot') || lower.includes('mold')) color = '#ef4444';
+
+          return {
+            x: p.x,
+            y: p.y,
+            w: p.width,
+            h: p.height,
+            label,
+            confidence: p.confidence,
+            color,
+          };
+        });
 
       res.json(
         ok({

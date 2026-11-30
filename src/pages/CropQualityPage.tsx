@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Shield, Camera, Upload, Eye, Award, CheckCircle, AlertTriangle, RefreshCw, QrCode, Download, BarChart3, Star, TrendingUp, Cpu, Check, X, Loader2 } from 'lucide-react';
-import { analyzeQuality, getQualityScans, roboflowInfer } from '../system/api-client';
+import { Shield, Camera, Upload, Eye, Award, CheckCircle, AlertTriangle, RefreshCw, QrCode, Download, BarChart3, Star, TrendingUp, Cpu, Check, X, Loader2, Wifi } from 'lucide-react';
+import { analyzeQuality, downloadDocument, getQualityScans, roboflowInfer } from '../system/api-client';
 import { cropImage } from '../system/cropImages';
 import { httpQuality } from '../system/http';
 import { DashboardLayout } from '../components/dashboard/DashboardLayout';
@@ -75,6 +75,7 @@ export const CropQualityPage: React.FC = () => {
   const [uploadedImage, setUploadedImage] = useState<string>('');
   const [uploadedImageBase64, setUploadedImageBase64] = useState<string>('');
   const [previewUrl, setPreviewUrl] = useState<string>('');
+  const [roboflowConf, setRoboflowConf] = useState(0.15);
   const fileRef = useRef<HTMLInputElement>(null);
 
   // Check-all over the certified scans. Only scans that produced a certificate
@@ -86,11 +87,50 @@ export const CropQualityPage: React.FC = () => {
   const certifiedIds = useMemo(() => certifiedScans.map(s => s.id), [certifiedScans]);
   const selection = useSelection({ ids: certifiedIds });
   const [bulkNotice, setBulkNotice] = useState('');
+  const [certBusy, setCertBusy] = useState<string>('');
 
-  const bulkDownloadCertificates = () => {
-    const n = certifiedScans.filter(s => selection.selectedSet.has(s.id)).length;
-    setBulkNotice(`Preparing ${n} certificate PDF${n === 1 ? '' : 's'} for download…`);
+  const downloadCertificate = async (scan: { id: string; certificateId?: string }) => {
+    setCertBusy(scan.id);
+    try {
+      await downloadDocument(
+        `/quality/${scan.id}/certificate.pdf`,
+        `quality-certificate-${scan.certificateId || scan.id}.pdf`,
+      );
+      setBulkNotice('Certificate PDF saved.');
+    } catch (err) {
+      setBulkNotice(err instanceof Error ? `Download failed: ${err.message}` : 'Download failed.');
+    } finally {
+      setCertBusy('');
+    }
+  };
+
+  const bulkDownloadCertificates = async () => {
+    const targets = certifiedScans.filter(s => selection.selectedSet.has(s.id));
+    if (!targets.length) {
+      setBulkNotice('Select at least one certificate first.');
+      return;
+    }
+    setBulkNotice(`Downloading ${targets.length} certificate PDF${targets.length === 1 ? '' : 's'}…`);
+    let saved = 0;
+    const failed: string[] = [];
+    // One request per certificate; the browser treats each as a separate save.
+    for (const scan of targets) {
+      try {
+        await downloadDocument(
+          `/quality/${scan.id}/certificate.pdf`,
+          `quality-certificate-${scan.certificateId || scan.id}.pdf`,
+        );
+        saved += 1;
+      } catch {
+        failed.push(scan.certificateId || scan.id);
+      }
+    }
     selection.clear();
+    setBulkNotice(
+      failed.length
+        ? `Saved ${saved} certificate PDF${saved === 1 ? '' : 's'}; ${failed.length} failed (${failed.join(', ')}).`
+        : `Saved ${saved} certificate PDF${saved === 1 ? '' : 's'}.`,
+    );
   };
 
   const loadScans = async () => {
@@ -179,9 +219,11 @@ export const CropQualityPage: React.FC = () => {
       if (scanForm.crop.toLowerCase() === 'onion') {
         try {
           // Pass base64 data URL — Roboflow's servers cannot fetch blob: URLs.
-          const rf = await roboflowInfer(undefined, uploadedImageBase64 || undefined);
+          const rf = await roboflowInfer(undefined, uploadedImageBase64 || undefined, roboflowConf);
           const rfData = rf.data || rf;
           const rfDetections = rfData.detections || [];
+          const rfTotal = rfData.totalPredictions ?? rfDetections.length;
+          const rfFiltered = rfData.filteredByConfidence ?? 0;
           detections = rfDetections.map((d: any) => ({
             x: d.x,
             y: d.y,
@@ -189,15 +231,23 @@ export const CropQualityPage: React.FC = () => {
             h: d.h,
             label: d.label,
             confidence: d.confidence,
-            color: d.label?.toLowerCase().includes('fresh') || d.label?.toLowerCase().includes('good')
+            color: d.label?.toLowerCase().includes('fresh') || d.label?.toLowerCase().includes('good') || d.label?.toLowerCase().includes('healthy')
               ? '#22c55e'
-              : d.label?.toLowerCase().includes('damage') || d.label?.toLowerCase().includes('minor')
+              : d.label?.toLowerCase().includes('damage') || d.label?.toLowerCase().includes('minor') || d.label?.toLowerCase().includes('bruise')
                 ? '#f97316'
-                : '#ef4444',
+                : d.label?.toLowerCase().includes('sprout') || d.label?.toLowerCase().includes('rot') || d.label?.toLowerCase().includes('mold')
+                  ? '#ef4444'
+                  : '#818cf8',
           }));
           roboflowConfidence = detections.length
             ? detections.reduce((s, d) => s + d.confidence, 0) / detections.length
             : 0;
+          // Show a clear banner when Roboflow found nothing for onion.
+          if (detections.length === 0 && rfTotal > 0) {
+            setError(`Roboflow found ${rfTotal} prediction(s) but all were below confidence ${roboflowConf}. Lower the confidence slider and re-scan.`);
+          } else if (detections.length === 0) {
+            setError('Roboflow returned no detections for this onion image. Try a clearer photo or lower the confidence threshold.');
+          }
         } catch {
           // Fall through to mock detections below if Roboflow is unavailable.
         }
@@ -307,9 +357,12 @@ export const CropQualityPage: React.FC = () => {
       </div>
 
       <div className="mb-6 flex items-center justify-between flex-wrap gap-4">
-        <div className="flex gap-2">
+        <div className="flex gap-2" role="tablist" aria-label="Quality sections">
           {tabs.map(tab => (
             <button key={tab.id} onClick={() => setActiveTab(tab.id)}
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              data-testid={`quality-tab-${tab.id}`}
               className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-semibold text-sm transition-all ${
                 activeTab === tab.id ? 'bg-brand-deep text-white shadow-lg' : 'bg-white border border-border text-foreground-secondary hover:bg-brand-sage/10'
               }`}>
@@ -402,6 +455,26 @@ export const CropQualityPage: React.FC = () => {
                     </div>
                     <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleFileChange} />
                   </div>
+                  {scanForm.crop.toLowerCase() === 'onion' && (
+                    <div className="mt-3 p-3 rounded-2xl border border-border bg-amber-50">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-xs font-medium text-foreground-secondary">Roboflow confidence threshold</span>
+                        <span className="text-xs font-mono text-amber-700 font-bold">{Math.round(roboflowConf * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0.05"
+                        max="0.9"
+                        step="0.05"
+                        value={roboflowConf}
+                        onChange={(e) => setRoboflowConf(Number(e.target.value))}
+                        className="w-full h-1.5 bg-amber-200 rounded-lg appearance-none cursor-pointer accent-amber-600"
+                      />
+                      <p className="text-[10px] text-amber-600 mt-1">
+                        Lower = more boxes (weaker detections). Higher = fewer, stronger boxes.
+                      </p>
+                    </div>
+                  )}
                   <button onClick={handleScan} disabled={scanning || !scanForm.crop}
                     className="w-full h-13 rounded-2xl bg-brand-deep text-white font-bold text-base hover:bg-[#1c2e24] transition-colors flex items-center justify-center gap-3 disabled:opacity-50 mt-2">
                     {scanning ? (
@@ -524,7 +597,15 @@ export const CropQualityPage: React.FC = () => {
                       </div>
                       <div className="mt-2 flex items-center justify-between text-xs text-foreground-secondary">
                         <span>AI Model: {selectedScan.modelVersion || 'YOLOv8n-grape-v1.0'}</span>
-                        <span>{selectedScan.processingTime || 0.48}s</span>
+                        <span className="flex items-center gap-2">
+                          {selectedScan.modelVersion?.includes('onion') && (
+                            <>
+                              <span>{Math.round((selectedScan.detectionConfidence || 0) * 100)}% conf</span>
+                              <span>{selectedScan.detections?.length || 0} boxes</span>
+                            </>
+                          )}
+                          {selectedScan.processingTime || 0.48}s
+                        </span>
                       </div>
                     </div>
 
@@ -712,8 +793,14 @@ export const CropQualityPage: React.FC = () => {
                       <p className="font-mono text-xs text-foreground break-all">{scan.blockchainHash}</p>
                     </div>
                     <div className="mt-3 flex gap-2">
-                      <button className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-border text-xs font-semibold text-foreground-secondary hover:bg-surface transition-colors">
-                        <Download size={12} /> Download PDF
+                      <button
+                        type="button"
+                        onClick={() => void downloadCertificate(scan)}
+                        disabled={certBusy === scan.id}
+                        data-testid="certificate-download"
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-border text-xs font-semibold text-foreground-secondary hover:bg-surface transition-colors disabled:opacity-50"
+                      >
+                        <Download size={12} /> {certBusy === scan.id ? 'Saving…' : 'Download PDF'}
                       </button>
                       <button className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-border text-xs font-semibold text-foreground-secondary hover:bg-surface transition-colors">
                         <QrCode size={12} /> Share QR
