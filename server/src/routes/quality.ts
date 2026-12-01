@@ -6,6 +6,7 @@ import { authenticate } from '../middleware/auth.js';
 import type { AuthRequest } from '../middleware/auth.js';
 import { prisma, PUBLIC_USER_SELECT } from '../lib/prisma.js';
 import { httpFetch } from '../lib/http.js';
+import { gradeQualityImage, persistDetections } from '../services/quality-vision.js';
 
 const router = Router();
 
@@ -90,80 +91,47 @@ router.post(
       return res.status(400).json(fail('imageUrl or imageBase64 is required', 'VALIDATION'));
     }
 
-    // Call Roboflow inference endpoint
-    let roboflowResult: any = null;
+    const started = Date.now();
+    const { batch } = req.body || {};
+    let vision: any;
     try {
-      const rfRes = await httpFetch('/api/roboflow/infer', {
-        method: 'POST',
-        body: JSON.stringify({ imageUrl, imageBase64, modelId, confidence }),
+      // Real pipeline: Roboflow YOLO detector + condition model + OpenCV
+      // feature analysis ported from the onion-spoilage codebase. No mock
+      // detections and no random scores — a failed provider is an error.
+      vision = await gradeQualityImage({
+        imageBase64,
+        imageUrl,
+        crop: String(crop),
+        confidence: confidence !== undefined ? Number(confidence) : 0.15,
+        detectorModel: modelId,
       });
-      roboflowResult = rfRes.data || rfRes;
-    } catch (err: any) {
-      // Fall back to mock if Roboflow unavailable
-      console.warn('[onion/scan] Roboflow inference failed, using mock:', err.message);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error('[onion/scan] quality engine failed:', message);
+      return res.status(502).json(fail(`Quality verification failed: ${message}`, 'INFERENCE_FAILED'));
     }
 
-    const useMock = !roboflowResult || roboflowResult.mode !== 'ROBOFLOW';
-
-    let counts: Record<string, number> = {};
-    let percentages: Record<string, number> = {};
-    let visionScore: number;
-    let total: number;
-    let detections: any[] = [];
-    let grade: string;
-    let defectPct: number;
-    let rottenPct: number;
-
-    if (useMock) {
-      const score = Math.round(70 + Math.random() * 30);
-      const md = generateMockDetections(score);
-      total = md.length;
-      counts = { healthy: 0, damaged: 0, rotten: 0, sprouted: 0, undersized: 0 };
-      detections = md.map((d: any) => ({
-        ...d,
-        class: d.label === 'Fresh' ? 'healthy' : d.label === 'Spoiled' ? 'rotten' : 'damaged',
-      }));
-      detections.forEach((d) => { counts[d.class] = (counts[d.class] || 0) + 1; });
-      ONION_CLASSES.forEach((c) => { percentages[c] = total > 0 ? Math.round(((counts[c] || 0) / total) * 100) : 0; });
-      const weighted = ONION_CLASSES.reduce((s, c) => s + (counts[c] || 0) * QUALITY_WEIGHT[c], 0);
-      visionScore = Math.round(Math.max(0, Math.min(100, (weighted / total) * 100)));
-      defectPct = Math.round(((total - (counts.healthy || 0)) / total) * 100);
-      rottenPct = percentages.rotten || 0;
-    } else {
-      total = roboflowResult.total || 0;
-      counts = roboflowResult.counts || {};
-      percentages = roboflowResult.percentages || {};
-      visionScore = roboflowResult.visionScore || 0;
-      defectPct = roboflowResult.defectRate || 0;
-      rottenPct = percentages.rotten || 0;
-      detections = roboflowResult.detections || [];
-    }
-
-    if (visionScore >= 85 && defectPct <= 8 && rottenPct < 2) grade = 'GRADE A';
-    else if (visionScore >= 65 && defectPct <= 22 && rottenPct < 5) grade = 'URS';
-    else grade = 'REJECTED';
-
-    const colorQuality = visionScore;
-    const sizeUniformity = Math.round((percentages.healthy || 0) * 0.9 + (percentages.undersized || 0) * 0.1);
-    const freshnessScore = Math.round((percentages.healthy || 0) * 0.85 + (percentages.damaged || 0) * 0.15);
+    const counts: Record<string, number> = vision.counts || {};
+    const percentages: Record<string, number> = vision.percentages || {};
+    const visionScore = Math.round(Number(vision.visionScore || 0));
+    const total = Number(vision.total || 0);
+    const detections = Array.isArray(vision.detections) ? vision.detections : [];
+    const grade = String(vision.grade || 'REJECTED');
+    const defectPct = Math.round(Number(vision.defectRate || 0));
+    const rottenPct = Number(percentages.rotten || 0);
+    const colorQuality = Math.round(Number(vision.color ?? visionScore));
+    const sizeUniformity = Math.round(Number(vision.size || 0));
+    const freshnessScore = Math.round(Number(vision.freshness || 0));
     const avgScore = Math.round((colorQuality + sizeUniformity + freshnessScore) / 3);
-
-    const defects: { type: string; severity: 'Low' | 'Medium' | 'High'; count: number }[] = [];
-    if (colorQuality < 75) defects.push({ type: 'Color Variation', severity: 'Low', count: Math.floor(Math.random() * 5) + 1 });
-    if (sizeUniformity < 75) defects.push({ type: 'Size Inconsistency', severity: 'Medium', count: Math.floor(Math.random() * 4) + 1 });
-    if (freshnessScore < 80) defects.push({ type: 'Surface Drying', severity: 'Low', count: Math.floor(Math.random() * 3) + 1 });
-    if (rottenPct > 0) defects.push({ type: 'Rot / Spoilage', severity: 'High', count: Math.round((rottenPct / 100) * total) });
-    if (percentages.sprouted > 0) defects.push({ type: 'Sprouted', severity: 'Medium', count: Math.round((percentages.sprouted / 100) * total) });
-
-    const damagePercent = Math.round((100 - avgScore) * 0.4);
-
-    const recommendations: string[] = [];
-    if (grade === 'GRADE A') recommendations.push('Excellent quality — ready for premium market listing (Grade A)');
-    else if (grade === 'URS') recommendations.push('Usable for retail/food-service (URS standard)');
-    else recommendations.push('Below procurement standard — needs sorting before re-presenting');
-    if (colorQuality < 80) recommendations.push('Improve storage conditions to maintain color');
-    if (freshnessScore < 75) recommendations.push('Sell within 3-5 days for best returns');
-    if (damagePercent > 10) recommendations.push('Consider processing for secondary market');
+    const damagePercent = Math.round(Number(vision.damage ?? defectPct));
+    const defects = (Array.isArray(vision.issues) ? vision.issues : []).map((type: string) => ({
+      type,
+      severity: type.includes('Rot') ? 'High' as const : 'Medium' as const,
+      count: Math.max(1, Math.round((Number(percentages[String(type).toLowerCase()]) || 0) / 100 * total)),
+    }));
+    const recommendations = Array.isArray(vision.recommendations)
+      ? vision.recommendations.map(String)
+      : ['Re-grade after sorting'];
 
     const farmer = await prisma.farmerProfile.findUnique({ where: { userId: req.user!.id } });
     if (!farmer) return res.status(403).json(fail('Farmer profile not found', 'FORBIDDEN'));
@@ -172,11 +140,21 @@ router.post(
       data: {
         farmerId: farmer.id,
         cropId: await resolveCropId(crop),
-        imageUrl: imageUrl || cropImage(crop),
+        imageUrl: imageUrl || (imageBase64 ? 'data:image/jpeg;base64,' + String(imageBase64).replace(/^data:[^,]+,/, '') : cropImage(crop)),
         status: 'COMPLETED',
         overallScore: avgScore,
         grade,
-        confidence: useMock ? 0.9 : 0.95,
+        confidence: Number(vision.confidence || 0.95),
+        variety: variety ? String(variety) : null,
+        batchId: batch ? String(batch) : null,
+        detectionMode: String(vision.mode || 'UNKNOWN'),
+        modelVersion: vision.modelVersion ? String(vision.modelVersion) : null,
+        processingMs: Math.max(0, Date.now() - started),
+        annotatedImage: vision.annotatedImage ? String(vision.annotatedImage) : null,
+        visionScore,
+        gradeAPercentage: Number(percentages.healthy || 0),
+        ursPercentage: Number(vision.ursPercentage || 0),
+        rejectedPercentage: Number(vision.rejectedPercentage || 0),
       },
     });
 
@@ -188,15 +166,21 @@ router.post(
         size: sizeUniformity,
         damage: damagePercent,
         freshness: freshnessScore,
-        issues: JSON.stringify(defects.map(d => d.type)),
+        issues: JSON.stringify(defects.map((d: any) => d.type)),
         recommendation: recommendations[0] || 'No specific recommendation',
       },
     });
+    await persistDetections(scan.id, detections);
+
+    const averageConfidence = detections.length
+      ? Math.round((detections.reduce((sum: number, d: any) => sum + Number(d.confidence || 0), 0) / detections.length) * 100) / 100
+      : 0;
 
     const response: any = {
       ...scan,
       crop,
-      variety: variety || 'Thompson Seedless',
+      variety: variety || null,
+      batch: batch || null,
       score: avgScore,
       colorQuality,
       sizeUniformity,
@@ -205,25 +189,30 @@ router.post(
       damagePercent,
       recommendations,
       producedAt: scan.createdAt.toISOString(),
-      detectionMethod: useMock ? 'MOCK' : 'ROBOFLOW',
-      modelVersion: useMock ? 'mock-v1.0' : (modelId || 'onion-detection-final-tpnik/2'),
-      detectionConfidence: useMock ? 0.87 : (roboflowResult.confidence || 0.95),
-      processingTime: useMock ? (Math.random() * 0.5 + 0.2).toFixed(2) : (roboflowResult.inferenceTime || 0.48).toFixed(2),
-      iotQualityScore: Math.round(80 + Math.random() * 15),
+      detectionMethod: String(vision.mode || 'UNKNOWN'),
+      modelVersion: vision.modelVersion || 'unknown',
+      detectionConfidence: averageConfidence,
+      processingTime: Number(vision.processingTime || 0).toFixed(2),
+      // No sensor is connected in this deployment — never invent IoT numbers.
+      iotQualityScore: null,
+      iotVerified: false,
       imageQualityScore: visionScore,
-      finalScore: Math.round(avgScore * 0.7 + visionScore * 0.3),
+      finalScore: avgScore,
       detections,
+      annotatedImage: vision.annotatedImage || null,
+      provider: vision.provider || 'unknown',
+      ...(vision.providerError ? { providerError: String(vision.providerError) } : {}),
       onionAnalysis: {
-        mode: useMock ? 'DEMO' : 'ROBOFLOW',
+        mode: String(vision.mode || 'UNKNOWN'),
         total,
         counts,
         percentages,
         visionScore,
         defectRate: defectPct,
         grade,
-        gradeAPercentage: percentages.healthy || 0,
-        ursPercentage: ((percentages.damaged || 0) + (percentages.sprouted || 0)),
-        rejectedPercentage: rottenPct + (percentages.undersized || 0),
+        gradeAPercentage: Number(percentages.healthy || 0),
+        ursPercentage: Number(vision.ursPercentage || 0),
+        rejectedPercentage: Number(vision.rejectedPercentage || 0),
         totalDefectsPercentage: defectPct,
       },
     };

@@ -1,10 +1,18 @@
 import OpenAI from 'openai';
 
-// Initialize OpenAI client with aihubmix.com endpoint
+// Initialize OpenAI client with the aihubmix.com OpenAI-compatible endpoint.
+// The key must come from server/.env — a hardcoded fallback key was previously
+// committed here, which is both a credential leak and a silent source of
+// "insufficient balance" failures when the owner rotates their real key.
 const client = new OpenAI({
-  apiKey: process.env.AIHUBMIX_API_KEY || 'sk-1f7y1l0c7qPyPmeB5030De5fEd784d53Bd8553F223C20eFa',
-  baseURL: 'https://aihubmix.com/v1',
+  apiKey: process.env.AIHUBMIX_API_KEY || '',
+  baseURL: process.env.AIHUBMIX_BASE_URL || 'https://aihubmix.com/v1',
 });
+
+/** True when an aihubmix key has been configured for this process. */
+export function isAiConfigured(): boolean {
+  return !!(process.env.AIHUBMIX_API_KEY || '').trim();
+}
 
 // ---------------------------------------------------------------------------
 // Provider health + timeout
@@ -82,7 +90,10 @@ export interface ChatCompletionOptions {
  */
 export async function generateChatCompletion(options: ChatCompletionOptions): Promise<string> {
   const {
-    model = 'gpt-3.5-turbo', // Working model from aihubmix.com
+    // gpt-3.5-turbo has been retired on aihubmix; `auto` routes to an
+    // available model. Override with AIHUBMIX_MODEL when a specific one is
+    // required for the demo.
+    model = process.env.AIHUBMIX_MODEL || 'auto',
     messages,
     maxTokens = 2048,
     temperature = 0.7,

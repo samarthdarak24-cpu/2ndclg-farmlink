@@ -433,9 +433,19 @@ export const httpAI = {
     lang = 'en',
     _conversationHistory: Array<{ role: string; text: string }> = []
   ) => {
+    // The Express Saathi route reads `message`, not `text`. Sending `text`
+    // alone made every live request 400 and silently routed the widget into
+    // the frontend's offline demo fallback. Keep `text` as an alias for older
+    // clients, and forward the user id + history so CRUD actions and context
+    // work on the live backend.
     const res = await post<any>('/assistant/message', {
+      message,
       text: message,
       lang,
+      userId: getCurrentUserId() || undefined,
+      conversationHistory: _conversationHistory
+        .slice(-12)
+        .map((h) => ({ role: h.role, text: String(h.text || '').slice(0, 2000) })),
     });
     if (!res.success) {
       return res as ApiResponse<{ reply: string; navigateTo: string | null }>;

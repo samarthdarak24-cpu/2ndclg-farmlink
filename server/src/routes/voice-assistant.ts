@@ -2,22 +2,23 @@ import { Router } from "express";
 import { prisma } from "../index.js";
 import {
   generateWithFunctions,
+  getGeminiModels,
   isGeminiConfigured,
   simpleGemini,
   type GeminiFunction,
 } from "../services/gemini.js";
-import { generateAssistantResponse } from "../services/ai.service.js";
+import { generateAssistantResponse, isAiConfigured } from "../services/ai.service.js";
 
 const router = Router();
 
 const ASSISTANT_NAME = "Saathi";
 const BUSINESS_NAME = "Farmilink Saathi";
 
-// Cache a hard Gemini failure (auth/permission denied) for the life of the
-// process so we don't repeatedly call a dead endpoint on every message. This
-// keeps the assistant responsive in offline mode even when a (broken) key is
-// configured. A valid key requires a restart to take effect anyway.
-let geminiUnavailable = false;
+// Only an explicitly rejected API key is cached for the life of the process.
+// Quota exhaustion (429) and model errors MUST NOT disable Gemini permanently:
+// quotas are per model and are often restored the next day or by rotating to
+// one of the fallback models in getGeminiModels().
+let geminiKeyRejected = false;
 
 // ─── In-app pages the assistant can navigate to (multi-tenant, role-agnostic) ──
 const PAGES: Record<string, string> = {
@@ -254,6 +255,164 @@ function buildContents(history: { role: string; text?: string }[], message: stri
   return contents;
 }
 
+// ─── Live provider chain ───────────────────────────────────────────────────────
+// Gemini is tried first (with per-model rotation for quota exhaustion), then
+// aihubmix, then the local rule-based handler. Every path returns the same
+// shape so the route can tell the UI whether the answer was live or offline.
+
+interface ChatAnswer {
+  reply: string;
+  navigateTo: string | null;
+  mode: "live-gemini" | "live-aihubmix" | "offline";
+  provider: string;
+  model?: string;
+  error?: string;
+}
+
+function buildAssistantFunctions(): GeminiFunction[] {
+  return [
+    {
+      name: "createProduce",
+      description: "Create a new produce listing for the farmer (crop for sale).",
+      parameters: {
+        type: "object",
+        properties: {
+          cropName: { type: "string", description: "Name of the crop, e.g. Tomato" },
+          quantity: { type: "number", description: "Quantity in quintals" },
+          expectedPrice: { type: "number", description: "Expected price per quintal in rupees" },
+          qualityGrade: { type: "string", description: "Quality grade A/B/C" },
+          location: { type: "string", description: "Where the produce is located" },
+          harvestDate: { type: "string", description: "Harvest date YYYY-MM-DD" },
+        },
+        required: ["cropName", "quantity", "expectedPrice"],
+      },
+    },
+    {
+      name: "listMyProduce",
+      description: "List the farmer's current produce listings.",
+      parameters: { type: "object", properties: {} },
+    },
+    {
+      name: "updateProduce",
+      description: "Update an existing produce listing's price/quantity/grade/status.",
+      parameters: {
+        type: "object",
+        properties: {
+          listingId: { type: "string" },
+          cropName: { type: "string" },
+          quantity: { type: "number" },
+          expectedPrice: { type: "number" },
+          qualityGrade: { type: "string" },
+          status: { type: "string" },
+        },
+      },
+    },
+    {
+      name: "deleteProduce",
+      description: "Delete a produce listing by cropName or listingId.",
+      parameters: {
+        type: "object",
+        properties: { listingId: { type: "string" }, cropName: { type: "string" } },
+      },
+    },
+    {
+      name: "listMyOrders",
+      description: "List the user's orders.",
+      parameters: { type: "object", properties: {} },
+    },
+    {
+      name: "getMandiPrices",
+      description: "Get current mandi/market prices, optionally for a crop.",
+      parameters: {
+        type: "object",
+        properties: { crop: { type: "string", description: "Optional crop name" } },
+      },
+    },
+  ];
+}
+
+function isQuotaError(message: string): boolean {
+  return /429|quota|resource_exhausted|rate.?limit/i.test(message);
+}
+
+function isRejectedKey(message: string): boolean {
+  return /401|403|PERMISSION_DENIED|API key not valid|API_KEY_INVALID|denied access/i.test(message);
+}
+
+async function answerChat(
+  message: string,
+  ctx: Ctx,
+  lang: string,
+  history: { role: string; text?: string }[]
+): Promise<ChatAnswer> {
+  const systemInstruction = buildSystemPrompt(ctx, LANGUAGE_NAMES[lang] || "English");
+  const contents = buildContents(history, message);
+  const functions = buildAssistantFunctions();
+  const errors: string[] = [];
+
+  if (isGeminiConfigured() && !geminiKeyRejected) {
+    for (const model of getGeminiModels()) {
+      try {
+        const reply = await generateWithFunctions({
+          systemInstruction,
+          contents,
+          functions,
+          onFunctionCall: (name, args) => runAction(name, args, ctx),
+          model,
+        });
+        if (reply && reply.trim()) {
+          return { reply: reply.trim(), navigateTo: null, mode: "live-gemini", provider: "gemini", model };
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        errors.push(`${model}: ${msg}`);
+        console.warn(`[voice-assistant] Gemini ${model} function-calling failed: ${msg}`);
+        // A 429 is per-model. A second call to the same model only burns the
+        // remaining quota; move on to the next model instead.
+        if (!isQuotaError(msg)) {
+          try {
+            const reply = await simpleGemini(systemInstruction, message, model);
+            if (reply && reply.trim()) {
+              return { reply: reply.trim(), navigateTo: null, mode: "live-gemini", provider: "gemini", model };
+            }
+          } catch (textErr: unknown) {
+            const textMsg = textErr instanceof Error ? textErr.message : String(textErr);
+            errors.push(`${model} (text): ${textMsg}`);
+            console.warn(`[voice-assistant] Gemini ${model} text completion failed: ${textMsg}`);
+          }
+        }
+      }
+    }
+    // Only an invalid/revoked key is worth caching. Quota and transient errors
+    // must be retried on the next message.
+    if (errors.length > 0 && errors.every(isRejectedKey)) geminiKeyRejected = true;
+  }
+
+  if (isAiConfigured()) {
+    try {
+      const aiReply = await generateAssistantResponse(message, ctx.role, {
+        lang: String(lang),
+        name: ctx.name,
+      });
+      if (aiReply && aiReply.trim() && aiReply !== "__AI_UNAVAILABLE__") {
+        return { reply: aiReply.trim(), navigateTo: null, mode: "live-aihubmix", provider: "aihubmix" };
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      errors.push(`aihubmix: ${msg}`);
+      console.warn(`[voice-assistant] aihubmix failed: ${msg}`);
+    }
+  }
+
+  const fb = await ruleBasedHandler(message, ctx, String(lang));
+  return {
+    ...fb,
+    mode: "offline",
+    provider: "rule-based",
+    error: errors.length ? errors.slice(-2).join(" | ") : undefined,
+  };
+}
+
 // ─── Rule-based fallback (no Gemini key) ────────────────────────────────────────
 // Localised so the offline assistant still answers in the caller's language —
 // Gemini handles localisation when a key is present, but the fallback used to
@@ -464,152 +623,26 @@ router.get("/message", async (_req, res) => {
 // POST /api/assistant/message -> main conversational + CRUD endpoint (frontend calls this)
 router.post("/message", async (req, res) => {
   try {
-    const {
-      message,
-      conversationHistory = [],
-      token,
-      lang = "en",
-      userId: bodyUserId,
-    } = req.body || {};
-
-    if (!message || !String(message).trim()) {
+    const body = req.body || {};
+    // Accept both `message` (canonical) and `text` (frontend/legacy alias).
+    // The mismatch used to make every live request 400 and silently route the
+    // widget into the offline mock dispatcher.
+    const message = String(body.message || body.text || "").trim();
+    if (!message) {
       return res.status(400).json({ success: false, error: "message is required" });
     }
 
-    const ctx = await resolveContext(token || req.body?.userId || bodyUserId);
-    const languageName = LANGUAGE_NAMES[lang] || "English";
-    const systemInstruction = buildSystemPrompt(ctx, languageName);
-    const contents = buildContents(conversationHistory, String(message));
+    const lang = String(body.lang || "en");
+    const ctx = await resolveContext(body.token || body.userId);
+    const answer = await answerChat(
+      message,
+      ctx,
+      lang,
+      Array.isArray(body.conversationHistory) ? body.conversationHistory : []
+    );
 
-    const functions: GeminiFunction[] = [
-      {
-        name: "createProduce",
-        description: "Create a new produce listing for the farmer (crop for sale).",
-        parameters: {
-          type: "object",
-          properties: {
-            cropName: { type: "string", description: "Name of the crop, e.g. Tomato" },
-            quantity: { type: "number", description: "Quantity in quintals" },
-            expectedPrice: { type: "number", description: "Expected price per quintal in rupees" },
-            qualityGrade: { type: "string", description: "Quality grade A/B/C" },
-            location: { type: "string", description: "Where the produce is located" },
-            harvestDate: { type: "string", description: "Harvest date YYYY-MM-DD" },
-          },
-          required: ["cropName", "quantity", "expectedPrice"],
-        },
-      },
-      {
-        name: "listMyProduce",
-        description: "List the farmer's current produce listings.",
-        parameters: { type: "object", properties: {} },
-      },
-      {
-        name: "updateProduce",
-        description: "Update an existing produce listing's price/quantity/grade/status.",
-        parameters: {
-          type: "object",
-          properties: {
-            listingId: { type: "string" },
-            cropName: { type: "string" },
-            quantity: { type: "number" },
-            expectedPrice: { type: "number" },
-            qualityGrade: { type: "string" },
-            status: { type: "string" },
-          },
-        },
-      },
-      {
-        name: "deleteProduce",
-        description: "Delete a produce listing by cropName or listingId.",
-        parameters: {
-          type: "object",
-          properties: { listingId: { type: "string" }, cropName: { type: "string" } },
-        },
-      },
-      {
-        name: "listMyOrders",
-        description: "List the user's orders.",
-        parameters: { type: "object", properties: {} },
-      },
-      {
-        name: "getMandiPrices",
-        description: "Get current mandi/market prices, optionally for a crop.",
-        parameters: {
-          type: "object",
-          properties: { crop: { type: "string", description: "Optional crop name" } },
-        },
-      },
-    ];
-
-    let reply = "";
-    let navigateTo: string | null = null;
-
-    if (isGeminiConfigured() && !geminiUnavailable) {
-      try {
-        const finalText = await generateWithFunctions({
-          systemInstruction,
-          contents,
-          functions,
-          onFunctionCall: (name, args) => runAction(name, args, ctx),
-        });
-        reply = finalText;
-      } catch (aiErr: unknown) {
-        const aiMsg = aiErr instanceof Error ? aiErr.message : String(aiErr);
-        console.error("[voice-assistant] Gemini function-calling failed:", aiMsg);
-        // Function calling may not be supported by this model/proxy (thought_signature
-        // required, model not found, etc.). Fall back to plain text completion so the
-        // assistant can still answer general questions conversationally.
-        try {
-          reply = await simpleGemini(systemInstruction, String(message));
-          console.log("[voice-assistant] Gemini text completion succeeded");
-        } catch (textErr: unknown) {
-          const textMsg = textErr instanceof Error ? textErr.message : String(textErr);
-          console.error("[voice-assistant] Gemini text completion also failed:", textMsg);
-          if (/403|PERMISSION_DENIED|denied access|401|400|404|API key|invalid/i.test(aiMsg + textMsg)) {
-            geminiUnavailable = true;
-          }
-          // Try aihubmix as a final fallback before rule-based handler.
-          let usedMix = false;
-          if (process.env.AIHUBMIX_API_KEY && process.env.AIHUBMIX_API_KEY.trim().length > 0) {
-            try {
-              const aiReply = await generateAssistantResponse(String(message), ctx.role, { lang: String(lang), name: ctx.name });
-              if (aiReply !== null && aiReply !== "__AI_UNAVAILABLE__") {
-                reply = aiReply;
-                usedMix = true;
-                console.log("[voice-assistant] aihubmix assistant succeeded");
-                navigateTo = null;
-                const navMatch = reply.match(/\[NAVIGATE:\s*([^\]]+)\]/i);
-                if (navMatch) {
-                  const key = navMatch[1].trim().toLowerCase();
-                  navigateTo = PAGES[key] || (key.startsWith("/") ? key : null);
-                  reply = reply.replace(navMatch[0], "").trim();
-                }
-              } else {
-                const fb = await ruleBasedHandler(String(message), ctx, String(lang));
-                reply = fb.reply;
-                navigateTo = fb.navigateTo;
-              }
-            } catch (mixErr: unknown) {
-              const mixMsg = mixErr instanceof Error ? mixErr.message : String(mixErr);
-              console.error("[voice-assistant] aihubmix also failed:", mixMsg);
-              const fb = await ruleBasedHandler(String(message), ctx, String(lang));
-              reply = fb.reply;
-              navigateTo = fb.navigateTo;
-            }
-          } else {
-            const fb = await ruleBasedHandler(String(message), ctx, String(lang));
-            reply = fb.reply;
-            navigateTo = fb.navigateTo;
-          }
-          if (!usedMix) {}
-        }
-      }
-    } else {
-      const fb = await ruleBasedHandler(String(message), ctx, String(lang));
-      reply = fb.reply;
-      navigateTo = fb.navigateTo;
-    }
-
+    let reply = answer.reply;
+    let navigateTo = answer.navigateTo;
     const navMatch = reply.match(/\[NAVIGATE:\s*([^\]]+)\]/i);
     if (navMatch) {
       const key = navMatch[1].trim().toLowerCase();
@@ -631,6 +664,10 @@ router.post("/message", async (req, res) => {
       navigateTo,
       lang,
       assistantName: ASSISTANT_NAME,
+      mode: answer.mode,
+      provider: answer.provider,
+      ...(answer.model ? { model: answer.model } : {}),
+      ...(answer.error ? { error: answer.error } : {}),
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "assistant error";
@@ -663,122 +700,30 @@ router.get("/:userId", async (_req, res) => {
 // POST /api/assistant/:userId/chat -> main conversational + CRUD endpoint
 router.post("/:userId/chat", async (req, res) => {
   try {
-    const {
-      message,
-      conversationHistory = [],
-      token,
-      lang = "en",
-      userId: bodyUserId,
-    } = req.body || {};
-
-    if (!message || !String(message).trim()) {
+    const body = req.body || {};
+    const message = String(body.message || body.text || "").trim();
+    if (!message) {
       return res.status(400).json({ success: false, error: "message is required" });
     }
 
-    const ctx = await resolveContext(token || req.body?.userId || bodyUserId);
-    const languageName = LANGUAGE_NAMES[lang] || "English";
-    const systemInstruction = buildSystemPrompt(ctx, languageName);
-    const contents = buildContents(conversationHistory, String(message));
+    const lang = String(body.lang || "en");
+    // The voice pipeline identifies the caller by user id in the URL.
+    const ctx = await resolveContext(body.token || body.userId || req.params.userId);
+    const answer = await answerChat(
+      message,
+      ctx,
+      lang,
+      Array.isArray(body.conversationHistory) ? body.conversationHistory : []
+    );
 
-    const functions: GeminiFunction[] = [
-      {
-        name: "createProduce",
-        description: "Create a new produce listing for the farmer (crop for sale).",
-        parameters: {
-          type: "object",
-          properties: {
-            cropName: { type: "string", description: "Name of the crop, e.g. Tomato" },
-            quantity: { type: "number", description: "Quantity in quintals" },
-            expectedPrice: { type: "number", description: "Expected price per quintal in rupees" },
-            qualityGrade: { type: "string", description: "Quality grade A/B/C" },
-            location: { type: "string", description: "Where the produce is located" },
-            harvestDate: { type: "string", description: "Harvest date YYYY-MM-DD" },
-          },
-          required: ["cropName", "quantity", "expectedPrice"],
-        },
-      },
-      {
-        name: "listMyProduce",
-        description: "List the farmer's current produce listings.",
-        parameters: { type: "object", properties: {} },
-      },
-      {
-        name: "updateProduce",
-        description: "Update an existing produce listing's price/quantity/grade/status.",
-        parameters: {
-          type: "object",
-          properties: {
-            listingId: { type: "string" },
-            cropName: { type: "string" },
-            quantity: { type: "number" },
-            expectedPrice: { type: "number" },
-            qualityGrade: { type: "string" },
-            status: { type: "string" },
-          },
-        },
-      },
-      {
-        name: "deleteProduce",
-        description: "Delete a produce listing by cropName or listingId.",
-        parameters: {
-          type: "object",
-          properties: { listingId: { type: "string" }, cropName: { type: "string" } },
-        },
-      },
-      {
-        name: "listMyOrders",
-        description: "List the user's orders.",
-        parameters: { type: "object", properties: {} },
-      },
-      {
-        name: "getMandiPrices",
-        description: "Get current mandi/market prices, optionally for a crop.",
-        parameters: {
-          type: "object",
-          properties: { crop: { type: "string", description: "Optional crop name" } },
-        },
-      },
-    ];
-
-    let reply = "";
-    let navigateTo: string | null = null;
-
-    if (isGeminiConfigured() && !geminiUnavailable) {
-      try {
-        const finalText = await generateWithFunctions({
-          systemInstruction,
-          contents,
-          functions,
-          onFunctionCall: (name, args) => runAction(name, args, ctx),
-        });
-        reply = finalText;
-      } catch (aiErr: unknown) {
-        const aiMsg = aiErr instanceof Error ? aiErr.message : String(aiErr);
-        console.error("[voice-assistant] Gemini unavailable, falling back to offline handler:", aiMsg);
-        // Permanently disable Gemini for this process on auth/permission errors
-        // (the key/project is blocked) so we stop wasting calls. Transient errors
-        // (network, 5xx, 429) fall back this once but are retried next message.
-        if (/403|PERMISSION_DENIED|denied access|401|400|404|API key|invalid/i.test(aiMsg)) {
-          geminiUnavailable = true;
-        }
-        const fb = await ruleBasedHandler(String(message), ctx, String(lang));
-        reply = fb.reply;
-        navigateTo = fb.navigateTo;
-      }
-    } else {
-      const fb = await ruleBasedHandler(String(message), ctx, String(lang));
-      reply = fb.reply;
-      navigateTo = fb.navigateTo;
-    }
-
-    // Parse any remaining [NAVIGATE: key] directive the model emitted.
+    let reply = answer.reply;
+    let navigateTo = answer.navigateTo;
     const navMatch = reply.match(/\[NAVIGATE:\s*([^\]]+)\]/i);
     if (navMatch) {
       const key = navMatch[1].trim().toLowerCase();
       navigateTo = PAGES[key] || (key.startsWith("/") ? key : null);
       reply = reply.replace(navMatch[0], "").trim();
     }
-    // Also support a raw path directive.
     if (!navigateTo) {
       const pathMatch = reply.match(/\[NAVIGATE_PATH:\s*([^\]]+)\]/i);
       if (pathMatch) {
@@ -794,6 +739,10 @@ router.post("/:userId/chat", async (req, res) => {
       navigateTo,
       lang,
       assistantName: ASSISTANT_NAME,
+      mode: answer.mode,
+      provider: answer.provider,
+      ...(answer.model ? { model: answer.model } : {}),
+      ...(answer.error ? { error: answer.error } : {}),
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "assistant error";

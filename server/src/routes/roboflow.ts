@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { asyncHandler, ok, fail } from '../config/response.js';
+import { gradeQualityImage } from '../services/quality-vision.js';
 import { authenticate } from '../middleware/auth.js';
 import type { AuthRequest } from '../middleware/auth.js';
 
@@ -82,96 +83,40 @@ router.post(
     }
 
     try {
-      const { InferenceHTTPClient, InferenceConfiguration } = await import(
-        'inference-sdk'
-      );
-
-      const CLIENT = new InferenceHTTPClient({
-        api_url: 'https://serverless.roboflow.com',
-        api_key: ROBOFLOW_API_KEY,
-      }).configure(
-        new InferenceConfiguration({ api_key_transport: 'header' }),
-      );
-
       const model = modelId || ROBOFLOW_MODEL_ID;
       const conf = confidence !== undefined ? Number(confidence) : ROBOFLOW_CONFIDENCE;
-
-      const result = await CLIENT.infer(imageBase64 || imageUrl, {
-        model_id: model,
+      // The npm `inference-sdk` package no longer exports InferenceHTTPClient
+      // in this install. Use the shared real-vision service instead: it calls
+      // Roboflow's serverless YOLO API over plain HTTP and adds OpenCV
+      // features, so this endpoint stays live without the stale SDK.
+      const vision: any = await gradeQualityImage({
+        imageBase64,
+        imageUrl,
+        crop: 'Onion',
+        confidence: conf,
+        detectorModel: modelId,
       });
-
-      const rawDetections = result.predictions || [];
-
-      // Map to OnionSure 5-class model
-      const counts: Record<string, number> = {};
-      ONION_CLASSES.forEach((c) => { counts[c] = 0; });
-
-      const detections = rawDetections
-        .filter((p: any) => Number(p.confidence) >= conf)
-        .map((p: any) => {
-          const onionClass = mapRoboflowToOnionClass(p.class);
-          counts[onionClass] = (counts[onionClass] || 0) + 1;
-
-          const bbox = p.bounding_box || { x: p.x - p.width / 2, y: p.y - p.height / 2, width: p.width, height: p.height };
-          const sizeCm = p.size_estimation?.diameter_cm ?? ((bbox.width + bbox.height) / 2 / 20);
-
-          // Undersized override (< 4cm diameter)
-          let finalClass = onionClass;
-          if (sizeCm < 4.0) {
-            finalClass = 'undersized';
-            counts['undersized'] = (counts['undersized'] || 0) + 1;
-            counts[onionClass] = Math.max(0, counts[onionClass] - 1);
-          }
-
-          return {
-            id: `det_${Math.random().toString(36).slice(2)}`,
-            class: finalClass,
-            label: p.class,
-            confidence: round2(p.confidence),
-            bbox: {
-              x: round2((bbox.x / 100) * 100), // Roboflow returns normalized 0-100
-              y: round2((bbox.y / 100) * 100),
-              width: round2((bbox.width / 100) * 100),
-              height: round2((bbox.height / 100) * 100),
-            },
-            size: Math.round(sizeCm * 10), // mm
-            diameterCm: round2(sizeCm),
-            color: classColor(finalClass),
-          };
-        });
-
-      const total = detections.length;
-      const percentages: Record<string, number> = {};
-      ONION_CLASSES.forEach((c) => {
-        percentages[c] = total > 0 ? round2(((counts[c] || 0) / total) * 100) : 0;
-      });
-
-      const visionScore = computeVisionScore(counts, total);
-      const defectCount = total - (counts.healthy || 0);
-      const defectPct = total > 0 ? round2((defectCount / total) * 100) : 0;
-      const rottenPct = percentages.rotten || 0;
-
-      const grade = computeGrade(visionScore, defectPct, rottenPct);
 
       res.json(
         ok({
           modelId: model,
           confidenceThreshold: conf,
-          mode: 'ROBOFLOW',
-          total,
-          counts,
-          percentages,
-          visionScore,
-          defectRate: defectPct,
-          grade,
-          confidence: 0.95,
-          detections,
-          annotatedImage: null, // Roboflow serverless doesn't return annotated image directly
+          mode: vision.mode || 'YOLO_ROBOFLOW_OPENCV',
+          total: vision.total || 0,
+          counts: vision.counts || {},
+          percentages: vision.percentages || {},
+          visionScore: vision.visionScore || 0,
+          defectRate: vision.defectRate || 0,
+          grade: vision.grade || 'REJECTED',
+          confidence: vision.confidence || 0.95,
+          detections: vision.detections || [],
+          annotatedImage: vision.annotatedImage || null,
+          ...(vision.providerError ? { providerError: vision.providerError } : {}),
           statistics: {
-            total_detected: total,
-            defect_rate: defectPct,
-            vision_score: visionScore,
-            confidence: 0.95,
+            total_detected: vision.total || 0,
+            defect_rate: vision.defectRate || 0,
+            vision_score: vision.visionScore || 0,
+            confidence: vision.confidence || 0.95,
           },
         },
         'Onion quality inference completed'),
@@ -237,7 +182,7 @@ router.post(
       clamp(((wVision * vC + wSensor * sensorConfidence) / (wVision + wSensor)) - divergencePenalty, 0.50, 0.99),
     );
 
-    const counts = vision.counts || { healthy: 92, damaged: 4, rotten: 1, sprouted: 2, undersized: 1 };
+    const counts: Record<string, number> = vision.counts || { healthy: 92, damaged: 4, rotten: 1, sprouted: 2, undersized: 1 };
     const total = Object.values(counts).reduce((a, b) => a + b, 0) || 100;
     const gradeAPercentage = round2(((counts.healthy || 0) / total) * 100);
     const rottenPct = round2(((counts.rotten || 0) / total) * 100);

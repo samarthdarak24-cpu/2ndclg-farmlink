@@ -71,6 +71,26 @@ async function apiFetch<T>(endpoint: string, options: RequestInit = {}): Promise
   }
 }
 
+/**
+ * Strict fetch for endpoints that must never silently downgrade to mock data.
+ * Quality verification is a certification feature: a failed YOLO/OpenCV run
+ * must show an error, never a fabricated scan.
+ */
+export async function apiFetchLive<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  const token = localStorage.getItem('kisanexus_token');
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string>),
+  };
+  if (token && token !== 'undefined') headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${API_BASE}${endpoint}`, { ...options, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data?.success === false) {
+    throw new Error(data?.message || data?.error || `Request failed (HTTP ${res.status})`);
+  }
+  return data as T;
+}
+
 // ============ AUTH ============
 
 export interface AuthUser {
@@ -243,8 +263,16 @@ export async function updatePaymentStatus(id: string, status: string) {
 
 // ============ QUALITY ============
 
-export async function analyzeQuality(data: { imageUrl: string; cropId: string; cropName: string; listingId?: string }) {
-  return apiFetch<any>('/quality/analyze', { method: 'POST', body: JSON.stringify(data) });
+export async function analyzeQuality(data: {
+  imageUrl?: string;
+  imageBase64?: string;
+  cropId?: string;
+  cropName: string;
+  listingId?: string;
+  variety?: string;
+  batch?: string;
+}) {
+  return apiFetchLive<any>('/quality/analyze', { method: 'POST', body: JSON.stringify(data) });
 }
 
 export async function getQualityScans() {
@@ -260,12 +288,13 @@ export async function getCertificate(certNumber: string) {
 export async function onionScan(data: {
   crop: string;
   variety?: string;
+  batch?: string;
   imageUrl?: string;
   imageBase64?: string;
   modelId?: string;
   confidence?: number;
 }) {
-  return apiFetch<any>('/quality/onion/scan', {
+  return apiFetchLive<any>('/quality/onion/scan', {
     method: 'POST',
     body: JSON.stringify(data),
   });

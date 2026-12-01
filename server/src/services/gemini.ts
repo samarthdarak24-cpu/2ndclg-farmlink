@@ -26,7 +26,32 @@ export function isGeminiConfigured(): boolean {
 }
 
 export function getGeminiModel(): string {
-  return process.env.GEMINI_MODEL || "gemini-3.6-flash";
+  // gemini-3.5-flash-lite has a separate free-tier bucket from the bigger
+  // flash models, so a quota exhaustion on gemini-3.x-flash does not take the
+  // assistant offline. Override with GEMINI_MODEL in server/.env.
+  return process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+}
+
+/**
+ * Models to try in order. Free-tier quotas are per model, so rotating models
+ * keeps Saathi live when one model has exhausted its daily request allowance.
+ */
+export function getGeminiModels(): string[] {
+  const configured = [
+    getGeminiModel(),
+    ...(process.env.GEMINI_MODEL_FALLBACKS || "")
+      .split(",")
+      .map((m) => m.trim())
+      .filter(Boolean),
+  ];
+  // Safe defaults for keys that only have the free tier.
+  const defaults = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-flash-lite-latest",
+    "gemini-3.5-flash",
+  ];
+  return Array.from(new Set([...configured, ...defaults]));
 }
 
 export type GeminiPart =
@@ -111,9 +136,12 @@ export async function generateWithFunctions(opts: {
       result = `Error: ${msg}`;
     }
 
+    // Gemini 3 rejects a follow-up function call part that drops
+    // `thoughtSignature` (and `id`) from the original response. Pass the whole
+    // part back unchanged, otherwise the second round fails with HTTP 400.
     contents = [
       ...contents,
-      { role: "model", parts: [{ functionCall: fcPart.functionCall }] },
+      { role: "model", parts: [fcPart as GeminiPart] },
       {
         role: "user",
         parts: [{ functionResponse: { name: fcPart.functionCall.name, response: { result } } }],
@@ -128,11 +156,15 @@ export async function generateWithFunctions(opts: {
  * Single-shot text completion (used by the rule-based fallback to optionally
  * polish a reply when a key IS present but we don't want function-calling).
  */
-export async function simpleGemini(systemInstruction: string, userMessage: string): Promise<string> {
+export async function simpleGemini(
+  systemInstruction: string,
+  userMessage: string,
+  modelOverride?: string
+): Promise<string> {
   const apiKey = (process.env.GEMINI_API_KEY || "").trim();
   if (!apiKey) throw new Error("GEMINI_API_KEY not configured");
 
-  const model = getGeminiModel();
+  const model = modelOverride || getGeminiModel();
   const url = `${GEMINI_BASE}/${model}:generateContent?key=${apiKey}`;
 
   const controller = new AbortController();

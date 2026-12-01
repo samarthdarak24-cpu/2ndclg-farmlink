@@ -9,7 +9,18 @@ interface AuthContextType {
   logout: () => void;
 }
 
-const AuthContext = createContext<AuthContextType | null>(null);
+// Keep ONE context object across Vite HMR reloads. Editing api-client (or any
+// module in this import chain) makes Vite re-evaluate AuthContext with a fresh
+// createContext(), while App.tsx can still hold the old AuthProvider. The new
+// useAuth then reads a different context and throws "must be used within
+// AuthProvider" even though the provider is mounted. Anchoring it on
+// globalThis makes every module version share the same provider/context pair.
+const globalForAuth = globalThis as typeof globalThis & {
+  __KISANNEXUS_AUTH_CONTEXT__?: React.Context<AuthContextType | null>;
+};
+const AuthContext: React.Context<AuthContextType | null> =
+  globalForAuth.__KISANNEXUS_AUTH_CONTEXT__ ??
+  (globalForAuth.__KISANNEXUS_AUTH_CONTEXT__ = createContext<AuthContextType | null>(null));
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);

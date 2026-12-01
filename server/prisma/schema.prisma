@@ -360,6 +360,17 @@ model QualityScan {
   overallScore Float?
   grade       String?
   confidence  Float?
+  // Real verification provenance (onion-spoilage YOLO + OpenCV pipeline).
+  variety           String?
+  batchId           String?
+  detectionMode     String?
+  modelVersion      String?
+  processingMs      Int?
+  annotatedImage    String?
+  visionScore       Float?
+  gradeAPercentage  Float?
+  ursPercentage     Float?
+  rejectedPercentage Float?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -367,8 +378,28 @@ model QualityScan {
   listing ProduceListing? @relation(fields: [listingId], references: [id])
   result  QualityResult?
   certificate QualityCertificate?
+  detections QualityDetection[]
 
   @@index([farmerId])
+}
+
+model QualityDetection {
+  id          String  @id @default(cuid())
+  scanId      String
+  class       String
+  label       String?
+  confidence  Float
+  bboxX       Float
+  bboxY       Float
+  bboxWidth   Float
+  bboxHeight  Float
+  diameterCm  Float?
+  features    Json?
+  color       String?
+
+  scan QualityScan @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@index([scanId])
 }
 
 enum QualityScanStatus {

@@ -34,7 +34,8 @@ interface QualityScan {
   modelVersion?: string;
   detectionConfidence?: number;
   processingTime?: number;
-  iotQualityScore?: number;
+  annotatedImage?: string | null;
+  iotQualityScore?: number | null;
   imageQualityScore?: number;
   finalScore?: number;
   detections?: Detection[];
@@ -174,19 +175,20 @@ export const CropQualityPage: React.FC = () => {
         defects: s.defects || [],
         damagePercent: Math.round(s.result?.damage ?? s.damagePercent ?? 0),
         recommendations: s.result?.recommendation ? [s.result.recommendation] : (s.recommendations || []),
-        imageUrl: s.imageUrl,
+        imageUrl: s.annotatedImage || s.imageUrl,
+        annotatedImage: s.annotatedImage || null,
         producedAt: s.createdAt || s.producedAt,
         blockchainHash: s.certificate?.verificationHash,
         certificateId: s.certificate?.certificateNumber,
-        detectionMethod: s.detectionMethod || 'YOLOv8',
-        modelVersion: s.modelVersion || 'yolov8-grape-v1.0',
+        detectionMethod: s.detectionMethod || 'OPENCV',
+        modelVersion: s.modelVersion || 'unknown',
         detectionConfidence: s.detectionConfidence || 0.92,
         processingTime: s.processingTime || 0.48,
-        iotQualityScore: s.iotQualityScore || 85,
+        iotQualityScore: s.iotQualityScore ?? null,
         imageQualityScore: s.imageQualityScore || s.score || 0,
         finalScore: s.finalScore || s.score || 0,
         detections: s.detections || [],
-        iotData: s.iotData || { temperature: 27.4, humidity: 68, gasPpm: 142, lightLux: 540 },
+        iotData: s.iotData || undefined,
         onionAnalysis: s.result?.onionAnalysis || s.onionAnalysis || undefined,
       })));
     } catch { /* ignore */ } finally { setLoading(false); }
@@ -214,119 +216,104 @@ export const CropQualityPage: React.FC = () => {
     setScanning(true);
     setScanProgress(0);
     setError('');
-    try {
-      const imageUrl = uploadedImage || cropImage(scanForm.crop);
-      
-      const progressInterval = setInterval(() => {
-        setScanProgress(p => Math.min(p + 15, 90));
-      }, 200);
-      
-      let result: any;
-      let useOnionFlow = false;
-      
-      if (scanForm.crop.toLowerCase() === 'onion') {
-        // Use onion quality verification with Roboflow + onion-spoilage grading
-        result = await onionScan({
-          crop: scanForm.crop,
-          variety: scanForm.variety,
-          imageUrl,
-          imageBase64: uploadedImageBase64 || undefined,
-          confidence: roboflowConf,
-        });
-        useOnionFlow = true;
-      } else {
-        result = await analyzeQuality({
-          imageUrl,
-          cropId: 'crop-' + scanForm.crop.toLowerCase(),
-          cropName: scanForm.crop,
-        });
-      }
-      
-      clearInterval(progressInterval);
-      setScanProgress(100);
-      
-      const r = result.result || result;
-      const iotScore = result.iotQualityScore || Math.round(80 + Math.random() * 15);
-      const imgScore = r.score || r.overallScore || 85;
-      const final = Math.round(imgScore * 0.7 + iotScore * 0.3);
-      
-      let grade = final >= 90 ? 'A+' : final >= 80 ? 'A' : final >= 70 ? 'B' : final >= 60 ? 'C' : 'D';
-      if (useOnionFlow && r.grade) grade = r.grade; // Use onion-spoilage grade (GRADE A / URS / REJECTED)
+    const progressInterval = setInterval(() => {
+      setScanProgress(p => Math.min(p + 12, 90));
+    }, 250);
 
-      let detections: Detection[] = [];
-      if (useOnionFlow && r.detections) {
-        detections = r.detections.map((d: any) => ({
-          x: d.bbox?.x ?? d.x ?? 0,
-          y: d.bbox?.y ?? d.y ?? 0,
-          w: d.bbox?.width ?? d.w ?? 0,
-          h: d.bbox?.height ?? d.h ?? 0,
-          label: d.label || d.class || 'Unknown',
-          confidence: d.confidence ?? 0.85,
-          color: d.color || '#818cf8',
-        }));
-      } else if (!detections.length) {
-        detections = Array.from({ length: 8 + Math.floor(Math.random() * 8) }, (_, i) => {
-          const isFresh = Math.random() > (100 - final) / 100;
-          const isDamaged = !isFresh && Math.random() > 0.5;
-          return {
-            x: 5 + (i % 4) * 23 + Math.random() * 5,
-            y: 10 + Math.floor(i / 4) * 28 + Math.random() * 5,
-            w: 18 + Math.random() * 8,
-            h: 16 + Math.random() * 7,
-            label: isFresh ? 'Fresh' : isDamaged ? 'Minor Damage' : 'Spoiled',
-            confidence: 0.78 + Math.random() * 0.18,
-            color: isFresh ? '#22c55e' : isDamaged ? '#f97316' : '#ef4444',
-          };
-        });
+    try {
+      if (!uploadedImageBase64) {
+        throw new Error('Upload a crop photo first — quality verification analyses the real pixels.');
       }
+      const isOnion = scanForm.crop.toLowerCase() === 'onion';
+      const envelope: any = isOnion
+        ? await onionScan({
+            crop: scanForm.crop,
+            variety: scanForm.variety,
+            batch: scanForm.batch,
+            imageBase64: uploadedImageBase64,
+            imageUrl: previewUrl || undefined,
+            confidence: roboflowConf,
+          })
+        : await analyzeQuality({
+            imageBase64: uploadedImageBase64,
+            cropId: 'crop-' + scanForm.crop.toLowerCase(),
+            cropName: scanForm.crop,
+            variety: scanForm.variety,
+            batch: scanForm.batch,
+          });
+
+      // The onion route wraps its payload in {success, data}; the generic
+      // analyze route answers flat. Normalise both shapes here.
+      const body: any = envelope?.data && typeof envelope.data === 'object' ? envelope.data : envelope;
+      const r: any = body.result || body;
+      const rawDetections: any[] = body.detections || r.detections || [];
+      const detections: Detection[] = rawDetections.map((d: any) => {
+        const box = d.bbox || {};
+        return {
+          x: Number(box.x ?? d.x ?? 0),
+          y: Number(box.y ?? d.y ?? 0),
+          w: Number(box.width ?? d.w ?? 0),
+          h: Number(box.height ?? d.h ?? 0),
+          label: d.label || d.class || 'Unknown',
+          confidence: Number(d.confidence ?? 0),
+          color: d.color || '#818cf8',
+        };
+      });
+
+      const imgScore = Math.round(Number(
+        body.imageQualityScore ?? r.imageQualityScore ?? r.score ?? r.overallScore ?? body.score ?? 0,
+      ));
+      const grade = String(r.grade || body.grade || 'D');
+      const defectItems: any[] = body.defects || r.defects || [];
+      const issues: string[] = Array.isArray(r.issues) ? r.issues : [];
+      const recommendations: string[] = Array.isArray(body.recommendations)
+        ? body.recommendations.map(String)
+        : (r.recommendation ? [String(r.recommendation)] : []);
 
       const newScan: QualityScan = {
-        id: result.scan?.id || 'scan-' + Date.now(),
+        id: body.scan?.id || body.id || 'scan-' + Date.now(),
         crop: scanForm.crop,
         variety: scanForm.variety,
         grade,
         score: imgScore,
-        colorQuality: r.color || r.colorQuality || Math.round(75 + Math.random() * 20),
-        sizeUniformity: r.size || r.sizeUniformity || Math.round(72 + Math.random() * 22),
-        freshnessScore: r.freshness || r.freshnessScore || Math.round(70 + Math.random() * 25),
-        defects: (r.defects || r.issues || []).map((d: string) => ({ type: d, severity: 'Low' as const, count: 1 })),
-        damagePercent: Math.round(r.damagePercent || (100 - imgScore) * 0.4),
-        recommendations: r.recommendations ? [r.recommendations] : ['Quality produce - suitable for premium market'],
-        imageUrl,
-        producedAt: new Date().toISOString(),
-        blockchainHash: result.certificate?.verificationHash,
-        certificateId: result.certificate?.certificateNumber,
-        detectionMethod: useOnionFlow ? 'Roboflow' : 'YOLOv8',
-        modelVersion: useOnionFlow ? (r.modelVersion || 'onion-detection-final-tpnik/2') : 'yolov8-grape-v1.0',
-        detectionConfidence: useOnionFlow ? (r.confidence || 0.95) : 0.87 + Math.random() * 0.1,
-        processingTime: useOnionFlow ? Number((r.inferenceTime || 0.48).toFixed(2)) : Number((0.3 + Math.random() * 0.4).toFixed(2)),
-        iotQualityScore: iotScore,
-        imageQualityScore: useOnionFlow ? r.visionScore : imgScore,
-        finalScore: final,
+        colorQuality: Math.round(Number(r.colorQuality ?? r.color ?? body.colorQuality ?? imgScore)),
+        sizeUniformity: Math.round(Number(r.sizeUniformity ?? r.size ?? body.sizeUniformity ?? imgScore)),
+        freshnessScore: Math.round(Number(r.freshnessScore ?? r.freshness ?? body.freshnessScore ?? imgScore)),
+        defects: defectItems.length
+          ? defectItems.map((d: any) => ({ type: String(d.type || d), severity: d.severity || 'Low', count: Number(d.count || 1) }))
+          : issues.map(type => ({ type, severity: 'Low' as const, count: 1 })),
+        damagePercent: Math.round(Number(r.damagePercent ?? r.damage ?? body.damagePercent ?? 0)),
+        recommendations,
+        imageUrl: body.annotatedImage || previewUrl || uploadedImage,
+        annotatedImage: body.annotatedImage || null,
+        producedAt: body.producedAt || body.scan?.createdAt || new Date().toISOString(),
+        blockchainHash: body.certificate?.verificationHash || r.certificate?.verificationHash,
+        certificateId: body.certificate?.certificateNumber || r.certificate?.certificateNumber,
+        detectionMethod: String(body.detectionMethod || r.mode || body.mode || 'OPENCV'),
+        modelVersion: String(body.modelVersion || r.modelVersion || 'unknown'),
+        detectionConfidence: Number(body.detectionConfidence ?? r.confidence ?? 0),
+        processingTime: Number(body.processingTime ?? r.processingTime ?? 0),
+        // No sensor feed is connected — show "not available", never a guess.
+        iotQualityScore: body.iotQualityScore ?? null,
+        imageQualityScore: imgScore,
+        finalScore: Math.round(Number(body.finalScore ?? r.finalScore ?? imgScore)),
         detections,
-        iotData: { temperature: 26 + Math.random() * 4, humidity: 62 + Math.random() * 12, gasPpm: 120 + Math.random() * 60, lightLux: 480 + Math.random() * 120 },
-        onionAnalysis: useOnionFlow ? {
-          mode: r.mode || 'ROBOFLOW',
-          total: r.total || 0,
-          counts: r.counts || {},
-          percentages: r.percentages || {},
-          visionScore: r.visionScore || 0,
-          defectRate: r.defectRate || 0,
-          grade: r.grade || grade,
-          gradeAPercentage: r.gradeAPercentage || 0,
-          ursPercentage: r.ursPercentage || 0,
-          rejectedPercentage: r.rejectedPercentage || 0,
-          totalDefectsPercentage: r.totalDefectsPercentage || 0,
-        } : undefined,
+        iotData: body.iotData || r.iotData || undefined,
+        onionAnalysis: body.onionAnalysis || r.onionAnalysis || undefined,
       };
-      
+
       setScans(prev => [newScan, ...prev]);
       setSelectedScan(newScan);
       setActiveTab('results');
       setUploadedImage('');
       setPreviewUrl('');
-    } catch (err: any) { setError(err.message || 'Scan failed'); }
-    finally { setScanning(false); setScanProgress(0); }
+    } catch (err: any) {
+      setError(err?.message || 'Quality verification failed');
+    } finally {
+      clearInterval(progressInterval);
+      setScanning(false);
+      setScanProgress(0);
+    }
   };
 
   const handleGenerateCert = async (scanId: string) => {
@@ -361,7 +348,7 @@ export const CropQualityPage: React.FC = () => {
 
   const avgScore = scans.length ? Math.round(scans.reduce((s, x) => s + (x.finalScore || x.score), 0) / scans.length) : 0;
   const aPlusCount = scans.filter(s => s.grade === 'A+').length;
-  const iotVerified = scans.filter(s => s.iotData).length;
+  const iotVerified = scans.filter(s => s.iotQualityScore != null || s.iotData).length;
 
   if (loading) return <Loading />;
 
@@ -874,7 +861,7 @@ export const CropQualityPage: React.FC = () => {
                           <p className="text-sm font-mono text-foreground-secondary">{scan.certificateId}</p>
                           <div className="flex items-center gap-4 mt-2 text-xs text-foreground-muted">
                             <span>AI: {scan.modelVersion || 'YOLOv8'}</span>
-                            <span>IoT: {scan.iotQualityScore || 86}%</span>
+                            <span>IoT: {scan.iotQualityScore != null ? `${scan.iotQualityScore}%` : 'n/a'}</span>
                             <span>Score: {scan.finalScore || scan.score}%</span>
                             <span>{new Date(scan.producedAt).toLocaleDateString()}</span>
                           </div>

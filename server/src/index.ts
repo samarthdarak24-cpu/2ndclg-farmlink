@@ -15,6 +15,7 @@ import { statusForError, ok } from './config/response.js';
 import { listingWithImages, listingsWithImages } from './lib/images.js';
 import * as aiService from './services/ai.service.js';
 import { escrowService } from './services/escrow.service.js';
+import { gradeQualityImage, persistDetections } from './services/quality-vision.js';
 import { blockchainService } from './services/blockchain.service.js';
 import { weatherService } from './services/weather.service.js';
 import { initWebSocket, notifyUser, notifyNewOrder, notifyPaymentReceived, notifyQualityComplete, notifyOrderStatusUpdate } from './lib/websocket.js';
@@ -1673,57 +1674,81 @@ app.patch('/api/payments/:id/status', authMiddleware, async (req, res) => {
 app.post('/api/quality/analyze', authMiddleware, async (req, res) => {
   try {
     const schema = z.object({
-      imageUrl: z.string(),
-      cropId: z.string(),
+      imageUrl: z.string().optional(),
+      imageBase64: z.string().optional(),
+      cropId: z.string().optional(),
       cropName: z.string(),
       listingId: z.string().optional(),
+      variety: z.string().optional(),
+      batch: z.string().optional(),
     });
-    const { imageUrl, cropId, cropName, listingId } = schema.parse(req.body);
-    
+    const data = schema.parse(req.body);
+    if (!data.imageUrl && !data.imageBase64) {
+      return res.status(400).json({ error: 'An image is required for quality analysis' });
+    }
+
     const farmer = await prisma.farmerProfile.findUnique({ where: { userId: req.userId! } });
-    
-    // Create scan record
+    if (!farmer) return res.status(403).json({ error: 'Farmer profile not found' });
+
+    // Real OpenCV verification (Roboflow YOLO provider for onions). No random
+    // scores: the previous implementation generated all quality numbers with
+    // Math.random(), which made the certificates meaningless.
+    const vision: any = await gradeQualityImage({
+      imageBase64: data.imageBase64,
+      imageUrl: data.imageUrl,
+      crop: data.cropName,
+    });
+
+    const score = Math.round(Number(vision.score ?? vision.visionScore ?? 0));
+    const grade = String(vision.grade || 'D');
+    const issues: string[] = Array.isArray(vision.issues) ? vision.issues.map(String) : [];
+    const recommendations: string[] = Array.isArray(vision.recommendations) ? vision.recommendations.map(String) : [];
+
+    let crop = await prisma.crop.findFirst({ where: { name: data.cropName } });
+    if (!crop) {
+      crop = await prisma.crop.create({
+        data: { name: data.cropName, variety: data.variety || data.cropName, category: 'General', unit: 'qtl' },
+      });
+    }
+
     const scan = await prisma.qualityScan.create({
       data: {
-        farmerId: farmer!.id,
-        cropId,
-        listingId,
-        imageUrl,
-        status: 'PROCESSING',
+        farmerId: farmer.id,
+        cropId: crop.id,
+        listingId: data.listingId || null,
+        imageUrl: data.imageBase64
+          ? 'data:image/jpeg;base64,' + String(data.imageBase64).replace(/^data:[^,]+,/, '')
+          : data.imageUrl!,
+        status: 'COMPLETED',
+        overallScore: score,
+        grade,
+        confidence: Number(vision.confidence || 0.85),
+        variety: data.variety || null,
+        batchId: data.batch || null,
+        detectionMode: String(vision.mode || 'UNKNOWN'),
+        modelVersion: vision.modelVersion ? String(vision.modelVersion) : null,
+        processingMs: Math.round(Number(vision.processingTime || 0) * 1000),
+        annotatedImage: vision.annotatedImage ? String(vision.annotatedImage) : null,
+        visionScore: Number(vision.visionScore ?? score),
       },
     });
-    
-    // Run AI analysis
-    const result = await aiService.analyzeQuality(imageUrl, cropName);
-    
-    // Save result
+
     await prisma.qualityResult.create({
       data: {
         scanId: scan.id,
-        appearance: result.appearance,
-        color: result.color,
-        size: result.size,
-        damage: result.damage,
-        freshness: result.freshness,
-        issues: JSON.stringify(result.issues),
-        recommendation: result.recommendation,
+        appearance: Number(vision.color ?? score),
+        color: Number(vision.color ?? score),
+        size: Number(vision.size ?? score),
+        damage: Number(vision.damage ?? 0),
+        freshness: Number(vision.freshness ?? score),
+        issues: JSON.stringify(issues),
+        recommendation: recommendations[0] || 'No specific recommendation',
       },
     });
-    
-    // Update scan with results
-    const updatedScan = await prisma.qualityScan.update({
-      where: { id: scan.id },
-      data: {
-        status: 'COMPLETED',
-        overallScore: result.score,
-        grade: result.grade,
-        confidence: result.confidence,
-      },
-    });
-    
-    // Generate certificate if score >= 80
+    await persistDetections(scan.id, vision.detections || []);
+
     let certificate: any = null;
-    if (result.score >= 80) {
+    if (score >= 80) {
       certificate = await prisma.qualityCertificate.create({
         data: {
           scanId: scan.id,
@@ -1732,19 +1757,31 @@ app.post('/api/quality/analyze', authMiddleware, async (req, res) => {
         },
       });
     }
-    
-    // Create notification
+
     await prisma.notification.create({
       data: {
         userId: req.userId!,
         title: 'Quality Analysis Complete',
-        message: `Your ${cropName} received Grade ${result.grade} (${result.score}/100).`,
+        message: `Your ${data.cropName} received Grade ${grade} (${score}/100).`,
         type: 'QUALITY',
       },
     });
-    
-    res.json({ scan: updatedScan, result, certificate });
+
+    res.json({
+      scan,
+      result: {
+        score, grade, appearance: Number(vision.color ?? score), color: Number(vision.color ?? score),
+        size: Number(vision.size ?? score), damage: Number(vision.damage ?? 0),
+        freshness: Number(vision.freshness ?? score), issues, recommendation: recommendations[0] || '',
+      },
+      certificate,
+      detections: vision.detections || [],
+      annotatedImage: vision.annotatedImage || null,
+      detectionMethod: vision.mode,
+      ...(vision.providerError ? { providerError: vision.providerError } : {}),
+    });
   } catch (err: any) {
+    console.error('[quality/analyze]', err?.message || err);
     res.status(400).json({ error: err.message });
   }
 });
