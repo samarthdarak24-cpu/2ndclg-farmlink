@@ -1,5 +1,8 @@
 # KisanNexus — AI-Driven Farmer–FPO–Buyer Platform
 
+> **▶ START HERE: [RUNBOOK.md](RUNBOOK.md)** — complete services, tech stack, setup,
+> run commands, ports, credentials and troubleshooting. Verified on a fresh clone.
+
 > Fair prices, demand forecasts and a multilingual voice assistant for Indian farmers, FPOs and buyers.
 > Project of Dept. of Computer Engineering, Vishwakarma Institute of Technology, Pune (AY 2026–27).
 > Team: Balaji Chavan, Srushti Chinnawar, Samarth Darak, Shravani Desai — Guide: Prof. Sonali Deshmukh.
