@@ -13,7 +13,7 @@ import { useBuyerPayments, type PaymentRow } from './buyerLive';
 import { httpEscrow, httpPayments } from '../../system/http';
 import { downloadDocument } from '../../system/api-client';
 import { syncNow } from '../../system/backend-sync';
-import { db, emit, nextId } from '../../system/store';
+import { db, emit } from '../../system/store';
 import { CheckAllBar, CheckAllStatus, Checkbox, useSelection } from '../selection';
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string }> = {
@@ -42,31 +42,40 @@ const compactFormatter = new Intl.NumberFormat('en-IN', { style: 'currency', cur
 const formatter = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
 
 /**
- * Writes a payment state change back into the shared store.
+ * Optimistically mirrors a payment state change into the shared store.
  *
- * Both the buyer and the FPO read `db.payments`, so releasing escrow here
- * immediately settles the corresponding receivable on the seller side.
+ * The backend remains the source of truth: callers always run `syncNow()`
+ * afterwards, which replaces this row (and the real blockchain hash) with the
+ * server's version. This helper deliberately does NOT invent a blockchain
+ * record - the old version pushed a random hash, which made the ledger look
+ * written when nothing had been persisted.
  */
 function applyPaymentState(paymentId: string, status: 'PAID' | 'REFUNDED') {
   const p = db.payments.find((x) => x.id === paymentId);
   if (!p) return false;
   p.status = status;
   if (status === 'PAID') p.paidAt = new Date().toISOString().slice(0, 10);
-
-  const previous = db.blockchain[db.blockchain.length - 1];
-  db.blockchain.push({
-    id: nextId('BCK'),
-    blockNumber: (previous?.blockNumber ?? 0) + 1,
-    entityType: 'PAYMENT',
-    entityId: p.orderId,
-    data: JSON.stringify({ paymentId: p.id, orderId: p.orderId, amount: p.amount, status }),
-    hash: `0x${Math.random().toString(16).slice(2).padEnd(40, '0').slice(0, 40)}`,
-    previousHash: previous?.hash ?? null,
-    timestamp: new Date().toISOString(),
-    actor: p.buyerId,
-  });
   emit();
   return true;
+}
+
+/** Download a CSV built from the real payment rows currently on screen. */
+function downloadPaymentsCsv(rows: PaymentRow[], filename: string) {
+  const escape = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+  const header = ['Order', 'Supplier', 'Crop', 'Quantity', 'Amount', 'Status', 'Method', 'Escrow', 'Date'];
+  const body = rows.map((p) => [
+    p.orderId, p.sellerName, p.crop, p.quantity, p.amount, p.status, p.method, p.escrowStatus, p.paidAt || p.date,
+  ]);
+  const csv = [header, ...body].map((line) => line.map(escape).join(',')).join('\r\n');
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
 const BuyerPayments: React.FC = () => {
@@ -150,40 +159,48 @@ const BuyerPayments: React.FC = () => {
   /**
    * Pay for an order.
    *
-   * This button used to be a no-op that only fired an `toast.success()` — no request was
-   * ever made, so a buyer could never actually complete a payment. It now drives
-   * the real gateway mock on the server (POST /payments/:id/initiate), which
-   * marks the payment PROCESSING and locks the funds in escrow.
+   * Calls the real backend route POST /orders/:orderId/pay, which records the
+   * payment and locks the funds in escrow. A failed request is surfaced to the
+   * buyer instead of being papered over with a fake "PAID" row.
    */
   const handlePayNow = async (payment: PaymentRow) => {
     setActionLoading(payment.id);
-    let settled = false;
     try {
-      const res: any = await httpPayments.initiatePayment(payment.id, payment.method || 'UPI');
-      settled = Boolean(res?.success ?? res);
-    } catch {
-      /* backend unavailable — fall through to the local store update */
+      const res: any = await httpPayments.initiatePayment(payment.orderId, payment.method || 'UPI');
+      if (res?.success === false) throw new Error(res?.message || res?.error || 'Payment failed');
+      applyPaymentState(payment.id, 'PAID');
+      await syncNow();
+      toast.success('Payment secured in escrow.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Payment failed');
+    } finally {
+      setActionLoading(null);
     }
-    // Mirror the change locally so the row updates even if the round-trip is slow,
-    // then re-read from the backend so the real escrow state wins.
-    if (!settled) applyPaymentState(payment.id, 'PAID');
-    await syncNow();
-    setActionLoading(null);
   };
 
   const handleReleaseEscrow = async (payment: PaymentRow) => {
     setActionLoading(payment.id);
     try {
-      await httpEscrow.releaseFunds(payment.orderId);
-    } catch {
-      /* backend unavailable — settle against the local store instead */
+      // The state machine is HELD → DELIVERY_VERIFIED → RELEASED. Calling
+      // release directly on a HELD escrow returned an error, which made the
+      // "Release" button look broken even though the order was valid.
+      const escrow: any = await httpEscrow.getEscrow(payment.orderId);
+      const status = escrow?.status ?? escrow?.data?.status;
+      if (status === 'HELD') {
+        const verified: any = await httpEscrow.verifyDelivery(payment.orderId);
+        if (verified?.success === false) throw new Error(verified?.message || 'Delivery verification failed');
+      }
+      const res: any = await httpEscrow.releaseFunds(payment.orderId);
+      if (res?.success === false) throw new Error(res?.message || res?.error || 'Release failed');
+      applyPaymentState(payment.id, 'PAID');
+      await syncNow();
+      setSelectedPayment(null);
+      toast.success('Escrow released to the seller.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Escrow release failed');
+    } finally {
+      setActionLoading(null);
     }
-    if (!applyPaymentState(payment.id, 'PAID')) toast.error('Payment record not found');
-    // Re-read from the backend so its real blockchain/escrow records replace the
-    // local mirror (the mirror's hash is only a placeholder for snappy UI).
-    await syncNow();
-    setSelectedPayment(null);
-    setActionLoading(null);
   };
 
   const submitDispute = async (payment: PaymentRow, reason: string) => {
@@ -193,16 +210,60 @@ const BuyerPayments: React.FC = () => {
     }
     setActionLoading(payment.id);
     try {
-      await httpEscrow.raiseDispute(payment.orderId, reason);
-    } catch {
-      /* backend unavailable — record the refund locally instead */
+      const res: any = await httpEscrow.raiseDispute(payment.orderId, reason);
+      if (res?.success === false) throw new Error(res?.message || res?.error || 'Dispute failed');
+      applyPaymentState(payment.id, 'REFUNDED');
+      await syncNow();
+      setSelectedPayment(null);
+      setDisputeTarget(null);
+      setDisputeReason('');
+      toast.success('Dispute raised. Funds remain frozen until review.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Dispute failed');
+    } finally {
+      setActionLoading(null);
     }
-    if (!applyPaymentState(payment.id, 'REFUNDED')) toast.error('Payment record not found');
-    await syncNow();
-    setSelectedPayment(null);
-    setDisputeTarget(null);
-    setDisputeReason('');
-    setActionLoading(null);
+  };
+
+  const downloadReceipt = async (payment: PaymentRow) => {
+    try {
+      const filename = await downloadDocument(
+        `/payments/${payment.id}/receipt.pdf`,
+        `receipt-${payment.orderId}.pdf`,
+      );
+      toast.success(`${filename} saved.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Receipt download failed');
+    }
+  };
+
+  const downloadInvoice = async (payment: PaymentRow) => {
+    try {
+      const filename = await downloadDocument(
+        `/orders/${payment.orderId}/invoice.pdf`,
+        `invoice-${payment.orderId}.pdf`,
+      );
+      toast.success(`${filename} saved.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Invoice download failed');
+    }
+  };
+
+  const downloadSelectedReceipts = async () => {
+    const rows = payments.filter((p) => selectedIds.includes(p.id));
+    if (!rows.length) return;
+    let saved = 0;
+    for (const payment of rows) {
+      try {
+        await downloadDocument(`/payments/${payment.id}/receipt.pdf`, `receipt-${payment.orderId}.pdf`);
+        saved += 1;
+      } catch {
+        // Keep going: one bad row must not block the rest of the batch.
+      }
+    }
+    clearSelection();
+    if (saved) toast.success(`${saved} receipt${saved === 1 ? '' : 's'} saved.`);
+    if (saved < rows.length) toast.error(`${rows.length - saved} receipt(s) could not be downloaded.`);
   };
 
   const openDispute = (payment: PaymentRow) => setDisputeTarget(payment);
@@ -219,7 +280,7 @@ const BuyerPayments: React.FC = () => {
           <h2 className="text-lg font-semibold text-[#18221C]">Payments</h2>
           <p className="text-xs text-[#687268]">Manage procurement payments and track spending</p>
         </div>
-        <button onClick={() => toast.success('Downloading payment statement...')} className="h-10 px-4 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center gap-2">
+        <button onClick={() => { downloadPaymentsCsv(payments, 'kisannexus-payment-statement.csv'); toast.success('Payment statement downloaded.'); }} className="h-10 px-4 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center gap-2">
           <Download className="w-4 h-4" /> Statement
         </button>
       </div>
@@ -349,14 +410,20 @@ const BuyerPayments: React.FC = () => {
         actions={
           <>
             <button
-              onClick={() => { toast.success(`Downloading ${summary.count} receipt(s)`); clearSelection(); }}
-              className="h-8 rounded-lg border border-border bg-white px-3 text-xs font-medium text-foreground hover:border-brand-primary"
+              onClick={downloadSelectedReceipts}
+              disabled={summary.count === 0}
+              className="h-8 rounded-lg border border-border bg-white px-3 text-xs font-medium text-foreground hover:border-brand-primary disabled:opacity-50"
               data-testid="buyer-payments-bulk-download"
             >
               <span className="inline-flex items-center gap-1"><Download className="w-3 h-3" /> Receipts</span>
             </button>
             <button
-              onClick={() => { toast.success(`Exporting ${summary.count} payment(s)`); clearSelection(); }}
+              onClick={() => {
+                const rows = payments.filter((p) => selectedIds.includes(p.id));
+                downloadPaymentsCsv(rows.length ? rows : payments, 'kisannexus-payments-export.csv');
+                toast.success(`Exported ${rows.length || payments.length} payment(s).`);
+                clearSelection();
+              }}
               className="h-8 rounded-lg bg-brand-deep px-3 text-xs font-medium text-white hover:bg-brand-primary"
               data-testid="buyer-payments-bulk-export"
             >
@@ -476,13 +543,13 @@ const BuyerPayments: React.FC = () => {
 
       {/* Quick Actions */}
       <div className="flex flex-wrap gap-3">
-        <button onClick={() => toast.success('Downloading all receipts...')} className="h-10 px-4 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center gap-2">
+        <button onClick={downloadSelectedReceipts} className="h-10 px-4 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center gap-2">
           <Download className="w-4 h-4" /> Download Receipts
         </button>
-        <button onClick={() => toast.success('Navigating to escrow management...')} className="h-10 px-4 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center gap-2">
+        <button onClick={() => { window.location.href = '/buyer/escrow'; }} className="h-10 px-4 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center gap-2">
           <Shield className="w-4 h-4" /> Escrow Management
         </button>
-        <button onClick={() => toast.success('Navigating to invoices...')} className="h-10 px-4 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center gap-2">
+        <button onClick={() => { window.location.href = '/buyer/orders'; }} className="h-10 px-4 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center gap-2">
           <FileText className="w-4 h-4" /> View Invoices
         </button>
       </div>
@@ -535,22 +602,20 @@ const BuyerPayments: React.FC = () => {
                   </button>
                 )}
                 {selectedPayment.invoiceAvailable && (
-                  <button
-                    onClick={async () => {
-                      try {
-                        await downloadDocument(
-                          `/orders/${selectedPayment.orderId}/invoice.pdf`,
-                          `invoice-${selectedPayment.orderId}.pdf`,
-                        );
-                        toast.success('Invoice PDF saved.');
-                      } catch (err) {
-                        toast.error(err instanceof Error ? err.message : 'Invoice download failed');
-                      }
-                    }}
-                    className="flex-1 h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] flex items-center justify-center gap-2"
-                  >
-                    <Download className="w-4 h-4" /> Download Receipt
-                  </button>
+                  <>
+                    <button
+                      onClick={() => downloadInvoice(selectedPayment)}
+                      className="flex-1 h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] flex items-center justify-center gap-2"
+                    >
+                      <FileText className="w-4 h-4" /> Invoice
+                    </button>
+                    <button
+                      onClick={() => downloadReceipt(selectedPayment)}
+                      className="flex-1 h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] flex items-center justify-center gap-2"
+                    >
+                      <Download className="w-4 h-4" /> Receipt
+                    </button>
+                  </>
                 )}
               </div>
             </div>

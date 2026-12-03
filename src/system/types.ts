@@ -155,6 +155,8 @@ export interface OrderItem {
   /** Crop variety from the joined Crop row (e.g. "Sharbati" for wheat). */
   cropVariety?: string;
   quantity: number;
+  /** Unit the quantity is expressed in (kg / qtl / tonne). */
+  unit?: string;
   price?: number;
   subtotal?: number;
 }

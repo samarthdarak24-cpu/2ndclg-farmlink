@@ -8,6 +8,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { prisma, PUBLIC_USER_SELECT } from './lib/prisma.js';
+import { buildPdf, inr as pdfInr, docDate } from './lib/pdf.js';
 import type { Role, DisputeResolution } from '@prisma/client';
 export { prisma };
 import { authMiddleware, optionalAuth } from './middleware/auth.js';
@@ -670,11 +671,12 @@ app.get('/api/dashboard', authMiddleware, async (req, res) => {  try {
 
 app.get('/api/weather', async (req, res) => {
   try {
-    const { lat, lon, city, state } = req.query as Record<string, string | undefined>;
+    const { lat, lon, city, state, refresh } = req.query as Record<string, string | undefined>;
+    const force = refresh === '1' || refresh === 'true';
     const weather =
       lat && lon
-        ? await weatherService.getWeather(Number(lat), Number(lon))
-        : await weatherService.getWeatherForCity(city, state);
+        ? await weatherService.getWeather(Number(lat), Number(lon), force)
+        : await weatherService.getWeatherForCity(city, state, force);
     res.json({ success: true, data: weather });
   } catch (err: any) {
     res.status(500).json({ success: false, message: 'Unable to load weather data', code: 'WEATHER_FETCH_FAILED' });
@@ -1191,10 +1193,14 @@ app.post('/api/orders/:id/pay', authMiddleware, async (req, res) => {
         farmerId: order.farmerId,
         amount: order.totalAmount,
         method,
-        status: 'PROCESSING',
+        // Funds are locked in escrow synchronously below, so the payment is
+        // settled at this point. Leaving it PROCESSING made the payments and
+        // escrow screens disagree about whether the buyer had paid.
+        status: 'PAID',
+        paidAt: new Date(),
         transactionId: gatewayRef,
       },
-      update: { status: 'PROCESSING', transactionId: gatewayRef, method },
+      update: { status: 'PAID', paidAt: new Date(), transactionId: gatewayRef, method },
     });
 
     // Initiate escrow and lock the funds
@@ -1624,19 +1630,53 @@ app.get('/api/traceability', authMiddleware, async (req, res) => {
 
 app.get('/api/payments', authMiddleware, async (req, res) => {
   try {
+    const user = await prisma.user.findUnique({ where: { id: req.userId! } });
     const farmer = await prisma.farmerProfile.findUnique({ where: { userId: req.userId! } });
+    // Buyer rows are keyed by email, not by the user id.
+    const buyer = user?.email
+      ? await prisma.buyer.findFirst({ where: { OR: [{ email: user.email }, { email: req.userId! }] } })
+      : null;
+
+    // The endpoint used to scope to the farmer only, so a buyer's payments
+    // screen was always empty even after paying for an order.
+    const where: any = farmer
+      ? { farmerId: farmer.id }
+      : buyer
+        ? { order: { buyerId: buyer.id } }
+        : { id: '__no_payments_for_this_account__' };
+
     const payments = await prisma.payment.findMany({
-      where: { farmerId: farmer?.id },
-      include: { order: { include: { buyer: true, items: { include: { crop: true } } } } },
+      where,
+      include: {
+        order: {
+          include: {
+            buyer: true,
+            farmer: { include: { user: { select: PUBLIC_USER_SELECT } } },
+            items: { include: { crop: true } },
+            escrow: true,
+          },
+        },
+      },
       orderBy: { createdAt: 'desc' },
+      take: 200,
     });
-    
-    const totalEarnings = payments.filter(p => p.status === 'PAID').reduce((s, p) => s + p.amount, 0);
-    const pending = payments.filter(p => p.status === 'PENDING' || p.status === 'PROCESSING').reduce((s, p) => s + p.amount, 0);
-    
-    res.json({ payments, totalEarnings, pending, total: payments.length });
+
+    const totalEarnings = payments.filter((p) => p.status === 'PAID').reduce((s, p) => s + p.amount, 0);
+    const pending = payments
+      .filter((p) => p.status === 'PENDING' || p.status === 'PROCESSING')
+      .reduce((s, p) => s + p.amount, 0);
+
+    res.json({
+      success: true,
+      data: { payments, totalEarnings, pending, total: payments.length },
+      // Kept at the top level too: older callers read `payments` directly.
+      payments,
+      totalEarnings,
+      pending,
+      total: payments.length,
+    });
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ success: false, error: err.message });
   }
 });
 
@@ -1818,21 +1858,94 @@ app.get('/api/mandi/markets', async (req, res) => {
 
 app.get('/api/mandi/prices', async (req, res) => {
   try {
-    const { crop, market, date } = req.query;
+    // The Live Mandi screen and the farmer dashboard both read this endpoint.
+    // It used to return a bare Prisma array (the UI expected
+    // `{ success, data: { prices, stats } }`) and ignored the `commodity` /
+    // `state` filters the client sends, so the table was always empty.
+    const { crop, commodity, market, state, date } = req.query;
+    const cropName = String(commodity || crop || '').trim();
+    const marketName = String(market || '').trim();
+    const stateName = String(state || '').trim();
+
     const where: any = {};
     // NOTE: SQLite does not support Prisma `mode: 'insensitive'`.
-    if (crop) where.crop = { name: { contains: String(crop) } };
-    if (market) where.marketId = String(market);
-    
-    const prices = await prisma.marketPrice.findMany({
+    if (cropName) where.crop = { name: { contains: cropName } };
+    if (marketName) {
+      where.OR = [
+        { marketId: marketName },
+        { market: { name: { contains: marketName } } },
+      ];
+    }
+    if (stateName) where.market = { ...(where.market ?? {}), state: stateName };
+    if (date) {
+      const start = new Date(String(date));
+      if (!Number.isNaN(start.getTime())) {
+        const end = new Date(start);
+        end.setDate(end.getDate() + 1);
+        where.date = { gte: start, lt: end };
+      }
+    }
+
+    const rows = await prisma.marketPrice.findMany({
       where,
       include: { crop: true, market: true },
       orderBy: { date: 'desc' },
-      take: 20,
+      take: 300,
     });
-    res.json(prices);
+
+    // Previous observation per crop+market, used for the day-on-day change.
+    // The seed stores one row per market/crop, so this is usually 0 - which is
+    // honest: we do not invent a movement that the data does not contain.
+    const previous = new Map<string, number>();
+    const ordered = [...rows].sort((a, b) => a.date.getTime() - b.date.getTime());
+    for (const row of ordered) {
+      const key = `${row.cropId}:${row.marketId}`;
+      previous.set(`${key}:prev`, previous.get(key) ?? row.modalPrice);
+      previous.set(key, row.modalPrice);
+    }
+
+    const prices = rows.map((p) => {
+      const key = `${p.cropId}:${p.marketId}`;
+      const prev = previous.get(`${key}:prev`) ?? p.modalPrice;
+      const change = prev ? Math.round(((p.modalPrice - prev) / prev) * 1000) / 10 : 0;
+      const demand = change > 1.5 ? 'high' : change < -1.5 ? 'low' : 'medium';
+      return {
+        id: p.id,
+        state: p.market.state,
+        market: p.market.name,
+        marketId: p.marketId,
+        commodity: p.crop.name,
+        cropId: p.cropId,
+        variety: p.crop.variety ?? p.crop.category ?? 'Standard',
+        minPrice: p.minPrice,
+        maxPrice: p.maxPrice,
+        modalPrice: p.modalPrice,
+        unit: p.unit,
+        arrivalDate: p.date.toISOString(),
+        district: p.market.district,
+        change,
+        demand,
+        forecast:
+          change > 1.5 ? 'Prices firming - consider selling'
+            : change < -1.5 ? 'Prices easing - hold if storage allows'
+              : 'Stable market',
+      };
+    });
+
+    const stats = {
+      total: prices.length,
+      trendingUp: prices.filter((p) => p.change > 0).length,
+      trendingDown: prices.filter((p) => p.change < 0).length,
+      highDemand: prices.filter((p) => p.demand === 'high').length,
+      avgPrice: prices.length
+        ? Math.round(prices.reduce((s, p) => s + p.modalPrice, 0) / prices.length)
+        : 0,
+      updatedAt: new Date().toISOString(),
+    };
+
+    res.json({ success: true, data: { prices, stats } });
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ success: false, error: err.message });
   }
 });
 
@@ -1851,6 +1964,310 @@ app.get('/api/mandi/prices/history', async (req, res) => {
       orderBy: { date: 'asc' },
     });
     res.json(prices);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ============ DOCUMENTS (PDF downloads) ============
+//
+// Real files, generated on demand from the database. The buyer dashboards used
+// to show a toast and download nothing because no document route existed.
+
+function pdfResponse(res: any, buffer: Buffer, filename: string) {
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('Content-Length', String(buffer.length));
+  res.send(buffer);
+}
+
+async function canAccessOrder(userId: string, order: { buyerId: string; farmerId: string }) {
+  const [user, farmer, buyer] = await Promise.all([
+    prisma.user.findUnique({ where: { id: userId } }),
+    prisma.farmerProfile.findUnique({ where: { userId } }),
+    prisma.user.findUnique({ where: { id: userId }, select: { email: true, role: true } }),
+  ]);
+  if (user?.role === 'ADMIN') return true;
+  if (farmer && farmer.id === order.farmerId) return true;
+  if (buyer?.email) {
+    const buyerRow = await prisma.buyer.findFirst({ where: { email: buyer.email } });
+    if (buyerRow && buyerRow.id === order.buyerId) return true;
+  }
+  return false;
+}
+
+app.get('/api/orders/:id/invoice.pdf', authMiddleware, async (req: any, res) => {
+  try {
+    const order = await prisma.order.findFirst({
+      where: { OR: [{ id: req.params.id }, { orderNumber: req.params.id }] },
+      include: {
+        buyer: true,
+        farmer: { include: { user: { select: PUBLIC_USER_SELECT } } },
+        items: { include: { crop: true } },
+        payment: true,
+        escrow: true,
+      },
+    });
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    if (!(await canAccessOrder(req.userId!, order))) {
+      return res.status(403).json({ error: 'You do not have access to this order' });
+    }
+
+    const blocks: any[] = [
+      { text: 'KISANNEXUS', bold: true, size: 20 },
+      { text: 'Farm-to-business agri supply chain platform', size: 9 },
+      { rule: true, gapBefore: 6 },
+      { text: 'TAX INVOICE', bold: true, size: 15, gapBefore: 10 },
+      { text: `Invoice No: INV-${order.orderNumber}`, bold: true, gapBefore: 6 },
+      { text: `Order No: ${order.orderNumber}` },
+      { text: `Invoice Date: ${docDate(order.createdAt)}` },
+      { text: `Order Status: ${String(order.status).replace(/_/g, ' ')}` },
+      { rule: true, gapBefore: 8 },
+      { text: 'BILLED TO', bold: true, size: 10, gapBefore: 8 },
+      { text: order.buyer?.companyName ?? 'Buyer' },
+      { text: order.buyer?.contactPerson ? `Contact: ${order.buyer.contactPerson}` : '' },
+      { text: order.buyer?.email ? `Email: ${order.buyer.email}` : '' },
+      { text: order.shippingAddress ? `Ship to: ${order.shippingAddress}` : '' },
+      { text: 'SOLD BY', bold: true, size: 10, gapBefore: 10 },
+      { text: order.farmer?.user?.name ?? 'Farmer' },
+      { text: order.farmer?.village ? `${order.farmer.village}, ${order.farmer.district ?? ''}` : '' },
+      { text: order.farmer?.state ? `State: ${order.farmer.state}` : '' },
+      { rule: true, gapBefore: 8 },
+      { text: 'LINE ITEMS', bold: true, size: 10, gapBefore: 8 },
+    ];
+
+    order.items.forEach((item, index) => {
+      blocks.push({
+        text:
+          `${index + 1}. ${item.crop?.name ?? 'Produce'}  |  ${item.quantity} ${item.unit}  ` +
+          `@ ${pdfInr(item.pricePerUnit)}/${item.unit}  =  ${pdfInr(item.total)}`,
+        indent: 6,
+      });
+    });
+
+    blocks.push(
+      { rule: true, gapBefore: 8 },
+      { text: `Subtotal: ${pdfInr(order.subtotal)}`, align: 'right' },
+      { text: `Transport: ${pdfInr(order.transportCost)}`, align: 'right' },
+      { text: `TOTAL: ${pdfInr(order.totalAmount)}`, bold: true, size: 13, align: 'right' },
+      { text: `Payment status: ${order.payment?.status ?? order.paymentStatus ?? 'PENDING'}`, gapBefore: 8 },
+      { text: `Payment method: ${order.payment?.method ?? '-'}` },
+      { text: `Escrow status: ${order.escrow?.status ?? 'NONE'}` },
+      ...(order.payment?.transactionId
+        ? [{ text: `Transaction reference: ${order.payment.transactionId}` }]
+        : []),
+      { rule: true, gapBefore: 12 },
+      { text: 'This is a computer-generated invoice issued by KisanNexus.', size: 8.5 },
+      { text: 'For support, contact support@kisannexus.in', size: 8.5 },
+    );
+
+    pdfResponse(res, buildPdf(blocks), `invoice-${order.orderNumber}.pdf`);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/payments/:id/receipt.pdf', authMiddleware, async (req: any, res) => {
+  try {
+    // Accept either the payment id or its order id. Some screens only carry
+    // the order id, and a strict findUnique made a valid receipt look broken.
+    const receiptInclude = {
+      order: { include: { buyer: true, farmer: { include: { user: { select: PUBLIC_USER_SELECT } } }, items: { include: { crop: true } }, escrow: true } },
+    } as const;
+    const payment =
+      (await prisma.payment.findUnique({ where: { id: req.params.id }, include: receiptInclude })) ??
+      (await prisma.payment.findFirst({ where: { orderId: req.params.id }, include: receiptInclude }));
+    if (!payment) return res.status(404).json({ error: 'Payment not found' });
+    if (!(await canAccessOrder(req.userId!, payment.order))) {
+      return res.status(403).json({ error: 'You do not have access to this payment' });
+    }
+
+    const order = payment.order;
+    const blocks: any[] = [
+      { text: 'KISANNEXUS', bold: true, size: 20 },
+      { text: 'PAYMENT RECEIPT', bold: true, size: 15, gapBefore: 4 },
+      { rule: true, gapBefore: 6 },
+      { text: `Receipt No: RCPT-${payment.id.slice(-8).toUpperCase()}`, bold: true, gapBefore: 8 },
+      { text: `Receipt Date: ${docDate(payment.paidAt ?? payment.createdAt)}` },
+      { text: `Order No: ${order.orderNumber}` },
+      { text: `Buyer: ${order.buyer?.companyName ?? 'Buyer'}` },
+      { text: `Seller: ${order.farmer?.user?.name ?? 'Farmer'}` },
+      { rule: true, gapBefore: 8 },
+      { text: 'PAYMENT DETAILS', bold: true, size: 10, gapBefore: 8 },
+      { text: `Amount: ${pdfInr(payment.amount)}`, bold: true, size: 14 },
+      { text: `Method: ${payment.method}` },
+      { text: `Status: ${payment.status}` },
+      { text: `Transaction reference: ${payment.transactionId ?? '-'}` },
+      { text: `Escrow status: ${order.escrow?.status ?? 'NONE'}` },
+      ...(order.escrow?.releasedAt ? [{ text: `Escrow released: ${docDate(order.escrow.releasedAt)}` }] : []),
+      { rule: true, gapBefore: 10 },
+      { text: 'ITEMS', bold: true, size: 10, gapBefore: 6 },
+    ];
+    order.items.forEach((item) => {
+      blocks.push({
+        text: `${item.crop?.name ?? 'Produce'} - ${item.quantity} ${item.unit} @ ${pdfInr(item.pricePerUnit)} = ${pdfInr(item.total)}`,
+        indent: 6,
+      });
+    });
+    blocks.push(
+      { rule: true, gapBefore: 10 },
+      { text: `Order total: ${pdfInr(order.totalAmount)}`, bold: true, align: 'right' },
+      { text: 'This receipt confirms the payment recorded against the order above.', size: 8.5, gapBefore: 8 },
+      { text: 'KisanNexus - support@kisannexus.in', size: 8.5 },
+    );
+
+    pdfResponse(res, buildPdf(blocks), `receipt-${order.orderNumber}.pdf`);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+async function buildQualityCertificatePdf(cert: any): Promise<Buffer> {
+  const scan = cert.scan;
+  // QualityScan links to Crop by id, not a Prisma relation.
+  const crop = scan.cropId
+    ? await prisma.crop.findUnique({ where: { id: scan.cropId } })
+    : null;
+  const issues = (() => {
+    try { return JSON.parse(scan.result?.issues ?? '[]'); } catch { return []; }
+  })();
+
+  const blocks: any[] = [
+    { text: 'KISANNEXUS', bold: true, size: 20 },
+    { text: 'AI QUALITY CERTIFICATE', bold: true, size: 16, gapBefore: 4 },
+    { text: `Certificate No: ${cert.certificateNumber}`, bold: true, gapBefore: 10 },
+    { text: `Issued: ${docDate(cert.issuedAt)}` },
+    { text: `Status: ${cert.status}` },
+    { rule: true, gapBefore: 8 },
+    { text: 'PRODUCE', bold: true, size: 10, gapBefore: 8 },
+    { text: `Crop: ${crop?.name ?? 'Produce'}` },
+    { text: `Variety: ${scan.variety ?? crop?.variety ?? '-'}` },
+    { text: `Batch: ${scan.batchId ?? '-'}` },
+    { text: `Farmer: ${scan.farmer?.user?.name ?? '-'}` },
+    { text: `Location: ${[scan.farmer?.village, scan.farmer?.district, scan.farmer?.state].filter(Boolean).join(', ') || '-'}` },
+    { rule: true, gapBefore: 8 },
+    { text: 'ASSESSMENT', bold: true, size: 10, gapBefore: 8 },
+    { text: `Overall score: ${scan.overallScore != null ? `${Math.round(scan.overallScore)}/100` : '-'}`, bold: true, size: 13 },
+    { text: `Grade: ${scan.grade ?? '-'}` },
+    { text: `Confidence: ${scan.confidence != null ? `${Math.round(scan.confidence)}%` : '-'}` },
+    { text: `Appearance: ${scan.result?.appearance != null ? `${Math.round(scan.result.appearance)}/100` : '-'}` },
+    { text: `Colour: ${scan.result?.color != null ? `${Math.round(scan.result.color)}/100` : '-'}` },
+    { text: `Size: ${scan.result?.size != null ? `${Math.round(scan.result.size)}/100` : '-'}` },
+    { text: `Freshness: ${scan.result?.freshness != null ? `${Math.round(scan.result.freshness)}/100` : '-'}` },
+    { text: `Damage: ${scan.result?.damage != null ? `${Math.round(100 - scan.result.damage)}%` : '-'}` },
+    { text: `Recommendation: ${scan.result?.recommendation ?? '-'}`, gapBefore: 4 },
+    ...(issues.length ? [{ text: `Issues: ${issues.join(', ')}` }] : []),
+    { rule: true, gapBefore: 10 },
+    { text: 'BLOCKCHAIN PROOF', bold: true, size: 10, gapBefore: 6 },
+    { text: `Verification hash: ${cert.verificationHash}`, size: 9 },
+    { text: 'Verify this certificate at /api/quality/certificates/' + cert.certificateNumber, size: 8.5, gapBefore: 6 },
+    { text: 'This certificate is generated from an AI/computer-vision assessment. It is not a substitute for statutory inspection.', size: 8, gapBefore: 10 },
+  ];
+
+  return buildPdf(blocks);
+}
+
+const certificateInclude = {
+  scan: {
+    include: {
+      result: true,
+      farmer: { include: { user: { select: PUBLIC_USER_SELECT } } },
+    },
+  },
+} as const;
+
+app.get('/api/quality/certificates/:certNumber/pdf', async (req, res) => {
+  try {
+    const cert = await prisma.qualityCertificate.findUnique({
+      where: { certificateNumber: req.params.certNumber },
+      include: certificateInclude,
+    });
+    if (!cert) return res.status(404).json({ error: 'Certificate not found' });
+
+    pdfResponse(
+      res,
+      await buildQualityCertificatePdf(cert),
+      `quality-certificate-${cert.certificateNumber}.pdf`,
+    );
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// The farmer Quality Verify screen downloads by scan id (the certificate
+// number may not be known client-side until the list refreshes).
+app.get('/api/quality/:scanId/certificate.pdf', async (req, res) => {
+  try {
+    const cert = await prisma.qualityCertificate.findUnique({
+      where: { scanId: req.params.scanId },
+      include: certificateInclude,
+    });
+    if (!cert) return res.status(404).json({ error: 'Certificate not found for this scan' });
+
+    pdfResponse(
+      res,
+      await buildQualityCertificatePdf(cert),
+      `quality-certificate-${cert.certificateNumber}.pdf`,
+    );
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/traceability/:batchCode/certificate.pdf', async (req, res) => {
+  try {
+    // Accept both the human-facing batch code and the internal batch id so a
+    // stale/local id in the client still resolves to the real certificate.
+    const batchInclude = { events: { orderBy: { timestamp: 'asc' } } } as const;
+    const batch =
+      (await prisma.traceabilityBatch.findUnique({ where: { batchCode: req.params.batchCode }, include: batchInclude })) ??
+      (await prisma.traceabilityBatch.findUnique({ where: { id: req.params.batchCode }, include: batchInclude }));
+    if (!batch) return res.status(404).json({ error: 'Batch not found' });
+    const crop = await prisma.crop.findUnique({ where: { id: batch.cropId } });
+
+    const blocks: any[] = [
+      { text: 'KISANNEXUS', bold: true, size: 20 },
+      { text: 'TRACEABILITY CERTIFICATE', bold: true, size: 16, gapBefore: 4 },
+      { text: `Batch Code: ${batch.batchCode}`, bold: true, gapBefore: 10 },
+      { text: `Generated: ${docDate(new Date())}` },
+      { text: `Verification status: ${batch.verified ? 'VERIFIED' : 'RECORDED'}` },
+      { rule: true, gapBefore: 8 },
+      { text: 'BATCH DETAILS', bold: true, size: 10, gapBefore: 8 },
+      { text: `Crop: ${crop?.name ?? 'Produce'}` },
+      { text: `Quantity: ${batch.quantity} ${batch.unit}` },
+      { text: `Origin: ${batch.origin}` },
+      { text: `Harvest date: ${docDate(batch.harvestDate)}` },
+      { text: `Quality grade: ${batch.qualityGrade ?? '-'}` },
+      { rule: true, gapBefore: 8 },
+      { text: 'SUPPLY CHAIN JOURNEY', bold: true, size: 10, gapBefore: 8 },
+    ];
+
+    if (!batch.events.length) {
+      blocks.push({ text: 'No traceability events recorded for this batch yet.', indent: 6 });
+    } else {
+      batch.events.forEach((event, index) => {
+        blocks.push(
+          {
+            text: `${index + 1}. ${String(event.eventType).replace(/_/g, ' ')} - ${docDate(event.timestamp)}`,
+            bold: true,
+            gapBefore: index === 0 ? 4 : 8,
+          },
+          { text: `${event.description}`, indent: 10 },
+          { text: `Location: ${event.location ?? '-'}  |  Actor: ${event.actor ?? 'System'}`, indent: 10 },
+          ...(event.blockchainHash
+            ? [{ text: `Hash: ${event.blockchainHash}`, indent: 10, size: 8.5 }]
+            : []),
+        );
+      });
+    }
+
+    blocks.push(
+      { rule: true, gapBefore: 10 },
+      { text: 'This certificate is generated from the KisanNexus traceability ledger.', size: 8.5 },
+      { text: 'Verify this batch at /api/traceability/' + batch.batchCode, size: 8.5 },
+    );
+
+    pdfResponse(res, buildPdf(blocks), `traceability-${batch.batchCode}.pdf`);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }

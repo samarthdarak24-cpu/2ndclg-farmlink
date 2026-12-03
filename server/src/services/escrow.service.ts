@@ -91,27 +91,35 @@ export class EscrowService {
     // settlements views empty for that order. Upserting here makes the ledger
     // correct no matter which entry point the client used.
     if (order) {
-      await prisma.payment.upsert({
+      const payment = await prisma.payment.upsert({
         where: { orderId },
         create: {
           orderId,
           farmerId: order.farmerId,
           amount: escrow.amount,
           method: 'UPI',
-          status: 'PROCESSING',
+          status: 'PAID',
+          paidAt: new Date(),
           transactionId: gateway?.reference ?? `ESCROW-${order.orderNumber}`,
         },
         update: {
-          status: 'PROCESSING',
+          status: 'PAID',
+          paidAt: new Date(),
           transactionId: gateway?.reference ?? undefined,
         },
       });
 
-      // Reflect "funds are in escrow" on the order too, so the buyer's order
-      // row stops reading PENDING the moment the money is secured.
+      // Link the ledger row to the escrow so receipts and the escrow page
+      // report the same transaction.
+      await prisma.escrowTransaction.update({
+        where: { orderId },
+        data: { paymentId: payment.id },
+      }).catch(() => null);
+
+      // Funds are secured: the order must not keep reading PENDING.
       await prisma.order.update({
         where: { id: orderId },
-        data: { paymentStatus: 'PROCESSING' as any },
+        data: { paymentStatus: 'PAID' as any },
       });
     }
 

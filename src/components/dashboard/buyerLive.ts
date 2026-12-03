@@ -684,6 +684,7 @@ export function useBuyerPayments(): PaymentRow[] {
   return useMemo(() => {
     const produceById = new Map(db.produce.map((p) => [p.id, p]));
     const orderById = new Map(db.orders.map((o) => [o.id, o]));
+    const escrowByOrder = new Map(db.escrows.map((e) => [e.orderId, e]));
 
     return db.payments
       .filter((p) => p.buyerId === currentBuyerId())
@@ -692,12 +693,18 @@ export function useBuyerPayments(): PaymentRow[] {
         const first = order?.items[0];
         const listing = first ? produceById.get(first.produceId) : undefined;
         const chain = db.blockchain.find((b) => b.entityId === p.orderId);
+        const escrow = escrowByOrder.get(p.orderId);
 
+        // The escrow state is the source of truth. The buyer has paid (PAID)
+        // the moment funds are locked, but the supplier is not paid until the
+        // escrow is RELEASED — checking PAID first made every held payment
+        // appear as "Completed / Released", so escrow looked broken.
+        const escrowHeld = escrow && ['INITIATED', 'HELD', 'DELIVERY_VERIFIED', 'DISPUTED'].includes(escrow.status);
         const status: PaymentRow['status'] =
-          p.status === 'PAID' ? 'COMPLETED'
-            : p.status === 'REFUNDED' ? 'REFUNDED'
-              : p.status === 'FAILED' ? 'FAILED'
-                : p.method === 'Escrow' ? 'ESCROW'
+          p.status === 'REFUNDED' ? 'REFUNDED'
+            : p.status === 'FAILED' ? 'FAILED'
+              : escrowHeld ? 'ESCROW'
+                : escrow?.status === 'RELEASED' || p.status === 'PAID' ? 'COMPLETED'
                   : 'PENDING';
 
         const deliveryStatus: PaymentRow['deliveryStatus'] =
@@ -705,6 +712,14 @@ export function useBuyerPayments(): PaymentRow[] {
             : order?.status === 'SHIPPED' ? 'SHIPPED'
               : order?.status === 'ACCEPTED' || order?.status === 'CONFIRMED' ? 'CONFIRMED'
                 : 'PENDING';
+
+        const escrowStatus: PaymentRow['escrowStatus'] =
+          escrow
+            ? escrow.status === 'RELEASED' ? 'RELEASED'
+              : escrow.status === 'REFUNDED' ? 'REFUNDED'
+                : escrow.status === 'INITIATED' ? 'NONE'
+                  : 'HELD'
+            : 'NONE';
 
         return {
           id: p.id,
@@ -718,14 +733,10 @@ export function useBuyerPayments(): PaymentRow[] {
           method: p.method,
           paidAt: p.paidAt ?? '',
           date: p.paidAt ?? p.createdAt ?? order?.createdAt ?? '',
-          invoiceAvailable: p.status === 'PAID',
+          // An invoice is issued with the order, not only after settlement.
+          invoiceAvailable: Boolean(order),
           deliveryStatus,
-          escrowStatus: (
-            p.status === 'PAID' ? 'RELEASED'
-              : p.status === 'REFUNDED' ? 'REFUNDED'
-                : p.method === 'Escrow' ? 'HELD'
-                  : 'NONE'
-          ) as PaymentRow['escrowStatus'],
+          escrowStatus,
           blockchainHash: chain?.hash ?? '',
         };
       })
@@ -766,8 +777,13 @@ export function useBuyerQuality(): QualityRow[] {
       for (const it of o.items) if (it.produceId) sellerOf.set(it.produceId, o);
     }
 
+    // Real quality scans are graded against a crop, not always against a
+    // produce listing — `listingId` is null for direct/onion scans. Keeping
+    // only rows tied to an ordered listing hid every certificate from the
+    // buyer screen. Show all scans and annotate the linked order when there
+    // is one.
     return db.quality
-      .filter((q) => sellerOf.has(q.produceId))
+      .filter((q) => sellerOf.has(q.produceId) || !q.produceId)
       .map((q) => {
         const listing = produceById.get(q.produceId);
         const order = sellerOf.get(q.produceId);
@@ -794,7 +810,7 @@ export function useBuyerQuality(): QualityRow[] {
           ] as QualityRow['parameters'],
           verifiedAt: (q.producedAt ?? listing?.harvestDate ?? '').slice(0, 10),
           status: score >= 85 ? 'APPROVED' : score >= 70 ? 'PENDING' : 'REJECTED',
-          certificateUrl: q.certificateId ? `/certificates/${q.certificateId}.pdf` : '',
+          certificateUrl: q.certificateId ? `/quality/certificates/${q.certificateId}/pdf` : '',
         };
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps

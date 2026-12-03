@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Shield, ShieldCheck, Camera, Upload, Eye, Award, CheckCircle, AlertTriangle, RefreshCw, QrCode, Download, BarChart3, Star, TrendingUp, Cpu, Check, X, Loader2, Wifi } from 'lucide-react';
+import { Shield, ShieldCheck, Camera, Upload, Eye, Award, CheckCircle, AlertTriangle, RefreshCw, QrCode, Download, BarChart3, Star, TrendingUp, Cpu, Check, X, Loader2 } from 'lucide-react';
 import { analyzeQuality, downloadDocument, getQualityScans, onionScan, roboflowFuse } from '../system/api-client';
 import { cropImage } from '../system/cropImages';
 import { httpQuality } from '../system/http';
@@ -35,16 +35,9 @@ interface QualityScan {
   detectionConfidence?: number;
   processingTime?: number;
   annotatedImage?: string | null;
-  iotQualityScore?: number | null;
   imageQualityScore?: number;
   finalScore?: number;
   detections?: Detection[];
-  iotData?: {
-    temperature: number;
-    humidity: number;
-    gasPpm: number;
-    lightLux: number;
-  };
   onionAnalysis?: {
     mode: string;
     total: number;
@@ -75,7 +68,7 @@ const GRADE_BREAKDOWN = [
   { label: 'Avg Quality Score', key: 'score' as const, icon: Star, color: 'from-emerald-500 to-teal-600' },
   { label: 'Total Scans', key: 'total' as const, icon: Camera, color: 'from-blue-500 to-indigo-600' },
   { label: 'A+ Grade', key: 'aplus' as const, icon: Award, color: 'from-purple-500 to-pink-600' },
-  { label: 'IoT Verified', key: 'iot' as const, icon: Wifi, color: 'from-cyan-500 to-blue-600' },
+  { label: 'Certificates Issued', key: 'certified' as const, icon: ShieldCheck, color: 'from-cyan-500 to-blue-600' },
 ];
 
 export const CropQualityPage: React.FC = () => {
@@ -163,9 +156,12 @@ export const CropQualityPage: React.FC = () => {
         id: s.id,
         // Compat sends crop as {name}, older payloads as a plain string. Passing
         // the object through made React throw error #31 when the card rendered.
-        crop: s.cropId?.replace('crop-', '')
+        crop: s.cropName
           || (typeof s.crop === 'string' ? s.crop : s.crop?.name)
-          || s.cropName || 'Unknown',
+          || (s.cropId?.startsWith('crop-')
+            ? s.cropId.slice(5).replace(/^./, (c: string) => c.toUpperCase())
+            : '')
+          || 'Unknown crop',
         variety: s.result?.variety || s.variety || '',
         grade: s.grade || 'B',
         score: s.overallScore || s.score || 0,
@@ -184,11 +180,9 @@ export const CropQualityPage: React.FC = () => {
         modelVersion: s.modelVersion || 'unknown',
         detectionConfidence: s.detectionConfidence || 0.92,
         processingTime: s.processingTime || 0.48,
-        iotQualityScore: s.iotQualityScore ?? null,
         imageQualityScore: s.imageQualityScore || s.score || 0,
         finalScore: s.finalScore || s.score || 0,
         detections: s.detections || [],
-        iotData: s.iotData || undefined,
         onionAnalysis: s.result?.onionAnalysis || s.onionAnalysis || undefined,
       })));
     } catch { /* ignore */ } finally { setLoading(false); }
@@ -293,12 +287,9 @@ export const CropQualityPage: React.FC = () => {
         modelVersion: String(body.modelVersion || r.modelVersion || 'unknown'),
         detectionConfidence: Number(body.detectionConfidence ?? r.confidence ?? 0),
         processingTime: Number(body.processingTime ?? r.processingTime ?? 0),
-        // No sensor feed is connected — show "not available", never a guess.
-        iotQualityScore: body.iotQualityScore ?? null,
         imageQualityScore: imgScore,
         finalScore: Math.round(Number(body.finalScore ?? r.finalScore ?? imgScore)),
         detections,
-        iotData: body.iotData || r.iotData || undefined,
         onionAnalysis: body.onionAnalysis || r.onionAnalysis || undefined,
       };
 
@@ -348,7 +339,7 @@ export const CropQualityPage: React.FC = () => {
 
   const avgScore = scans.length ? Math.round(scans.reduce((s, x) => s + (x.finalScore || x.score), 0) / scans.length) : 0;
   const aPlusCount = scans.filter(s => s.grade === 'A+').length;
-  const iotVerified = scans.filter(s => s.iotQualityScore != null || s.iotData).length;
+  const certifiedCount = scans.filter(s => s.certificateId).length;
 
   if (loading) return <Loading />;
 
@@ -401,7 +392,7 @@ export const CropQualityPage: React.FC = () => {
                 { label: 'Avg Quality Score', value: `${avgScore}%`, icon: Star, color: 'from-emerald-500 to-teal-600', gradient: true },
                 { label: 'Total Scans', value: scans.length, icon: Camera, color: 'from-blue-500 to-indigo-600', gradient: true },
                 { label: 'A+ Grade', value: aPlusCount, icon: Award, color: 'from-purple-500 to-pink-600', gradient: true },
-                { label: 'IoT Verified', value: iotVerified, icon: Wifi, color: 'from-cyan-500 to-blue-600', gradient: true },
+                { label: 'Certificates Issued', value: certifiedCount, icon: ShieldCheck, color: 'from-cyan-500 to-blue-600', gradient: true },
               ].map((kpi, i) => (
                 <div key={i} className="bg-white rounded-2xl p-5 border border-border shadow-sm">
                   <div className={`w-11 h-11 rounded-xl bg-gradient-to-br ${kpi.color} flex items-center justify-center text-white mb-3`}>
@@ -861,7 +852,6 @@ export const CropQualityPage: React.FC = () => {
                           <p className="text-sm font-mono text-foreground-secondary">{scan.certificateId}</p>
                           <div className="flex items-center gap-4 mt-2 text-xs text-foreground-muted">
                             <span>AI: {scan.modelVersion || 'YOLOv8'}</span>
-                            <span>IoT: {scan.iotQualityScore != null ? `${scan.iotQualityScore}%` : 'n/a'}</span>
                             <span>Score: {scan.finalScore || scan.score}%</span>
                             <span>{new Date(scan.producedAt).toLocaleDateString()}</span>
                           </div>

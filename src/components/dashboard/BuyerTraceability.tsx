@@ -6,6 +6,7 @@ import {
   Warehouse, Award, ArrowRight,
 } from 'lucide-react';
 import { useBuyerTrace, type TraceRecord } from './buyerLive';
+import { downloadDocument } from '../../system/api-client';
 
 const TIMELINE_STEPS = [
   { key: 'harvest', label: 'Crop Harvested', icon: Sprout },
@@ -196,7 +197,18 @@ const BuyerTraceability: React.FC = () => {
                 </div>
               </div>
 
-              <button onClick={() => toast.success(`Downloading traceability certificate for ${selectedRecord.batchId}...`)}
+              <button
+                onClick={async () => {
+                  try {
+                    const filename = await downloadDocument(
+                      `/traceability/${encodeURIComponent(selectedRecord.batchId)}/certificate.pdf`,
+                      `traceability-${selectedRecord.batchId}.pdf`,
+                    );
+                    toast.success(`${filename} saved.`);
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : 'Certificate download failed');
+                  }
+                }}
                 className="w-full h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] flex items-center justify-center gap-2">
                 <FileText className="w-4 h-4" /> Download Certificate
               </button>

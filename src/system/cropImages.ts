@@ -12,8 +12,16 @@
 //
 // Every URL below was verified to return HTTP 200.
 
-const U = (id: string, w = 600) =>
-  `https://images.unsplash.com/${id}?auto=format&fit=crop&w=${w}&q=80`;
+// Wikimedia Commons is used for a few crops where the old Unsplash id showed
+// an unrelated subject (cotton→daisy, soybean→forest, grapes→orange juice).
+// `{w}` is substituted with the requested width.
+const WIKI = (file: string) =>
+  `https://commons.wikimedia.org/wiki/Special:FilePath/${file}?width={w}`;
+
+const U = (id: string, w = 600) => {
+  if (/^https?:\/\//i.test(id)) return id.replace(/\{w\}/g, String(w));
+  return `https://images.unsplash.com/${id}?auto=format&fit=crop&w=${w}&q=80`;
+};
 
 /**
  * Full image URL for a raw Unsplash photo id.
@@ -31,14 +39,14 @@ const CROP_PHOTO_IDS: Record<string, string> = {
   onion: 'photo-1618512496248-a07fe83aa8cb',
   'red onion': 'photo-1618512496248-a07fe83aa8cb',
   wheat: 'photo-1574323347407-f5e1ad6d020b',
-  pomegranate: 'photo-1615485290382-441e4d049cb5',
+  pomegranate: WIKI('Pomegranate02_edit.jpg'),
   potato: 'photo-1518977676601-b53f82aba655',
-  grapes: 'photo-1600271886742-f049cd451bba',
-  soybean: 'photo-1599940824399-b87987ceb72a',
-  cotton: 'photo-1606041008023-472dfb5e530f',
+  grapes: WIKI('Close_up_grapes.jpg'),
+  soybean: WIKI('Soybean.USDA.jpg'),
+  cotton: WIKI('Cotton_boll_nearly_ready_for_harvest.jpg'),
   banana: 'photo-1574226516831-e1dff420e562',
-  chilli: 'photo-1583258292688-d0213dc5a3a8',
-  chili: 'photo-1583258292688-d0213dc5a3a8',
+  chilli: WIKI('Dried_Capsicum_annuum-Red_Chilli_Pepper_on_Nanglo.jpg'),
+  chili: WIKI('Dried_Capsicum_annuum-Red_Chilli_Pepper_on_Nanglo.jpg'),
   rice: 'photo-1586201375761-83865001e31c',
   'basmati rice': 'photo-1586201375761-83865001e31c',
   maize: 'photo-1551754655-cd27e38d2076',
@@ -46,10 +54,11 @@ const CROP_PHOTO_IDS: Record<string, string> = {
   chana: 'photo-1515543904379-3d757afe72e4',
   chickpea: 'photo-1515543904379-3d757afe72e4',
   turmeric: 'photo-1615485500704-8e990f9900f7',
+  sugarcane: WIKI('Cut_sugarcane.jpg'),
 };
 
 /** Shown when a crop has no entry above (unknown or freshly added produce). */
-export const GENERIC_PRODUCE_IMAGE = U('photo-1563636619-e9143da7973b');
+export const GENERIC_PRODUCE_IMAGE = U('photo-1596040033229-a9821ebd058d');
 /** Market-style shot used where a single item cannot be identified. */
 export const PRODUCE_MARKET_IMAGE = U('photo-1596040033229-a9821ebd058d');
 
@@ -67,7 +76,7 @@ export function cropImage(cropName?: string | null, width = 600): string {
     const hit = Object.keys(CROP_PHOTO_IDS).find((k) => name.includes(k));
     if (hit) return U(CROP_PHOTO_IDS[hit], width);
   }
-  return U('photo-1563636619-e9143da7973b', width);
+  return U('photo-1596040033229-a9821ebd058d', width);
 }
 
 /** True when a value is usable as an <img src>. */

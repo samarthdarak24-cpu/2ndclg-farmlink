@@ -88,12 +88,18 @@ const SkeletonCard: React.FC = () => (
 function dbPaymentToView(
   p: typeof db.payments[number],
   orders: typeof db.orders[number][],
+  escrows: typeof db.escrows[number][] = [],
 ): Payment {
   const order = orders.find((o) => o.id === p.orderId);
   const crop = order?.items?.[0] ? resolveCropName(order.items[0]) : 'Produce';
   const buyerUser = db.users.find((u) => u.id === p.buyerId);
   const sellerProfile = db.farmers.find((f) => f.id === p.sellerId);
   const quantity = order?.items?.reduce((s, i) => s + i.quantity, 0) ?? 0;
+  // A buyer's PAID row is not the seller's money: while escrow holds the
+  // funds the farmer must see "In Escrow", not "Paid".
+  const escrow = escrows.find((e) => e.orderId === p.orderId);
+  const held = escrow && ['INITIATED', 'HELD', 'DELIVERY_VERIFIED', 'DISPUTED'].includes(String(escrow.status));
+  const status: PaymentStatus = held ? 'ESCROW' : (p.status as PaymentStatus);
   return {
     id: p.id,
     transactionId: p.transactionId,
@@ -103,7 +109,7 @@ function dbPaymentToView(
     crop,
     quantity,
     amount: p.amount,
-    status: p.status as PaymentStatus,
+    status,
     method: p.method,
     platformFee: Math.round(p.amount * 0.02),
     netAmount: Math.round(p.amount * 0.98),
@@ -128,7 +134,7 @@ export const PaymentsPage: React.FC = () => {
     if (!actor.farmerId) return [];
     return db.payments
       .filter((p) => p.sellerId === actor.farmerId)
-      .map((p) => dbPaymentToView(p, db.orders));
+      .map((p) => dbPaymentToView(p, db.orders, db.escrows));
   }, [version]);
 
   const loading = false;

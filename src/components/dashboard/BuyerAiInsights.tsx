@@ -42,21 +42,30 @@ const BuyerAiInsights: React.FC = () => {
   const { version } = useSystem();
   const [selectedInsight, setSelectedInsight] = useState<AIInsight | null>(null);
 
-  // Derive insights from store AI recommendations scoped to the buyer.
+  // Stored recommendations carry no confidence/impact from the backend, so
+  // do not invent one from the row index. Map their real type and show no
+  // confidence bar for them; only live model output gets a confidence score.
   const insights = useMemo<AIInsight[]>(() => {
     const actor = getActorIds('BUYER');
     const recs = db.aiRecommendations.filter((r) => r.targetUserId === actor.userId || r.targetRole === 'BUYER');
-    return recs.map((r, i) => ({
+    const typeOf = (raw: string): AIInsight['type'] => {
+      const t = String(raw || '').toUpperCase();
+      if (t.includes('DEMAND')) return 'DEMAND_FORECAST';
+      if (t.includes('PRICE')) return 'PRICE_PREDICTION';
+      if (t.includes('QUALITY') || t.includes('SUPPLIER')) return 'SUPPLIER_REC';
+      if (t.includes('ALERT') || t.includes('RISK')) return 'ALERT';
+      if (t.includes('TIME') || t.includes('TIMING')) return 'TIMING';
+      return 'OPPORTUNITY';
+    };
+    return recs.map((r) => ({
       id: r.id,
-      type: (i % 3 === 0 ? 'DEMAND_FORECAST' : i % 3 === 1 ? 'PRICE_PREDICTION' : 'SUPPLIER_REC') as AIInsight['type'],
-      title: r.type.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+      type: typeOf(r.type),
+      title: `${r.crop || 'Market'} · ${r.type.replace(/_/g, ' ').toLowerCase()}`,
       message: r.message,
-      confidence: 85 + (i % 15),
-      // impact is compared against 'HIGH'/'MEDIUM' in the UI; the old lowercase
-      // values meant the badge always fell through to the neutral style.
-      impact: (i % 2 === 0 ? 'HIGH' : 'MEDIUM') as AIInsight['impact'],
+      confidence: 0, // not supplied by the backend — do not fabricate
+      impact: 'MEDIUM' as AIInsight['impact'],
       actionable: true,
-      createdAt: new Date().toISOString(),
+      createdAt: r.createdAt || '',
     })) as AIInsight[];
   }, [version]);
 
@@ -102,10 +111,11 @@ const BuyerAiInsights: React.FC = () => {
 
   const [priceSeries, setPriceSeries] = useState<Record<string, any>[]>([]);
   const [demandSeries, setDemandSeries] = useState<{ crop: string; actual: number | null; predicted: number | null }[]>([]);
+  const [liveInsights, setLiveInsights] = useState<AIInsight[]>([]);
 
   useEffect(() => {
     let cancelled = false;
-    if (crops.length === 0) { setPriceSeries([]); setDemandSeries([]); return; }
+    if (crops.length === 0) { setPriceSeries([]); setDemandSeries([]); setLiveInsights([]); return; }
 
     (async () => {
       try {
@@ -138,9 +148,57 @@ const BuyerAiInsights: React.FC = () => {
             predicted: Number(d.predictedDemand ?? 0) || null,
           };
         }));
+
+        // Turn the live forecasts into the same insight cards the seeded
+        // recommendations use, so the list is never empty just because the
+        // AIInsight table has no buyer-addressed rows.
+        const generated: AIInsight[] = [];
+        prices.forEach((res, i) => {
+          const d = res?.data ?? res ?? {};
+          const crop = crops[i];
+          const current = Number(d.currentPrice ?? 0);
+          const predicted = Number(d.predictedPrice ?? 0);
+          if (!current || !predicted) return;
+          const change = Math.round(((predicted - current) / current) * 1000) / 10;
+          generated.push({
+            id: `live-price-${crop}`,
+            type: 'PRICE_PREDICTION',
+            title: `${crop}: ${change >= 0 ? '+' : ''}${change}% price outlook`,
+            message:
+              `The model projects ${crop} at Rs ${predicted.toLocaleString('en-IN')}/qtl ` +
+              `against the latest mandi modal price of Rs ${current.toLocaleString('en-IN')}/qtl. ` +
+              (change < 0 ? 'Consider waiting for the dip before buying.' : 'Lock supply early if you need this crop.'),
+            confidence: Math.round(Number(d.confidence ?? 0.6) * 100),
+            impact: Math.abs(change) >= 5 ? 'HIGH' : Math.abs(change) >= 2 ? 'MEDIUM' : 'LOW',
+            actionable: true,
+            createdAt: new Date().toISOString().slice(0, 10),
+          } as AIInsight);
+        });
+        demands.forEach((res, i) => {
+          const d = res?.data ?? res ?? {};
+          const crop = crops[i];
+          const current = Number(d.currentDemand ?? 0);
+          const predicted = Number(d.predictedDemand ?? 0);
+          if (!current || !predicted) return;
+          const change = Math.round(((predicted - current) / current) * 1000) / 10;
+          generated.push({
+            id: `live-demand-${crop}`,
+            type: 'DEMAND_FORECAST',
+            title: `${crop} demand ${change >= 0 ? 'rising' : 'easing'}`,
+            message:
+              `Procurement demand for ${crop} is forecast at ${predicted} units ` +
+              `(currently ${current}), a ${change >= 0 ? '+' : ''}${change}% move. ` +
+              (change > 0 ? 'Expect more competition for Grade A lots.' : 'Buyers may have more negotiating room.'),
+            confidence: Math.round(Number(d.confidence ?? 0.6) * 100),
+            impact: Math.abs(change) >= 5 ? 'HIGH' : 'MEDIUM',
+            actionable: true,
+            createdAt: new Date().toISOString().slice(0, 10),
+          } as AIInsight);
+        });
+        setLiveInsights(generated);
       } catch {
         // Leave the charts empty rather than falling back to stale fixtures.
-        if (!cancelled) { setPriceSeries([]); setDemandSeries([]); }
+        if (!cancelled) { setPriceSeries([]); setDemandSeries([]); setLiveInsights([]); }
       }
     })();
 
@@ -149,10 +207,19 @@ const BuyerAiInsights: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<'all' | 'forecast' | 'opportunities' | 'alerts'>('all');
 
-  const filteredInsights = activeTab === 'all' ? insights :
-    activeTab === 'forecast' ? insights.filter(i => i.type === 'DEMAND_FORECAST' || i.type === 'PRICE_PREDICTION' || i.type === 'TIMING') :
-    activeTab === 'opportunities' ? insights.filter(i => i.type === 'OPPORTUNITY' || i.type === 'SUPPLIER_REC') :
-    insights.filter(i => i.type === 'ALERT');
+  const allInsights = useMemo(() => {
+    const seen = new Set<string>();
+    return [...liveInsights, ...insights].filter((insight) => {
+      if (seen.has(insight.id)) return false;
+      seen.add(insight.id);
+      return true;
+    });
+  }, [insights, liveInsights]);
+
+  const filteredInsights = activeTab === 'all' ? allInsights :
+    activeTab === 'forecast' ? allInsights.filter(i => i.type === 'DEMAND_FORECAST' || i.type === 'PRICE_PREDICTION' || i.type === 'TIMING') :
+    activeTab === 'opportunities' ? allInsights.filter(i => i.type === 'OPPORTUNITY' || i.type === 'SUPPLIER_REC') :
+    allInsights.filter(i => i.type === 'ALERT');
 
   return (
     <div className="space-y-6">
@@ -164,7 +231,7 @@ const BuyerAiInsights: React.FC = () => {
         </div>
         <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-violet-50 border border-violet-200">
           <Brain className="w-4 h-4 text-violet-600" />
-          <span className="text-xs font-medium text-violet-700">{insights.length} Active Insights</span>
+          <span className="text-xs font-medium text-violet-700">{allInsights.length} Active Insights</span>
         </div>
       </div>
 
@@ -276,7 +343,9 @@ const BuyerAiInsights: React.FC = () => {
                         insight.impact === 'MEDIUM' ? 'bg-amber-100 text-amber-700' :
                         'bg-gray-100 text-gray-600'
                       }`}>{insight.impact}</span>
-                      <span className="text-[10px] text-[#8A938A]">{insight.confidence}% conf.</span>
+                      {insight.confidence > 0 && (
+                        <span className="text-[10px] text-[#8A938A]">{insight.confidence}% conf.</span>
+                      )}
                     </div>
                   </div>
                   <p className="text-xs text-[#687268] line-clamp-2">{insight.message}</p>
@@ -348,12 +417,16 @@ const BuyerAiInsights: React.FC = () => {
               <div className="grid grid-cols-2 gap-3">
                 <div className="p-3 rounded-xl bg-[#F5F6EF]">
                   <span className="text-xs text-[#687268] block">Confidence</span>
-                  <div className="flex items-center gap-2 mt-1">
-                    <div className="flex-1 h-2 bg-[#E7ECE2] rounded-full overflow-hidden">
-                      <div className="h-full bg-[#3F6B3F] rounded-full" style={{ width: `${selectedInsight.confidence}%` }} />
+                  {selectedInsight.confidence > 0 ? (
+                    <div className="flex items-center gap-2 mt-1">
+                      <div className="flex-1 h-2 bg-[#E7ECE2] rounded-full overflow-hidden">
+                        <div className="h-full bg-[#3F6B3F] rounded-full" style={{ width: `${selectedInsight.confidence}%` }} />
+                      </div>
+                      <span className="text-sm font-mono font-medium text-[#18221C]">{selectedInsight.confidence}%</span>
                     </div>
-                    <span className="text-sm font-mono font-medium text-[#18221C]">{selectedInsight.confidence}%</span>
-                  </div>
+                  ) : (
+                    <span className="text-sm text-[#687268] mt-1 block">Not published by the model</span>
+                  )}
                 </div>
                 <div className="p-3 rounded-xl bg-[#F5F6EF]">
                   <span className="text-xs text-[#687268] block">Generated</span>

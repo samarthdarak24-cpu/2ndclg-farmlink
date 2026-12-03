@@ -93,24 +93,18 @@ async function request<T>(
 
     if (!res.ok) {
       // A 401 is not "backend unavailable" — it means the stored token was
-      // refused. Clear it (and leave any protected page) before falling back,
-      // otherwise the page renders mock numbers under a dead session and keeps
-      // re-requesting forever.
+      // refused. Clear the session so the UI stops re-requesting forever.
       if (res.status === 401) handleUnauthorized();
 
-      // The backend responded with an error — this also covers 403 when the
-      // logged-in session isn't carrying a valid backend token (common in local
-      // dev / demo mode). Degrade gracefully to the mock fallback dispatcher so
-      // the UI still renders data instead of hard-failing.
-      try {
-        const { fallbackDispatcher } = await import('./fallbackDispatcher');
-        const fb = await fallbackDispatcher<T>(method, path, body);
-        if (fb?.success) return fb;
-      } catch { /* fallback unavailable — fall through to error */ }
+      // NEVER substitute mock data for a real HTTP response. A 409 on
+      // "generate certificate", a 400 on validation, or a 404 on a missing
+      // batch are meaningful answers from the backend: swallowing them made
+      // every write look successful on screen while nothing was persisted.
+      // Return the server's message verbatim so the caller can act on it.
       return {
         success: false,
-        message: data.message || `HTTP ${res.status}`,
-        errorCode: data.errorCode || `HTTP_${res.status}`,
+        message: data.message || (data as any).error || `HTTP ${res.status}`,
+        errorCode: data.errorCode || (data as any).code || `HTTP_${res.status}`,
         timestamp: new Date().toISOString(),
       };
     }
@@ -128,17 +122,23 @@ async function request<T>(
     }
     return { success: true, data: data as unknown as T, timestamp: new Date().toISOString() };
   } catch (err) {
-    try {
-      const { fallbackDispatcher } = await import('./fallbackDispatcher');
-      return await fallbackDispatcher<T>(method, path, body);
-    } catch (fallbackErr) {
-      return {
-        success: false,
-        message: 'Backend and mock fallback unavailable.',
-        errorCode: 'NETWORK_ERROR',
-        timestamp: new Date().toISOString(),
-      };
+    // A network failure is different from a backend answer. The explicit
+    // demo sandbox may use local fixtures for READS only; live mode and all
+    // mutations must fail loudly rather than pretend a write succeeded.
+    const demo = (() => { try { return localStorage.getItem('kisanexus_mode') === 'demo'; } catch { return false; } })();
+    if (demo && method === 'GET') {
+      try {
+        const { fallbackDispatcher } = await import('./fallbackDispatcher');
+        const fb = await fallbackDispatcher<T>(method, path, body);
+        if (fb?.success) return fb;
+      } catch { /* fall through to a real error */ }
     }
+    return {
+      success: false,
+      message: err instanceof Error ? err.message : 'Backend unavailable.',
+      errorCode: 'NETWORK_ERROR',
+      timestamp: new Date().toISOString(),
+    };
   }
 }
 
@@ -386,8 +386,12 @@ export const httpPayments = {
     const qs = q.toString();
     return get<any>(`/payments${qs ? `?${qs}` : ''}`);
   },
-  initiatePayment: (id: string, method?: string) =>
-    post<null>(`/payments/${id}/initiate`, { method }),
+  // The backend settles an order through POST /orders/:id/pay. The old
+  // `/payments/:id/initiate` route never existed, so "Pay Now" always failed.
+  initiatePayment: (orderId: string, method?: string) =>
+    post<any>(`/orders/${orderId}/pay`, { method: method || 'UPI' }),
+  confirmDelivery: (orderId: string) =>
+    post<any>(`/orders/${orderId}/confirm-delivery`, {}),
 };
 
 // ============================================================================
@@ -827,6 +831,7 @@ export const httpBlockchain = {
   verifyTrace: (batchCode: string) => post<any>(`/blockchain/trace/${encodeURIComponent(batchCode)}/verify`, {}),
   getContracts: () => get<any>('/blockchain/contracts'),
   getContract: (id: string) => get<any>(`/blockchain/contracts/${id}`),
+  getPayments: () => get<any>('/blockchain/payments'),
   simulateContract: (id: string) => post<any>(`/blockchain/contracts/${id}/simulate`, {}),
   // Ledger / order proofs
   verifyChain: () => get<any>('/blockchain/verify'),

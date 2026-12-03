@@ -530,6 +530,7 @@ export async function syncFromBackend(): Promise<SyncResult> {
         cropName: it.crop?.name ?? it.cropName ?? listing?.cropName ?? 'Produce',
         cropVariety: it.crop?.variety ?? undefined,
         quantity: Number(it.quantity ?? 0),
+        unit: it.unit ?? 'qtl',
         price: Number(it.pricePerUnit ?? it.price ?? 0),
         subtotal: Number(it.total ?? it.subtotal ?? 0),
       }));
@@ -603,6 +604,38 @@ export async function syncFromBackend(): Promise<SyncResult> {
         } as Payment;
       }));
       counts.payments = db.payments.length;
+    }
+
+    // ---- escrow ----------------------------------------------------------
+    // The buyer payment screens read `db.escrows`; without this bridge every
+    // order looked like it had no escrow even when the backend had locked the
+    // funds. The endpoint is role-aware, so the same call works for buyers and
+    // farmers.
+    const esc = await apiGet<any>('/escrow/list');
+    // The endpoint answers { success, data: [...] }. Reading only `.escrows`
+    // (or the whole envelope) left db.escrows empty, so both buyer and farmer
+    // screens claimed there was no escrow even for funded orders.
+    const escrows = esc?.data ?? esc?.escrows ?? esc ?? [];
+    if (Array.isArray(escrows)) {
+      replaceTable(db.escrows, escrows.map((e: any) => {
+        const parent = mappedOrders.find((o) => o.id === e.orderId);
+        return {
+          id: e.id,
+          orderId: e.orderId,
+          paymentId: e.paymentId ?? undefined,
+          buyerId: parent?.buyerId ?? '',
+          sellerId: parent?.sellerId ?? '',
+          amount: Number(e.amount ?? 0),
+          status: String(e.status ?? 'INITIATED').toUpperCase() as EscrowTransaction['status'],
+          heldAt: e.heldAt ? iso(e.heldAt) : undefined,
+          deliveryVerifiedAt: e.deliveryVerifiedAt ? iso(e.deliveryVerifiedAt) : undefined,
+          releasedAt: e.releasedAt ? iso(e.releasedAt) : undefined,
+          refundedAt: e.refundedAt ? iso(e.refundedAt) : undefined,
+          refundReason: e.refundReason ?? undefined,
+          createdAt: day(e.createdAt),
+        } as EscrowTransaction;
+      }));
+      counts.escrows = db.escrows.length;
     }
   }
 

@@ -1,8 +1,9 @@
 // Weather Service — uses Open-Meteo (free, no API key required)
-// Results cached in-memory for 30 minutes; falls back to last cached value
-// or sensible defaults so the UI never breaks.
+// Results are cached briefly so a page does not hammer the upstream API, but
+// the TTL is short enough that the widget actually reflects changing weather.
+// A manual refresh (`?refresh=1`) always bypasses the cache.
 
-const CACHE_TTL_MS = 30 * 60 * 1000;
+const CACHE_TTL_MS = 5 * 60 * 1000;
 
 interface WeatherData {
   temp: number;
@@ -13,7 +14,8 @@ interface WeatherData {
   icon: string;
   high: number;
   low: number;
-  forecast: { day: string; high: number; low: number; condition: string; icon: string }[];
+  rainChance: number;
+  forecast: { day: string; high: number; low: number; condition: string; icon: string; rainChance: number }[];
   cached: boolean;
   fetchedAt: string;
 }
@@ -51,6 +53,7 @@ function describe(code: number) {
 const DEFAULTS: WeatherData = {
   temp: 28, feelsLike: 30, humidity: 62, wind: 12,
   condition: 'Partly Cloudy', icon: 'cloud-sun', high: 31, low: 19,
+  rainChance: 10,
   forecast: [],
   cached: false,
   fetchedAt: new Date().toISOString(),
@@ -82,29 +85,32 @@ export class WeatherService {
   }
 
   // Weather for a named city/district (falls back to Pune coords)
-  async getWeatherForCity(city?: string, state?: string): Promise<WeatherData> {
+  async getWeatherForCity(city?: string, state?: string, force = false): Promise<WeatherData> {
     let coords: { lat: number; lon: number } | null = null;
     if (city) coords = await this.geocode(city);
     if (!coords && state) coords = await this.geocode(state);
-    return this.getWeather(coords?.lat, coords?.lon);
+    return this.getWeather(coords?.lat, coords?.lon, force);
   }
 
-  async getWeather(lat?: number, lon?: number): Promise<WeatherData> {
+  async getWeather(lat?: number, lon?: number, force = false): Promise<WeatherData> {
     const key = `${lat ?? 'na'},${lon ?? 'na'}`;
 
-    // 1. Fresh cache?
+    // 1. Fresh cache? A manual refresh (`force`) bypasses it so the button
+    //    actually asks Open-Meteo for a new reading.
     const hit = cache.get(key);
-    if (hit && hit.expires > Date.now()) {
+    if (!force && hit && hit.expires > Date.now()) {
       return { ...hit.data, cached: true };
     }
 
     try {
       const la = lat ?? 18.5204;  // default: Pune, Maharashtra
       const lo = lon ?? 73.8567;
+      // 8 days so today (index 0) plus a full 7-day forecast can be returned.
       const url =
         `https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}` +
         `&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m` +
-        `&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5`;
+        `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max` +
+        `&timezone=auto&forecast_days=8`;
 
       const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
       if (!res.ok) throw new Error(`Weather API responded ${res.status}`);
@@ -112,6 +118,10 @@ export class WeatherService {
 
       const cur = json.current;
       const desc = describe(cur?.weather_code ?? 2);
+      const rainAt = (i: number) => {
+        const value = json.daily?.precipitation_probability_max?.[i];
+        return value == null ? 0 : Math.round(Number(value));
+      };
       const data: WeatherData = {
         temp: Math.round(cur.temperature_2m),
         feelsLike: Math.round(cur.apparent_temperature),
@@ -121,7 +131,10 @@ export class WeatherService {
         icon: desc.icon,
         high: Math.round(json.daily.temperature_2m_max?.[0] ?? cur.temperature_2m + 3),
         low: Math.round(json.daily.temperature_2m_min?.[0] ?? cur.temperature_2m - 6),
-        forecast: (json.daily?.time || []).slice(1, 5).map((t: string, i: number) => {
+        rainChance: rainAt(0),
+        // Today is index 0, so skip it: the UI already shows today above and
+        // the forecast strip should carry the next seven days.
+        forecast: (json.daily?.time || []).slice(1, 8).map((t: string, i: number) => {
           const d = describe(json.daily.weather_code?.[i + 1] ?? 0);
           return {
             day: new Date(t).toLocaleDateString('en-IN', { weekday: 'short' }),
@@ -129,6 +142,7 @@ export class WeatherService {
             low: Math.round(json.daily.temperature_2m_min[i + 1]),
             condition: d.condition,
             icon: d.icon,
+            rainChance: rainAt(i + 1),
           };
         }),
         cached: false,

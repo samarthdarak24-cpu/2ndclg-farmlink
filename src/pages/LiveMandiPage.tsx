@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { motion } from 'framer-motion';
-import { TrendingUp, TrendingDown, Minus, Search, RefreshCw, BarChart3, Bell } from 'lucide-react';
+import { TrendingUp, TrendingDown, Minus, Search, RefreshCw, BarChart3, Bell, Calculator, IndianRupee } from 'lucide-react';
 import { httpMandi } from '../system/http';
 import { DashboardLayout } from '../components/dashboard/DashboardLayout';
 import { Loading } from '../components/ui/Loading';
@@ -29,6 +29,40 @@ export const LiveMandiPage: React.FC = () => {
   const [filter, setFilter] = useState({ commodity: '', state: '', market: '' });
   const [search, setSearch] = useState('');
   const [activeFilter, setActiveFilter] = useState('all');
+  const [calc, setCalc] = useState({ crop: '', quantity: '10', cost: '', transport: '0' });
+
+  // Profit calculator: the sale price comes from the live mandi row, never
+  // from a hardcoded number. If the selected crop has several markets we use
+  // the highest modal price (the best mandi to sell at today).
+  const calcPriceRow = useMemo(() => {
+    const rows = calc.crop
+      ? prices.filter((p) => p.commodity === calc.crop)
+      : prices;
+    if (!rows.length) return null;
+    return rows.reduce((best, row) => (row.modalPrice > best.modalPrice ? row : best), rows[0]);
+  }, [prices, calc.crop]);
+
+  const calcResult = useMemo(() => {
+    const quantity = Number(calc.quantity);
+    const costPerQtl = Number(calc.cost);
+    const transport = Number(calc.transport) || 0;
+    if (!calcPriceRow || !Number.isFinite(quantity) || quantity <= 0) return null;
+    const gross = calcPriceRow.modalPrice * quantity;
+    const totalCost = costPerQtl * quantity + transport;
+    const net = gross - totalCost;
+    const margin = gross > 0 ? (net / gross) * 100 : 0;
+    const breakEven = quantity > 0 ? totalCost / quantity : 0;
+    return {
+      gross,
+      totalCost,
+      net,
+      margin,
+      breakEven,
+      market: calcPriceRow.market,
+      price: calcPriceRow.modalPrice,
+      quantity,
+    };
+  }, [calc, calcPriceRow]);
 
   const loadData = async () => {
     setLoading(true);
@@ -148,6 +182,99 @@ export const LiveMandiPage: React.FC = () => {
           ))}
         </div>
       )}
+
+      {/* Profit Calculator */}
+      <div className="bg-white rounded-2xl border border-border p-5 mb-6">
+        <div className="flex items-center justify-between mb-1">
+          <h2 className="font-bold text-foreground flex items-center gap-2">
+            <Calculator size={18} className="text-brand-deep" /> Profit Calculator
+          </h2>
+          <span className="text-xs text-foreground-secondary">
+            {calcPriceRow ? `Best price: ₹${calcPriceRow.modalPrice.toLocaleString('en-IN')}/Qtl at ${calcPriceRow.market}` : 'Waiting for live prices…'}
+          </span>
+        </div>
+        <p className="text-xs text-foreground-secondary mb-4">
+          Estimate your margin before you sell. The sale price is the highest live modal price for the selected crop.
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <label className="block">
+            <span className="text-xs font-semibold text-foreground-secondary">Crop</span>
+            <select
+              value={calc.crop || calcPriceRow?.commodity || ''}
+              onChange={(e) => setCalc((c) => ({ ...c, crop: e.target.value }))}
+              className="mt-1 w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+            >
+              {commodities.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </label>
+          <label className="block">
+            <span className="text-xs font-semibold text-foreground-secondary">Quantity (quintals)</span>
+            <input
+              type="number"
+              min="0.1"
+              step="0.1"
+              value={calc.quantity}
+              onChange={(e) => setCalc((c) => ({ ...c, quantity: e.target.value }))}
+              className="mt-1 w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+            />
+          </label>
+          <label className="block">
+            <span className="text-xs font-semibold text-foreground-secondary">Production cost (₹/quintal)</span>
+            <input
+              type="number"
+              min="0"
+              step="10"
+              placeholder="e.g. 1800"
+              value={calc.cost}
+              onChange={(e) => setCalc((c) => ({ ...c, cost: e.target.value }))}
+              className="mt-1 w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+            />
+          </label>
+          <label className="block">
+            <span className="text-xs font-semibold text-foreground-secondary">Transport (₹ total)</span>
+            <input
+              type="number"
+              min="0"
+              step="10"
+              value={calc.transport}
+              onChange={(e) => setCalc((c) => ({ ...c, transport: e.target.value }))}
+              className="mt-1 w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+            />
+          </label>
+        </div>
+        {calcResult ? (
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 mt-4">
+            <div className="rounded-xl bg-surface p-3">
+              <p className="text-[11px] text-foreground-secondary">Gross revenue</p>
+              <p className="font-mono font-bold text-foreground">₹{Math.round(calcResult.gross).toLocaleString('en-IN')}</p>
+            </div>
+            <div className="rounded-xl bg-surface p-3">
+              <p className="text-[11px] text-foreground-secondary">Total cost</p>
+              <p className="font-mono font-bold text-foreground">₹{Math.round(calcResult.totalCost).toLocaleString('en-IN')}</p>
+            </div>
+            <div className={`rounded-xl p-3 ${calcResult.net >= 0 ? 'bg-emerald-50' : 'bg-red-50'}`}>
+              <p className="text-[11px] text-foreground-secondary">Net profit</p>
+              <p className={`font-mono font-bold ${calcResult.net >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                ₹{Math.round(calcResult.net).toLocaleString('en-IN')}
+              </p>
+            </div>
+            <div className="rounded-xl bg-surface p-3">
+              <p className="text-[11px] text-foreground-secondary">Margin</p>
+              <p className={`font-mono font-bold ${calcResult.margin >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                {calcResult.margin.toFixed(1)}%
+              </p>
+            </div>
+            <div className="rounded-xl bg-surface p-3">
+              <p className="text-[11px] text-foreground-secondary">Break-even price</p>
+              <p className="font-mono font-bold text-foreground">₹{Math.round(calcResult.breakEven).toLocaleString('en-IN')}/Qtl</p>
+            </div>
+          </div>
+        ) : (
+          <p className="mt-4 text-xs text-foreground-secondary flex items-center gap-1.5">
+            <IndianRupee size={13} /> Enter a quantity and your production cost to see the margin.
+          </p>
+        )}
+      </div>
 
       <div className="bg-white rounded-2xl border border-border overflow-hidden">
         <div className="grid grid-cols-12 gap-4 px-6 py-3 bg-surface border-b border-border">

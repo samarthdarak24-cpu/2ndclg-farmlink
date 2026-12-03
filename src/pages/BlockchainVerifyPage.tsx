@@ -28,17 +28,8 @@ interface PaymentBlockchainRecord {
   deliveryStatus: string; blockNumber: number; timestamp: string; verified: boolean; parties: string[];
 }
 
-const DEFAULT_CONTRACTS: Contract[] = [
-  { id: 'SC-101', name: 'Direct Farmer Escrow', type: 'PAYMENT_ESCROW', status: 'ACTIVE', executions: 42, totalValue: 482000, conditions: [{ name: 'Quality certification Grade A', status: 'met', progress: 100 }, { name: 'Rider GPS pickup check', status: 'met', progress: 100 }, { name: 'Buyer delivery verification', status: 'pending', progress: 50 }], createdAt: '2026-08-20' },
-  { id: 'SC-102', name: 'Quality Guarantee', type: 'QUALITY_GUARANTEE', status: 'ACTIVE', executions: 24, totalValue: 240000, conditions: [{ name: 'AI Quality Score ≥ 85/100', status: 'met', progress: 100 }, { name: 'Verified Origin', status: 'met', progress: 100 }, { name: 'Blockchain Recorded', status: 'met', progress: 100 }], createdAt: '2026-08-01' },
-];
-
-const DEFAULT_PAYMENTS: PaymentBlockchainRecord[] = [
-  { id: 'PBC-001', orderId: 'ORD-FN-001', transactionHash: '0x7f9e3d2a1b4c6e8f0a2d4b6c8e0f2a4d6b8c0e2f', amount: 22800, escrowStatus: 'RELEASED', deliveryStatus: 'DELIVERED', blockNumber: 18234567, timestamp: '2026-08-15T10:30:00Z', verified: true, parties: ['FreshMart', 'Sahyadri FPO'] },
-  { id: 'PBC-002', orderId: 'ORD-FN-002', transactionHash: '0x3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c', amount: 33000, escrowStatus: 'HELD', deliveryStatus: 'SHIPPED', blockNumber: 18234612, timestamp: '2026-08-22T14:20:00Z', verified: true, parties: ['GreenBasket', 'Sahyadri FPO'] },
-  { id: 'PBC-003', orderId: 'ORD-FN-003', transactionHash: '0x9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d', amount: 52000, escrowStatus: 'RELEASED', deliveryStatus: 'DELIVERED', blockNumber: 18234001, timestamp: '2026-08-10T09:15:00Z', verified: true, parties: ['AgroMart', 'Sahyadri FPO'] },
-  { id: 'PBC-004', orderId: 'ORD-FN-004', transactionHash: '0x2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f', amount: 45000, escrowStatus: 'NONE', deliveryStatus: 'PENDING', blockNumber: 18235000, timestamp: '2026-08-25T16:45:00Z', verified: false, parties: ['FreshMart', 'Sahyadri FPO'] },
-];
+const DEFAULT_CONTRACTS: Contract[] = [];
+const DEFAULT_PAYMENTS: PaymentBlockchainRecord[] = [];
 
 export const BlockchainVerifyPage: React.FC<{ role?: string }> = ({ role = 'farmer' }) => {
   const [activeTab, setActiveTab] = useState('overview');
@@ -48,19 +39,21 @@ export const BlockchainVerifyPage: React.FC<{ role?: string }> = ({ role = 'farm
   const [selectedTrace, setSelectedTrace] = useState<TraceRecord | null>(null);
   const [searchCode, setSearchCode] = useState('');
   const [searchResult, setSearchResult] = useState<any>(null);
-  const [paymentRecords] = useState<PaymentBlockchainRecord[]>(DEFAULT_PAYMENTS);
+  const [paymentRecords, setPaymentRecords] = useState<PaymentBlockchainRecord[]>(DEFAULT_PAYMENTS);
 
   const loadData = async () => {
     try {
-      const [dashRes, traceRes, contractRes] = await Promise.allSettled([
+      const [dashRes, traceRes, contractRes, paymentRes] = await Promise.allSettled([
         httpBlockchain.getDashboard(),
         httpBlockchain.getTraces(),
         httpBlockchain.getContracts(),
+        httpBlockchain.getPayments(),
       ]);
       if (dashRes.status === 'fulfilled' && dashRes.value.success) setDashboard(dashRes.value.data);
       if (traceRes.status === 'fulfilled' && traceRes.value.success) setTraces(traceRes.value.data || []);
-      if (contractRes.status === 'fulfilled' && contractRes.value.success) setContracts(contractRes.value.data || DEFAULT_CONTRACTS);
-    } catch { /* ignore */ }
+      if (contractRes.status === 'fulfilled' && contractRes.value.success) setContracts(contractRes.value.data || []);
+      if (paymentRes.status === 'fulfilled' && paymentRes.value.success) setPaymentRecords(paymentRes.value.data || []);
+    } catch { /* keep whatever loaded successfully */ }
   };
 
   useEffect(() => { loadData(); }, []);
@@ -231,6 +224,13 @@ export const BlockchainVerifyPage: React.FC<{ role?: string }> = ({ role = 'farm
 
       {activeTab === 'contracts' && (
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
+          {contracts.length === 0 && (
+            <div className="bg-white rounded-2xl p-16 text-center border border-border">
+              <FileText size={40} className="mx-auto mb-3 text-foreground-secondary opacity-30" />
+              <p className="text-foreground-secondary font-medium">No contracts yet</p>
+              <p className="text-xs text-foreground-secondary mt-1">Escrow agreements and quality guarantees appear here once an order is paid or a certificate is issued.</p>
+            </div>
+          )}
           {contracts.map(c => (
             <div key={c.id} className="bg-white rounded-2xl p-6 border border-border">
               <div className="flex items-center justify-between mb-4">
@@ -285,6 +285,13 @@ export const BlockchainVerifyPage: React.FC<{ role?: string }> = ({ role = 'farm
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/60">
+                  {paymentRecords.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="py-10 text-center text-sm text-foreground-secondary">
+                        No payment proofs yet — pay for an order to record it on the ledger.
+                      </td>
+                    </tr>
+                  )}
                   {paymentRecords.map(p => (
                     <tr key={p.id} className="hover:bg-background-secondary/30 transition-colors">
                       <td className="py-3 px-4 font-mono font-semibold text-brand-deep">{p.orderId}</td>

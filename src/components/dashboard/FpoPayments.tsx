@@ -490,7 +490,21 @@ const FpoPayments: React.FC = () => {
                     </button>
                   </>
                 )}
-                <button onClick={() => { toast.success('Downloading receipt...'); setSelectedPayment(null); }} className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground hover:border-brand-fresh flex items-center justify-center gap-2">
+                <button
+                  onClick={async () => {
+                    if (!selectedPayment) return;
+                    try {
+                      const name = await downloadDocument(
+                        `/payments/${encodeURIComponent(selectedPayment.id)}/receipt.pdf`,
+                        `receipt-${selectedPayment.orderId}.pdf`,
+                      );
+                      toast.success(`${name} downloaded.`);
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : 'Receipt download failed');
+                    }
+                  }}
+                  className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground hover:border-brand-fresh flex items-center justify-center gap-2"
+                >
                   <Download className="w-4 h-4" /> Download Receipt
                 </button>
                 <button onClick={() => setSelectedPayment(null)} className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary">Close</button>

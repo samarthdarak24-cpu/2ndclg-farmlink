@@ -5,6 +5,9 @@ import {
 } from 'lucide-react';
 import { useBuyerQuality, type QualityRow } from './buyerLive';
 import { toast } from './ui';
+import { downloadDocument } from '../../system/api-client';
+import { httpQuality } from '../../system/http';
+import { syncNow } from '../../system/backend-sync';
 import { CheckAllBar, CheckAllCheckbox, CheckAllStatus, Checkbox } from '../selection/CheckboxUI';
 import { useSelection } from '../selection/useSelection';
 
@@ -55,6 +58,41 @@ const BuyerQuality: React.FC = () => {
     avgScore: verifications.length
       ? Math.round(verifications.reduce((s, v) => s + v.aiScore, 0) / verifications.length)
       : 0,
+  };
+
+  // Generate a real blockchain certificate for a scan that does not have one
+  // yet, then re-sync the store so the "View Certificate" action appears.
+  const [generating, setGenerating] = useState<Record<string, boolean>>({});
+  const handleGenerateCertificate = async (id: string) => {
+    setGenerating((prev) => ({ ...prev, [id]: true }));
+    try {
+      const res: any = await httpQuality.getCertificate(id);
+      if (res?.success === false) {
+        // 409 means a certificate already exists. That is not a failure for
+        // the user: resolve it to the existing PDF instead of showing a dead
+        // "generation failed" toast.
+        if (res?.errorCode === 'ALREADY_EXISTS' || /already generated/i.test(res?.message || '')) {
+          await syncNow();
+          setSelectedQv((prev) => prev && prev.id === id
+            ? { ...prev, certificateUrl: `/quality/${id}/certificate.pdf` } : prev);
+          toast.success('Certificate already on record — opening it.');
+          return;
+        }
+        throw new Error(res?.message || 'Certificate generation failed');
+      }
+      await syncNow();
+      const certNumber = res?.data?.certificateId ?? res?.certificateId;
+      setSelectedQv((prev) =>
+        prev && prev.id === id
+          ? { ...prev, certificateUrl: certNumber ? `/quality/certificates/${certNumber}/pdf` : `/quality/${id}/certificate.pdf` }
+          : prev,
+      );
+      toast.success('Quality certificate generated.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Certificate generation failed');
+    } finally {
+      setGenerating((prev) => ({ ...prev, [id]: false }));
+    }
   };
 
   // Check-all over the certificate list. There is no server-side filter on this
@@ -321,9 +359,30 @@ const BuyerQuality: React.FC = () => {
               </div>
 
               <div className="flex gap-2">
-                {selectedQv.certificateUrl && (
-                  <button onClick={() => toast.info(`Downloading certificate: ${selectedQv.certificateUrl}`)} className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center justify-center gap-2">
+                {selectedQv.certificateUrl ? (
+                  <button
+                    onClick={async () => {
+                      try {
+                        const filename = await downloadDocument(
+                          selectedQv.certificateUrl,
+                          `quality-certificate-${selectedQv.batchId}.pdf`,
+                        );
+                        toast.success(`${filename} saved.`);
+                      } catch (err) {
+                        toast.error(err instanceof Error ? err.message : 'Certificate download failed');
+                      }
+                    }}
+                    className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center justify-center gap-2"
+                  >
                     <FileText className="w-4 h-4" /> View Certificate
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => handleGenerateCertificate(selectedQv.id)}
+                    disabled={Boolean(generating[selectedQv.id])}
+                    className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center justify-center gap-2 disabled:opacity-60"
+                  >
+                    <ShieldCheck className="w-4 h-4" /> {generating[selectedQv.id] ? 'Generating…' : 'Generate Certificate'}
                   </button>
                 )}
                 {selectedQv.status === 'PENDING' && (

@@ -47,6 +47,9 @@ export const FarmerHeader: React.FC<FarmerHeaderProps> = ({ onNotificationClick 
   const [user, setUser] = useState(getCurrentUser());
   const [weather, setWeather] = useState<WeatherData | null>(null);
   const [location, setLocation] = useState({ city: 'Pune', state: 'Maharashtra', loading: true });
+  // Geolocation coordinates are passed to the backend so the header shows the
+  // farmer's actual weather instead of a hardcoded Pune reading.
+  const [coords, setCoords] = useState<{ lat: number; lon: number } | null>(null);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [showNotifications, setShowNotifications] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
@@ -75,16 +78,17 @@ export const FarmerHeader: React.FC<FarmerHeaderProps> = ({ onNotificationClick 
         navigator.geolocation.getCurrentPosition(
           async (pos) => {
             const { latitude, longitude } = pos.coords;
+            setCoords({ lat: latitude, lon: longitude });
             try {
               const res = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=json`);
               const data = await res.json();
               setLocation({
-                city: data.address?.city || data.address?.town || data.address?.village || 'Pune',
-                state: data.address?.state || 'Maharashtra',
+                city: data.address?.city || data.address?.town || data.address?.village || data.address?.suburb || 'your area',
+                state: data.address?.state || '',
                 loading: false,
               });
             } catch {
-              setLocation({ city: 'Pune', state: 'Maharashtra', loading: false });
+              setLocation({ city: 'your area', state: '', loading: false });
             }
           },
           () => {
@@ -98,38 +102,47 @@ export const FarmerHeader: React.FC<FarmerHeaderProps> = ({ onNotificationClick 
     fetchLocation();
   }, []);
 
+  // Weather comes from our own /api/weather route (Open-Meteo, no key needed).
+  // It re-runs when geolocation resolves and every 10 minutes afterwards, so
+  // the header never stays stuck on one reading. No invented fallback: if the
+  // service is unreachable the widget says so instead of showing a fake 28°C.
   useEffect(() => {
-    const fetchWeather = async () => {
+    let cancelled = false;
+    const fetchWeather = async (force = false) => {
       setWeatherLoading(true);
       try {
-        const res = await fetch('https://api.open-meteo.com/v1/forecast?latitude=18.52&longitude=73.85&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m');
-        const data = await res.json();
-        const current = data.current;
-        const code = current.weather_code;
-        let icon: WeatherData['icon'] = 'sun';
-        if (code <= 1) icon = 'sun';
-        else if (code <= 3) icon = 'cloud-sun';
-        else if (code <= 48) icon = 'cloud';
-        else if (code <= 67) icon = 'rain';
-        else if (code <= 77) icon = 'snow';
-        else if (code <= 82) icon = 'rain';
-        else if (code <= 86) icon = 'snow';
-        else if (code <= 99) icon = 'lightning';
+        const params = new URLSearchParams();
+        if (coords) {
+          params.set('lat', String(coords.lat));
+          params.set('lon', String(coords.lon));
+        } else if (location.city && location.city !== 'your area') {
+          params.set('city', location.city);
+          if (location.state) params.set('state', location.state);
+        }
+        if (force) params.set('refresh', '1');
+        const res = await fetch(`/api/weather${params.size ? `?${params}` : ''}`);
+        if (!res.ok) throw new Error(`Weather service returned ${res.status}`);
+        const json = await res.json();
+        const w = json?.data;
+        if (!w || !Number.isFinite(Number(w.temp))) throw new Error('No weather reading');
+        if (cancelled) return;
         setWeather({
-          temperature: Math.round(current.temperature_2m),
-          condition: getWeatherLabel(code),
-          icon,
-          humidity: current.relative_humidity_2m,
-          windSpeed: Math.round(current.wind_speed_10m),
+          temperature: Math.round(Number(w.temp)),
+          condition: w.condition || 'Unknown',
+          icon: weatherIcon(w.icon),
+          humidity: Math.round(Number(w.humidity) || 0),
+          windSpeed: Math.round(Number(w.wind) || 0),
         });
       } catch {
-        setWeather({ temperature: 28, condition: 'Partly Cloudy', icon: 'cloud-sun', humidity: 62, windSpeed: 12 });
+        if (!cancelled) setWeather(null);
       } finally {
-        setWeatherLoading(false);
+        if (!cancelled) setWeatherLoading(false);
       }
     };
     fetchWeather();
-  }, []);
+    const timer = window.setInterval(() => fetchWeather(true), 10 * 60 * 1000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [coords, location.city, location.state]);
 
   const fetchNotifications = useCallback(async () => {
     try {
@@ -555,6 +568,18 @@ function getWeatherEmoji(icon: WeatherData['icon']): string {
     case 'lightning': return '⛈️';
     case 'wind': return '💨';
     default: return '☀️';
+  }
+}
+
+/** Map the backend's Open-Meteo icon names to the header's emoji set. */
+function weatherIcon(icon: string): WeatherData['icon'] {
+  switch (icon) {
+    case 'sun': return 'sun';
+    case 'cloud-sun': return 'cloud-sun';
+    case 'cloud-fog': case 'cloud-drizzle': case 'cloud': return 'cloud';
+    case 'cloud-rain': case 'cloud-rain-wind': case 'cloud-snow': return 'rain';
+    case 'cloud-lightning': return 'lightning';
+    default: return 'cloud-sun';
   }
 }
 

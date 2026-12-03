@@ -10,7 +10,7 @@ import {
   Store, Warehouse, BadgeCheck, SlidersHorizontal, FileText, CheckCircle,
 } from 'lucide-react';
 import { DashboardLayout } from '../components/dashboard/DashboardLayout';
-import { imagesFor } from '../system/cropImages';
+import { cropImage, imagesFor } from '../system/cropImages';
 import { Panel, Recommendation } from '../components/dashboard/parts';
 import { useSystem } from '../system/SystemContext';
 import { db, emit, nextId } from '../system/store';
@@ -779,16 +779,10 @@ const ORDER_STATUSES = {
   RESOLVED: { label: 'Resolved', color: 'bg-green-500', text: 'text-green-700', bg: 'bg-green-50', border: 'border-green-200', gradient: 'from-green-500 to-emerald-500', step: 6 },
 };
 
-const CROP_IMAGES: Record<string, string> = {
-  Tomato: 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=200&q=80',
-  Onion: 'https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?auto=format&fit=crop&w=200&q=80',
-  Wheat: 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=200&q=80',
-  Pomegranate: 'https://images.unsplash.com/photo-1615485290382-441e4d049cb5?auto=format&fit=crop&w=200&q=80',
-  Potato: 'https://images.unsplash.com/photo-1518977676601-b53f82aba655?auto=format&fit=crop&w=200&q=80',
-  Soybean: 'https://images.unsplash.com/photo-1599599810769-bcde5a160d32?auto=format&fit=crop&w=200&q=80',
-  Cotton: 'https://images.unsplash.com/photo-1615485500704-8e990f9900f7?auto=format&fit=crop&w=200&q=80',
-  Grapes: 'https://images.unsplash.com/photo-1537640538966-79f369143f8f?auto=format&fit=crop&w=200&q=80',
-};
+// Single source of truth lives in src/system/cropImages.ts. The old local map
+// here had wrong photo IDs (cotton showed turmeric) and defaulted every unknown
+// crop to a tomato, which is why some cards showed the wrong produce.
+const cropThumb = (name?: string | null) => cropImage(name, 200);
 
 const CROP_EMOJI: Record<string, string> = { Tomato: '🍅', Onion: '🧅', Wheat: '🌾', Pomegranate: '🍎', Potato: '🥔', Soybean: '🫘', Cotton: '☁️', Grapes: '🍇' };
 
@@ -953,7 +947,7 @@ const FarmerOrdersPage: React.FC = () => {
             {filtered.filter((o) => o.status === 'PENDING').map((o) => (
               <div key={o.id} className="rounded-2xl border-2 border-blue-200 bg-gradient-to-r from-blue-50/80 to-white overflow-hidden hover:shadow-card transition-all">
                 <div className="flex flex-col md:flex-row">
-                  <div className="hidden md:block w-32 h-full shrink-0"><img src={CROP_IMAGES[o.items[0]?.crop] || CROP_IMAGES.Tomato} alt={o.items[0]?.crop} className="w-full h-full object-cover" /></div>
+                  <div className="hidden md:block w-32 h-full shrink-0"><img src={cropThumb(o.items[0]?.crop)} alt={o.items[0]?.crop} className="w-full h-full object-cover" /></div>
                   <div className="flex-1 p-5">
                     <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                       <div className="flex-1">
@@ -1009,7 +1003,7 @@ const FarmerOrdersPage: React.FC = () => {
           filtered.map((o) => (
             <motion.div key={o.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} onClick={() => setSelectedOrderId(o.id)} className="group rounded-2xl border border-border bg-white overflow-hidden hover:border-brand-fresh/40 hover:shadow-card transition-all cursor-pointer" role="button" tabIndex={0}>
               <div className="flex flex-col sm:flex-row">
-                <div className="hidden sm:block w-28 h-full shrink-0 relative overflow-hidden"><img src={CROP_IMAGES[o.items[0]?.crop] || CROP_IMAGES.Tomato} alt={o.items[0]?.crop} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" /><div className="absolute inset-0 bg-gradient-to-r from-transparent to-white/20" /></div>
+                <div className="hidden sm:block w-28 h-full shrink-0 relative overflow-hidden"><img src={cropThumb(o.items[0]?.crop)} alt={o.items[0]?.crop} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" /><div className="absolute inset-0 bg-gradient-to-r from-transparent to-white/20" /></div>
                 <div className="flex-1 p-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex-1 min-w-0">
@@ -1039,7 +1033,7 @@ const FarmerOrdersPage: React.FC = () => {
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {filtered.filter((o) => o.status === 'DELIVERED').slice(0, 3).map((o) => (
               <motion.div key={o.id} initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} onClick={() => setSelectedOrderId(o.id)} className="group rounded-2xl border border-green-200 bg-gradient-to-br from-green-50/80 to-white overflow-hidden hover:shadow-card transition-all cursor-pointer">
-                <div className="h-20 overflow-hidden relative"><img src={CROP_IMAGES[o.items[0]?.crop] || CROP_IMAGES.Tomato} alt={o.items[0]?.crop} className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500" /><div className="absolute inset-0 bg-gradient-to-t from-green-50/90 to-transparent" /><div className="absolute bottom-2 left-3 flex items-center gap-2"><StatusBadge status={o.status} /></div></div>
+                <div className="h-20 overflow-hidden relative"><img src={cropThumb(o.items[0]?.crop)} alt={o.items[0]?.crop} className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500" /><div className="absolute inset-0 bg-gradient-to-t from-green-50/90 to-transparent" /><div className="absolute bottom-2 left-3 flex items-center gap-2"><StatusBadge status={o.status} /></div></div>
                 <div className="p-4"><div className="font-mono text-xs font-bold text-brand-deep">{o.orderNumber || o.id}</div><div className="text-sm font-medium text-foreground mt-0.5">{o.buyer.name}</div><div className="flex items-center justify-between mt-3"><span className="text-sm font-bold text-green-600">₹{o.totalAmount.toLocaleString()}</span><span className="text-[10px] text-foreground-muted">{o.deliveryDate}</span></div></div>
               </motion.div>
             ))}
@@ -1053,7 +1047,7 @@ const FarmerOrdersPage: React.FC = () => {
           <div className="fixed inset-0 z-[60] flex">
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setSelectedOrderId(null)} />
             <motion.div initial={{ x: '100%' }} animate={{ x: 0 }} exit={{ x: '100%' }} transition={{ type: 'spring', damping: 25, stiffness: 200 }} className="relative ml-auto w-full max-w-lg h-full bg-background overflow-y-auto shadow-float">
-              <div className="relative h-36 overflow-hidden"><img src={CROP_IMAGES[selectedOrder.items[0]?.crop] || CROP_IMAGES.Tomato} alt={selectedOrder.items[0]?.crop} className="w-full h-full object-cover" /><div className="absolute inset-0 bg-gradient-to-t from-brand-dark/90 via-brand-dark/40 to-transparent" /><button onClick={() => setSelectedOrderId(null)} className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center text-white hover:bg-white/30 transition-colors"><X className="w-4 h-4" /></button><div className="absolute bottom-4 left-5 text-white"><div className="flex items-center gap-2"><StatusBadge status={selectedOrder.status} /><span className="font-mono text-xs font-bold">{selectedOrder.orderNumber || selectedOrder.id}</span></div><div className="text-2xl font-display font-extrabold mt-1">₹{selectedOrder.totalAmount.toLocaleString()}</div></div></div>
+              <div className="relative h-36 overflow-hidden"><img src={cropThumb(selectedOrder.items[0]?.crop)} alt={selectedOrder.items[0]?.crop} className="w-full h-full object-cover" /><div className="absolute inset-0 bg-gradient-to-t from-brand-dark/90 via-brand-dark/40 to-transparent" /><button onClick={() => setSelectedOrderId(null)} className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center text-white hover:bg-white/30 transition-colors"><X className="w-4 h-4" /></button><div className="absolute bottom-4 left-5 text-white"><div className="flex items-center gap-2"><StatusBadge status={selectedOrder.status} /><span className="font-mono text-xs font-bold">{selectedOrder.orderNumber || selectedOrder.id}</span></div><div className="text-2xl font-display font-extrabold mt-1">₹{selectedOrder.totalAmount.toLocaleString()}</div></div></div>
               <div className="p-6 space-y-5">
                 <div className="grid grid-cols-2 gap-3">
                   <div className="rounded-xl bg-white border border-border p-3"><div className="text-[10px] text-foreground-secondary">Order Date</div><div className="text-sm font-semibold text-foreground mt-0.5">{selectedOrder.orderDate}</div></div>
@@ -1067,7 +1061,7 @@ const FarmerOrdersPage: React.FC = () => {
                 <div className="rounded-xl bg-white border border-border p-4">
                   <div className="text-[10px] text-foreground-secondary uppercase tracking-wider mb-2">Items</div>
                   {selectedOrder.items.map((i: any, idx: number) => (
-                    <div key={idx} className="flex items-center gap-3 py-2 border-b border-border/50 last:border-0"><div className="w-12 h-12 rounded-lg overflow-hidden shrink-0"><img src={CROP_IMAGES[i.crop] || CROP_IMAGES.Tomato} alt={i.crop} className="w-full h-full object-cover" /></div><div className="flex-1"><div className="text-sm font-medium text-foreground">{i.crop}</div><div className="text-[11px] text-foreground-muted">{i.qty} KG × ₹{i.unitPrice}/{i.unit}</div></div><div className="text-sm font-bold text-brand-deep">₹{((i.qty / 100) * i.unitPrice).toLocaleString()}</div></div>
+                    <div key={idx} className="flex items-center gap-3 py-2 border-b border-border/50 last:border-0"><div className="w-12 h-12 rounded-lg overflow-hidden shrink-0"><img src={cropThumb(i.crop)} alt={i.crop} className="w-full h-full object-cover" /></div><div className="flex-1"><div className="text-sm font-medium text-foreground">{i.crop}</div><div className="text-[11px] text-foreground-muted">{i.qty} KG × ₹{i.unitPrice}/{i.unit}</div></div><div className="text-sm font-bold text-brand-deep">₹{((i.qty / 100) * i.unitPrice).toLocaleString()}</div></div>
                   ))}
                 </div>
                 <div className="rounded-xl bg-white border border-border p-4">

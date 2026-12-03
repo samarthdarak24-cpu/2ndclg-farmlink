@@ -272,7 +272,23 @@ router.get(
       orderBy: { createdAt: 'desc' },
       include: { result: true, certificate: true },
     });
-    res.json(ok(scans));
+    // QualityScan stores cropId without a Prisma relation, so resolve display
+    // names here. Legacy rows may point at old ids (`crop-tomato`) that no
+    // longer exist; present those as "Tomato" instead of a raw cuid.
+    const cropIds = [...new Set(scans.map((s) => s.cropId).filter(Boolean))];
+    const crops = await prisma.crop.findMany({
+      where: { id: { in: cropIds } },
+      select: { id: true, name: true },
+    });
+    const cropName = new Map(crops.map((c) => [c.id, c.name]));
+    const labeled = scans.map((s) => {
+      const known = cropName.get(s.cropId);
+      const legacy = s.cropId?.startsWith('crop-')
+        ? s.cropId.slice(5).replace(/^./, (c) => c.toUpperCase())
+        : null;
+      return { ...s, cropName: known ?? legacy ?? 'Unknown crop' };
+    });
+    res.json(ok(labeled));
   })
 );
 

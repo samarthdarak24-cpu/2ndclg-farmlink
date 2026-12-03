@@ -1,5 +1,9 @@
 import React, { useState, useMemo, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { cropImage } from '../../system/cropImages';
+import { downloadDocument } from '../../system/api-client';
+import { httpQuality } from '../../system/http';
+import { syncNow } from '../../system/backend-sync';
 import { toast } from './ui';
 import {
   Upload, Camera, CheckCircle, XCircle, AlertTriangle, Award,
@@ -17,21 +21,66 @@ const GRADE_CONFIG: Record<string, { color: string; bg: string; ring: string }> 
 };
 
 const FpoQuality: React.FC = () => {
+  const navigate = useNavigate();
   const [selectedScan, setSelectedScan] = useState<QualityScanRow | null>(null);
-  const [showUpload, setShowUpload] = useState(false);
-  const [scanning, setScanning] = useState(false);
-  const [scanComplete, setScanComplete] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
 
   // Scans are derived from the shared store's quality assessments for this FPO
   // and its member farmers, so a new assessment appears here without a reload.
   const scans = useFpoQuality();
 
-  const handleScan = () => {
-    setScanning(true);
-    setTimeout(() => {
-      setScanning(false);
-      setScanComplete(true);
-    }, 2000);
+  // The previous panel faked a scan with a 2-second timer and a hardcoded
+  // "Grade A+ / 94" result. Real scanning lives in CropQualityPage (YOLO +
+  // OpenCV). Send the FPO there instead of inventing a result on screen.
+  const openRealScanner = () => navigate('/farmer/quality-verify');
+
+  /** Real CSV export built from the scan rows currently on screen. */
+  const exportScans = (rows: QualityScanRow[], filename: string) => {
+    if (!rows.length) { toast.error('No scans to export'); return; }
+    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const header = ['Scan ID', 'Crop', 'Batch', 'Grade', 'Score', 'Defects %', 'Color', 'Size', 'Date', 'Status', 'Certificate'];
+    const body = rows.map((s) => [s.id, s.crop, s.batchNo, s.grade, s.score, s.defects, s.color, s.size, s.scanDate, s.status, s.certificateNo || '']);
+    const csv = '\uFEFF' + [header, ...body].map((r) => r.map(esc).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    toast.success(`${rows.length} scan${rows.length === 1 ? '' : 's'} exported.`);
+  };
+
+  /** Persist a real certificate for this scan, then refresh the store. */
+  const generateCertificate = async (scan: QualityScanRow) => {
+    setBusy(scan.id);
+    try {
+      const res: any = await httpQuality.getCertificate(scan.id);
+      const already = res?.success === false && (
+        res?.errorCode === 'ALREADY_EXISTS' || /already generated/i.test(res?.message || '')
+      );
+      if (res?.success === false && !already) throw new Error(res?.message || 'Certificate generation failed');
+      await syncNow();
+      toast.success(already ? 'Certificate already on record.' : 'Quality certificate generated.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Certificate generation failed');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** Download the real server-rendered certificate PDF for a scan. */
+  const downloadCertificate = async (scan: QualityScanRow) => {
+    setBusy(scan.id);
+    try {
+      const name = await downloadDocument(
+        `/quality/${encodeURIComponent(scan.id)}/certificate.pdf`,
+        `quality-certificate-${scan.certificateNo || scan.id}.pdf`,
+      );
+      toast.success(`${name} downloaded.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Certificate download failed');
+    } finally {
+      setBusy(null);
+    }
   };
 
   const verifiedScans = scans.filter(s => s.status === 'Verified');
@@ -66,7 +115,7 @@ const FpoQuality: React.FC = () => {
           <h2 className="text-2xl font-bold text-foreground">Quality Verification</h2>
           <p className="text-sm text-foreground-secondary mt-1">AI-powered quality scanning and certification</p>
         </div>
-        <button onClick={() => setShowUpload(true)} className="px-4 py-2.5 bg-brand-deep text-white rounded-lg text-sm font-medium hover:bg-brand-primary transition-colors shadow-sm flex items-center gap-2">
+        <button onClick={openRealScanner} className="px-4 py-2.5 bg-brand-deep text-white rounded-lg text-sm font-medium hover:bg-brand-primary transition-colors shadow-sm flex items-center gap-2">
           <Camera className="w-4 h-4" /> New Quality Scan
         </button>
       </div>
@@ -91,44 +140,21 @@ const FpoQuality: React.FC = () => {
         </div>
       </div>
 
-      {/* Upload / Scan Area */}
+      {/* Real scanner entry point */}
       <div className="bg-white rounded-2xl p-6 border border-border/70 shadow-card">
         <h3 className="font-bold text-foreground mb-4 flex items-center gap-2"><Camera className="w-4 h-4 text-brand-deep" /> AI Quality Scanner</h3>
         <div className="border-2 border-dashed border-border rounded-2xl p-8 text-center">
-          {scanning ? (
-            <div className="space-y-3">
-              <RefreshCw className="w-10 h-10 text-brand-deep animate-spin mx-auto" />
-              <p className="text-sm text-foreground-secondary">Analyzing crop sample...</p>
-              <p className="text-xs text-foreground-muted">AI is checking color, size, defects, and moisture</p>
-            </div>
-          ) : scanComplete ? (
-            <div className="space-y-3">
-              <CheckCircle className="w-10 h-10 text-emerald-500 mx-auto" />
-              <p className="text-sm font-medium text-foreground">Scan Complete!</p>
-              <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-emerald-50 border border-emerald-200">
-                <span className="text-sm font-bold text-emerald-700">Grade A+</span>
-                <span className="text-xs text-emerald-600">Score: 94/100</span>
-              </div>
-              <div className="flex justify-center gap-2 mt-2">
-                <button onClick={() => setScanComplete(false)} className="px-4 py-2 rounded-lg border border-border text-sm font-medium text-foreground hover:border-brand-fresh">Scan Another</button>
-                <button onClick={() => { toast.success('Certificate generated!'); setScanComplete(false); }} className="px-4 py-2 rounded-lg bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary">Generate Certificate</button>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              <Upload className="w-10 h-10 text-foreground-muted mx-auto" />
-              <p className="text-sm text-foreground-secondary">Upload crop image for AI quality analysis</p>
-              <p className="text-xs text-foreground-muted">Supports JPG, PNG up to 10MB</p>
-              <div className="flex justify-center gap-2">
-                <button onClick={handleScan} className="px-4 py-2 rounded-lg bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary flex items-center gap-2">
-                  <Camera className="w-4 h-4" /> Start Scan
-                </button>
-                <button onClick={() => setShowUpload(true)} className="px-4 py-2 rounded-lg border border-border text-sm font-medium text-foreground hover:border-brand-fresh flex items-center gap-2">
-                  <Upload className="w-4 h-4" /> Upload Image
-                </button>
-              </div>
-            </div>
-          )}
+          <div className="space-y-3">
+            <Camera className="w-10 h-10 text-brand-deep mx-auto" />
+            <p className="text-sm font-medium text-foreground">Grade produce with the real vision pipeline</p>
+            <p className="text-xs text-foreground-secondary max-w-lg mx-auto">
+              Uploads are analysed by the YOLO + OpenCV engine and the result is stored against the scan —
+              no simulated grades or scores.
+            </p>
+            <button onClick={openRealScanner} className="px-5 py-2.5 rounded-lg bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary flex items-center gap-2 mx-auto">
+              <Camera className="w-4 h-4" /> Open Quality Verify
+            </button>
+          </div>
         </div>
       </div>
 
@@ -166,7 +192,10 @@ const FpoQuality: React.FC = () => {
         testId="fpo-quality-check-all-bar"
         actions={
           <button
-            onClick={() => { toast.success(`Exporting ${summary.count} quality report(s)`); clearSelection(); }}
+            onClick={() => {
+              exportScans(scans.filter((s) => selectedSet.has(s.id)), 'fpo-quality-scans.csv');
+              clearSelection();
+            }}
             className="h-8 rounded-lg bg-brand-deep px-3 text-xs font-medium text-white hover:bg-brand-primary"
             data-testid="fpo-quality-bulk-export"
           >
@@ -179,7 +208,7 @@ const FpoQuality: React.FC = () => {
       <div className="bg-white rounded-2xl border border-border/70 shadow-card overflow-hidden">
         <div className="p-5 border-b border-border flex justify-between items-center">
           <h3 className="font-bold text-foreground">Verification History</h3>
-          <button onClick={() => toast.success('Exporting quality report...')} className="text-xs text-brand-deep font-medium hover:underline flex items-center gap-1">
+          <button onClick={() => exportScans(scans, 'fpo-quality-report.csv')} className="text-xs text-brand-deep font-medium hover:underline flex items-center gap-1">
             <Download className="w-3 h-3" /> Export Report
           </button>
         </div>
@@ -326,7 +355,7 @@ const FpoQuality: React.FC = () => {
               </div>
 
               {/* Certificate */}
-              {selectedScan.certificateNo && (
+              {selectedScan.certificateNo ? (
                 <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-3">
                   <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0" />
                   <div>
@@ -334,11 +363,24 @@ const FpoQuality: React.FC = () => {
                     <p className="text-xs text-emerald-600">{selectedScan.certificateNo}</p>
                   </div>
                 </div>
+              ) : (
+                <button
+                  onClick={() => void generateCertificate(selectedScan)}
+                  disabled={busy === selectedScan.id}
+                  className="w-full h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary disabled:opacity-60 flex items-center justify-center gap-2"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  {busy === selectedScan.id ? 'Generating…' : 'Generate Certificate'}
+                </button>
               )}
 
               <div className="flex gap-2">
-                <button onClick={() => { toast.success('Downloading certificate...'); setSelectedScan(null); }} className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground hover:border-brand-fresh flex items-center justify-center gap-2">
-                  <Download className="w-4 h-4" /> Download Certificate
+                <button
+                  onClick={() => { if (selectedScan) void downloadCertificate(selectedScan); }}
+                  disabled={busy === selectedScan?.id}
+                  className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground hover:border-brand-fresh flex items-center justify-center gap-2 disabled:opacity-60"
+                >
+                  <Download className="w-4 h-4" /> {busy === selectedScan?.id ? 'Downloading…' : 'Download Certificate'}
                 </button>
                 <button onClick={() => setSelectedScan(null)} className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary">Close</button>
               </div>
@@ -347,40 +389,6 @@ const FpoQuality: React.FC = () => {
         </div>
       )}
 
-      {/* Upload Modal */}
-      {showUpload && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30 backdrop-blur-sm" onClick={() => setShowUpload(false)}>
-          <div className="w-full max-w-lg bg-white rounded-3xl shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            <div className="p-5 border-b border-border flex justify-between items-center">
-              <h3 className="text-lg font-semibold text-foreground">Upload Crop Image</h3>
-              <button onClick={() => setShowUpload(false)} className="w-8 h-8 rounded-full bg-[#F5F6EF] flex items-center justify-center"><X className="w-4 h-4" /></button>
-            </div>
-            <div className="p-5 space-y-4">
-              <div className="border-2 border-dashed border-border rounded-2xl p-8 text-center">
-                <Upload className="w-8 h-8 text-foreground-muted mx-auto mb-2" />
-                <p className="text-sm text-foreground-secondary">Drag & drop or click to upload</p>
-                <p className="text-xs text-foreground-muted">JPG, PNG up to 10MB</p>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs text-foreground-secondary block mb-1">Crop</label>
-                  <select className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh">
-                    <option>Tomato</option><option>Onion</option><option>Wheat</option><option>Pomegranate</option><option>Grapes</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="text-xs text-foreground-secondary block mb-1">Batch No</label>
-                  <input placeholder="BATCH-NK-117" className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh" />
-                </div>
-              </div>
-              <div className="flex gap-2">
-                <button onClick={() => setShowUpload(false)} className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground">Cancel</button>
-                <button onClick={() => { setShowUpload(false); handleScan(); }} className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary">Start Scan</button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

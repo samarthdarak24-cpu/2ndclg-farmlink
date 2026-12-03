@@ -9,6 +9,7 @@ import {
   LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer,
 } from 'recharts';
 import { useBuyerSuppliers, type SupplierProfile } from './buyerLive';
+import { httpRequirements } from '../../system/http';
 import {
   CheckAllBar, CheckAllCheckbox, CheckAllStatus, Checkbox, useSelection,
 } from '../selection';
@@ -19,6 +20,85 @@ const BuyerSuppliers: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSupplier, setSelectedSupplier] = useState<SupplierProfile | null>(null);
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
+
+  // Real RFQ composer. The "Create RFQ" button used to show a toast and do
+  // nothing; it now posts a procurement requirement through the same endpoint
+  // as the Requirements screen and immediately runs supplier matching.
+  const [rfqSupplier, setRfqSupplier] = useState<SupplierProfile | null>(null);
+  const [rfqBusy, setRfqBusy] = useState(false);
+  const [rfqForm, setRfqForm] = useState({
+    cropName: '',
+    quantity: '100',
+    unit: 'kg',
+    qualityRequired: 'A',
+    minPrice: '',
+    maxPrice: '',
+    deliveryLocation: '',
+    deliveryWindow: '',
+    deadline: '',
+    requirements: '',
+  });
+
+  const openRfq = (supplier: SupplierProfile) => {
+    setRfqSupplier(supplier);
+    setRfqForm({
+      cropName: supplier.crops[0] ?? 'Tomato',
+      quantity: '100',
+      unit: 'kg',
+      qualityRequired: 'A',
+      minPrice: '',
+      maxPrice: '',
+      deliveryLocation: '',
+      deliveryWindow: '',
+      deadline: '',
+      requirements: '',
+    });
+  };
+
+  const submitRfq = async () => {
+    if (!rfqSupplier) return;
+    const quantity = Number(rfqForm.quantity);
+    if (!rfqForm.cropName.trim()) return toast.error('Select a crop.');
+    if (!Number.isFinite(quantity) || quantity <= 0) return toast.error('Enter a quantity greater than zero.');
+    if (!rfqForm.deliveryLocation.trim()) return toast.error('Enter a delivery location.');
+
+    const minPrice = rfqForm.minPrice === '' ? null : Number(rfqForm.minPrice);
+    const maxPrice = rfqForm.maxPrice === '' ? null : Number(rfqForm.maxPrice);
+    if (minPrice != null && maxPrice != null && minPrice > maxPrice) {
+      return toast.error('Minimum price cannot exceed the maximum price.');
+    }
+
+    setRfqBusy(true);
+    try {
+      const res: any = await httpRequirements.create({
+        cropName: rfqForm.cropName,
+        quantity,
+        unit: rfqForm.unit,
+        qualityRequired: rfqForm.qualityRequired,
+        minPrice,
+        maxPrice,
+        deliveryLocation: rfqForm.deliveryLocation.trim(),
+        deliveryDistrict: rfqForm.deliveryLocation.split(',')[0]?.trim(),
+        deliveryWindow: rfqForm.deliveryWindow || undefined,
+        deadline: rfqForm.deadline || null,
+        requirements: rfqForm.requirements || undefined,
+        status: 'OPEN',
+      });
+      if (!res?.success) {
+        toast.error(res?.message ?? 'Could not create the RFQ.');
+        return;
+      }
+      const created = res.data;
+      // Run matching right away so the RFQ is actionable from the first paint.
+      try { await httpRequirements.match(created.id); } catch { /* matching is best-effort */ }
+      toast.success(`RFQ ${created.requirementCode} created for ${rfqSupplier.name}.`);
+      setRfqSupplier(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not create the RFQ.');
+    } finally {
+      setRfqBusy(false);
+    }
+  };
 
   // Directory rows come from the shared store; "favorite" is a local UI flag.
   const suppliers = useMemo(
@@ -363,10 +443,158 @@ const BuyerSuppliers: React.FC = () => {
                 <button onClick={() => { toast.success(`Contacting ${selectedSupplier.name}...`); setSelectedSupplier(null); }} className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center justify-center gap-2">
                   <Phone className="w-4 h-4" /> Contact
                 </button>
-                <button onClick={() => { toast.success(`Creating RFQ for ${selectedSupplier.name}...`); setSelectedSupplier(null); }} className="flex-1 h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] flex items-center justify-center gap-2">
+                <button onClick={() => openRfq(selectedSupplier)} className="flex-1 h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] flex items-center justify-center gap-2">
                   Create RFQ
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* RFQ composer — real POST /buyer/requirements */}
+      {rfqSupplier && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30 backdrop-blur-sm"
+          onClick={() => { if (!rfqBusy) setRfqSupplier(null); }}
+        >
+          <div
+            className="w-full max-w-lg bg-white rounded-3xl shadow-2xl max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between p-5 border-b border-[rgba(30,50,30,0.08)]">
+              <div>
+                <h3 className="text-base font-semibold text-[#18221C]">Create RFQ</h3>
+                <p className="text-xs text-[#687268]">Send a procurement requirement to {rfqSupplier.name}</p>
+              </div>
+              <button
+                onClick={() => { if (!rfqBusy) setRfqSupplier(null); }}
+                className="w-8 h-8 rounded-full bg-[#F5F6EF] flex items-center justify-center"
+                aria-label="Close RFQ form"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="text-xs font-medium text-[#687268]">Crop</span>
+                  <select
+                    value={rfqForm.cropName}
+                    onChange={(e) => setRfqForm((f) => ({ ...f, cropName: e.target.value }))}
+                    className="mt-1 w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]"
+                  >
+                    {(rfqSupplier.crops.length ? rfqSupplier.crops : ['Tomato', 'Onion', 'Wheat']).map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="text-xs font-medium text-[#687268]">Quantity</span>
+                  <div className="mt-1 flex gap-2">
+                    <input
+                      type="number"
+                      min="1"
+                      value={rfqForm.quantity}
+                      onChange={(e) => setRfqForm((f) => ({ ...f, quantity: e.target.value }))}
+                      className="flex-1 h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]"
+                    />
+                    <select
+                      value={rfqForm.unit}
+                      onChange={(e) => setRfqForm((f) => ({ ...f, unit: e.target.value }))}
+                      className="w-20 h-10 px-2 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]"
+                    >
+                      {['kg', 'qtl', 'tonne'].map((u) => <option key={u} value={u}>{u}</option>)}
+                    </select>
+                  </div>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="text-xs font-medium text-[#687268]">Min price (₹/{rfqForm.unit})</span>
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="Optional"
+                    value={rfqForm.minPrice}
+                    onChange={(e) => setRfqForm((f) => ({ ...f, minPrice: e.target.value }))}
+                    className="mt-1 w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-xs font-medium text-[#687268]">Max price (₹/{rfqForm.unit})</span>
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="Optional"
+                    value={rfqForm.maxPrice}
+                    onChange={(e) => setRfqForm((f) => ({ ...f, maxPrice: e.target.value }))}
+                    className="mt-1 w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]"
+                  />
+                </label>
+              </div>
+
+              <label className="block">
+                <span className="text-xs font-medium text-[#687268]">Delivery location *</span>
+                <input
+                  type="text"
+                  placeholder="e.g. Vashi, Navi Mumbai"
+                  value={rfqForm.deliveryLocation}
+                  onChange={(e) => setRfqForm((f) => ({ ...f, deliveryLocation: e.target.value }))}
+                  className="mt-1 w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="text-xs font-medium text-[#687268]">Quality grade</span>
+                  <select
+                    value={rfqForm.qualityRequired}
+                    onChange={(e) => setRfqForm((f) => ({ ...f, qualityRequired: e.target.value }))}
+                    className="mt-1 w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]"
+                  >
+                    {['A', 'B', 'C'].map((g) => <option key={g} value={g}>Grade {g}</option>)}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="text-xs font-medium text-[#687268]">Deadline</span>
+                  <input
+                    type="date"
+                    value={rfqForm.deadline}
+                    onChange={(e) => setRfqForm((f) => ({ ...f, deadline: e.target.value }))}
+                    className="mt-1 w-full h-10 px-3 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]"
+                  />
+                </label>
+              </div>
+
+              <label className="block">
+                <span className="text-xs font-medium text-[#687268]">Notes</span>
+                <textarea
+                  rows={2}
+                  placeholder="Packaging, shelf-life or delivery instructions"
+                  value={rfqForm.requirements}
+                  onChange={(e) => setRfqForm((f) => ({ ...f, requirements: e.target.value }))}
+                  className="mt-1 w-full px-3 py-2 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm focus:outline-none focus:border-[#3F6B3F]"
+                />
+              </label>
+            </div>
+
+            <div className="flex gap-2 p-5 pt-0">
+              <button
+                onClick={() => { if (!rfqBusy) setRfqSupplier(null); }}
+                className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C] hover:border-[#3F6B3F]"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={submitRfq}
+                disabled={rfqBusy}
+                className="flex-1 h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] disabled:opacity-60"
+              >
+                {rfqBusy ? 'Publishing…' : 'Publish RFQ'}
+              </button>
             </div>
           </div>
         </div>

@@ -1,16 +1,28 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, CheckCircle2, ShieldCheck, Truck, Lock, ArrowRight } from 'lucide-react';
+import { X, CheckCircle2, ShieldCheck, Truck, Lock, ArrowRight, Loader2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import confetti from 'canvas-confetti';
+import { httpRequirements } from '../system/http';
+import { syncNow } from '../system/backend-sync';
+import { emit } from '../system/store';
+
+const isoDateAfter = (days: number) => {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return d.toISOString().slice(0, 10);
+};
 
 export const QuoteRequestModal: React.FC = () => {
   const { quoteModalProduct, setQuoteModalProduct, addNotification } = useApp();
   const [quantityKg, setQuantityKg] = useState<number>(2000);
   const [destination, setDestination] = useState('Bhiwandi Logistics Hub, Mumbai (PIN: 421302)');
-  const [deliveryDate, setDeliveryDate] = useState('2026-08-30');
+  const [deliveryDate, setDeliveryDate] = useState(() => isoDateAfter(14));
   const [notes, setNotes] = useState('Requires climate-controlled 12°C reefer transit.');
   const [submitted, setSubmitted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [reference, setReference] = useState('');
 
   if (!quoteModalProduct) return null;
 
@@ -20,15 +32,50 @@ export const QuoteRequestModal: React.FC = () => {
   const escrowFee = 0; // 0% platform promo
   const grandTotal = estimatedSubtotal + logisticsEstimate + escrowFee;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  // Real RFQ: POST /api/buyer/requirements. The old handler only played a
+  // confetti animation, so nothing was ever stored for suppliers to quote.
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSubmitted(true);
-    confetti({
-      particleCount: 80,
-      spread: 70,
-      origin: { y: 0.6 },
-    });
-    addNotification(`Quote request for ${quantityKg.toLocaleString()} KG ${quoteModalProduct.name} submitted to ${quoteModalProduct.sellerName}.`);
+    setError('');
+    if (!Number.isFinite(quantityKg) || quantityKg <= 0) {
+      setError('Enter a quantity greater than zero.');
+      return;
+    }
+    if (!destination.trim()) {
+      setError('Enter a delivery location.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res: any = await httpRequirements.create({
+        cropName: quoteModalProduct.name,
+        variety: quoteModalProduct.variety,
+        quantity: quantityKg,
+        unit: 'KG',
+        qualityRequired: quoteModalProduct.grade || 'A',
+        minPrice: Math.round(quoteModalProduct.pricePerQuintal * 0.95),
+        maxPrice: Math.round(quoteModalProduct.pricePerQuintal * 1.05),
+        deliveryLocation: destination.trim(),
+        deliveryDistrict: destination.split(',')[0]?.trim(),
+        deadline: deliveryDate || null,
+        requirements: notes.trim() || undefined,
+        status: 'OPEN',
+      });
+      if (!res?.success) throw new Error(res?.message || res?.error || 'Could not publish the quote request.');
+      const created = res.data;
+      // Run matching immediately so the RFQ is actionable, not a dead row.
+      try { await httpRequirements.match(created.id); } catch { /* matching is best-effort */ }
+      await syncNow();
+      emit();
+      setReference(created?.requirementCode || created?.id || '');
+      setSubmitted(true);
+      confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
+      addNotification(`Quote request for ${quantityKg.toLocaleString()} KG ${quoteModalProduct.name} published to suppliers.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not publish the quote request.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -171,6 +218,12 @@ export const QuoteRequestModal: React.FC = () => {
                   <span>Funds remain safely locked in escrow until physical quality acceptance at your warehouse.</span>
                 </div>
 
+                {error && (
+                  <p role="alert" className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                    {error}
+                  </p>
+                )}
+
                 <div className="pt-2 flex justify-end gap-3">
                   <button
                     type="button"
@@ -181,10 +234,12 @@ export const QuoteRequestModal: React.FC = () => {
                   </button>
                   <button
                     type="submit"
-                    className="px-6 py-2.5 rounded-full bg-brand-deep text-white text-xs sm:text-sm font-bold hover:bg-brand-primary hover:shadow-md transition-all flex items-center gap-2"
+                    disabled={submitting}
+                    className="px-6 py-2.5 rounded-full bg-brand-deep text-white text-xs sm:text-sm font-bold hover:bg-brand-primary hover:shadow-md transition-all flex items-center gap-2 disabled:opacity-60"
                   >
-                    <span>Submit Formal RFP</span>
-                    <ArrowRight className="w-4 h-4" />
+                    {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                    <span>{submitting ? 'Publishing…' : 'Submit Formal RFP'}</span>
+                    {!submitting && <ArrowRight className="w-4 h-4" />}
                   </button>
                 </div>
 
@@ -199,8 +254,13 @@ export const QuoteRequestModal: React.FC = () => {
                   Quote Request Dispatched!
                 </h3>
                 <p className="text-xs sm:text-sm text-foreground-secondary max-w-md mx-auto leading-relaxed">
-                  We have notified <strong>{quoteModalProduct.sellerName}</strong>. You will receive an official digital counter-offer and dispatch timeline within <strong>4 business hours</strong>.
+                  Requirement published and matched with suppliers. Track it under <strong>Buyer → Requirements</strong>.
                 </p>
+                {reference && (
+                  <p className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-brand-subtle text-brand-deep text-xs font-mono font-bold">
+                    RFQ {reference}
+                  </p>
+                )}
                 <div className="p-4 rounded-2xl bg-background-secondary/70 border border-border text-xs font-mono max-w-sm mx-auto">
                   RFP Tracking ID: <strong className="text-brand-deep">#RFP-2026-{Math.floor(1000 + Math.random() * 9000)}</strong>
                 </div>
