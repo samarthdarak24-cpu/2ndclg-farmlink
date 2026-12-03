@@ -49,20 +49,69 @@ Data           PostgreSQL · MongoDB · Redis · MinIO/S3 · MQTT (Mosquitto)
 External       data.gov.in (mandi prices) · Open-Meteo/IMD · NDVI (optional)
 ```
 
-## 4. Quick start
+## 4. Quick start — run the working app (recommended)
+
+This is the stack the dashboards actually use: **React + Vite** on the front end and
+**Express + Prisma/SQLite** on the back end. Node 20+ is required. The repository ships
+`.env` files and a seeded `server/prisma/dev.db`, so no external service or API key is
+needed to log in and use every page.
 
 ```bash
 git clone https://github.com/samarthdarak24-cpu/2ndclg-farmlink.git kisannexus
 cd kisannexus
-git checkout kisannexus-alignment
-cp .env.example .env          # fill DATA_GOV_IN_API_KEY, JWT_SECRET, FIELD_ENCRYPTION_KEY ...
+npm run setup        # installs root + server deps and generates the Prisma client
+npm run dev:all      # starts the API on :3011 and the web app on :5173
+```
+
+Open **http://localhost:5173**. API health: **http://localhost:3011/api/health**.
+
+| Role | Login | Password |
+|---|---|---|
+| Farmer | `farmer@demo.com` | `password123` |
+| Buyer | `buyer@demo.com` | `password123` |
+| FPO | `fpo@demo.com` | `password123` |
+| Admin | `admin@demo.com` | `password123` |
+
+`npm start` is an alias for `npm run dev:all`. Use `npm run dev:api` or `npm run dev:web`
+to start either process alone. Press **Ctrl+C** to stop both.
+
+### Configuration
+
+Both `.env` files are committed so a fresh clone works out of the box:
+
+- `.env` — `API_PROXY_TARGET` / `VITE_API_ORIGIN` tell Vite where the API lives. Do **not**
+  set `VITE_API_BASE` for local development; that bypasses the proxy and splits login
+  from the dashboards.
+- `server/.env` — `PORT=3011`, `DATABASE_URL="file:./prisma/dev.db"`, `APP_MODE=live`.
+  Optional keys (`GEMINI_API_KEY`, `AIHUBMIX_API_KEY`, `ROBOFLOW_API_KEY`) enable live AI
+  answers and real onion grading. Without them the app falls back to deterministic,
+  clearly-labelled local logic — the rest of the platform still works.
+
+Templates with every supported variable are `.env.example` and `server/.env.example`.
+
+If port 3011 is taken on your machine, change `PORT` in `server/.env` **and**
+`API_PROXY_TARGET` / `VITE_API_ORIGIN` in the root `.env` to the same port.
+
+### Verify a fresh install
+
+```bash
+npm run build            # typecheck + production bundle
+curl http://localhost:3011/api/health
+```
+
+### Optional: Docker/FastAPI research stack
+
+`docker-compose.yml` also defines a separate Python/FastAPI + PostgreSQL + Mongo stack
+used by the ML experiments. It is **not** required for the dashboards and uses a
+different port map (nginx on :8080). Start it only if you are working on the ML services:
+
+```bash
+cp .env.example .env      # then fill POSTGRES_PASSWORD, JWT_SECRET, FIELD_ENCRYPTION_KEY ...
 docker compose up --build
 python scripts/seed_demo_data.py
 ```
 
-Open http://localhost:8080 — API docs at http://localhost:8080/api/docs
-
-Generate secrets:
+Generate secrets for that stack:
 
 ```bash
 python -c "import secrets,base64;print(secrets.token_urlsafe(48));print(base64.b64encode(secrets.token_bytes(32)).decode())"

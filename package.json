@@ -5,6 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "setup": "npm install && npm --prefix server install && npm --prefix server run generate",
+    "dev:api": "npm --prefix server run dev",
+    "dev:web": "vite",
+    "dev:all": "node scripts/dev.mjs",
+    "start": "node scripts/dev.mjs",
     "build": "tsc -b --noEmit && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
