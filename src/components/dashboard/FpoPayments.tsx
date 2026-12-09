@@ -9,9 +9,11 @@ import {
 import {
   AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
 } from 'recharts';
-import { useFpoPayments, useFpoRevenueTrend, type FpoPaymentRow } from './fpoLive';
+import { useFpoPayments, useFpoRevenueTrend, useFpoProfile, type FpoPaymentRow } from './fpoLive';
 import { httpEscrow } from '../../system/http';
+import { syncNow } from '../../system/backend-sync';
 import { downloadDocument } from '../../system/api-client';
+import { downloadCsv } from '../../system/csv';
 import { CheckAllBar, CheckAllStatus, Checkbox, useSelection } from '../selection';
 
 type PaymentTab = 'All' | 'Receivable' | 'Received' | 'Farmer Settlements' | 'Platform Fees';
@@ -19,6 +21,8 @@ type PaymentTab = 'All' | 'Receivable' | 'Received' | 'Farmer Settlements' | 'Pl
 const FpoPayments: React.FC = () => {
   const [activeTab, setActiveTab] = useState<PaymentTab>('All');
   const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [showSettings, setShowSettings] = useState(false);
   const [selectedPayment, setSelectedPayment] = useState<FpoPaymentRow | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [disputeTarget, setDisputeTarget] = useState<FpoPaymentRow | null>(null);
@@ -28,6 +32,7 @@ const FpoPayments: React.FC = () => {
   // ledger is the buyer's payment list seen from the seller's side.
   const payments = useFpoPayments();
   const revenueTrend = useFpoRevenueTrend();
+  const profile = useFpoProfile();
 
   const filteredPayments = useMemo(() => {
     let result = payments;
@@ -35,6 +40,7 @@ const FpoPayments: React.FC = () => {
     if (activeTab === 'Received') result = result.filter(p => p.type === 'received');
     if (activeTab === 'Farmer Settlements') result = result.filter(p => p.type === 'farmer_settlement');
     if (activeTab === 'Platform Fees') result = result.filter(p => p.type === 'platform_fee');
+    if (statusFilter !== 'All') result = result.filter(p => p.status === statusFilter);
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       result = result.filter(p =>
@@ -45,7 +51,7 @@ const FpoPayments: React.FC = () => {
       );
     }
     return result;
-  }, [payments, activeTab, searchQuery]);
+  }, [payments, activeTab, searchQuery, statusFilter]);
 
   const filteredIds = useMemo(() => filteredPayments.map((p) => p.id), [filteredPayments]);
   const allPaymentIds = useMemo(() => payments.map((p) => p.id), [payments]);
@@ -89,13 +95,15 @@ const FpoPayments: React.FC = () => {
     setActionLoading(payment.id);
     try {
       const res = await httpEscrow.releaseFunds(payment.orderId);
-      if (res.success) {
-        setSelectedPayment(null);
-      } else {
-        toast.success(res.message || 'Failed to release escrow');
+      if (!res.success) {
+        toast.error(res.message || 'Failed to release escrow');
+        return;
       }
-    } catch {
-      toast.error('Failed to release escrow');
+      await syncNow();
+      setSelectedPayment(null);
+      toast.success(res.message || 'Escrow released to the member farmer.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to release escrow');
     } finally {
       setActionLoading(null);
     }
@@ -109,14 +117,15 @@ const FpoPayments: React.FC = () => {
     setActionLoading(payment.id);
     try {
       const res = await httpEscrow.raiseDispute(payment.orderId, reason);
-      if (res.success) {
-        setSelectedPayment(null);
-        toast.success(res.message || 'Dispute raised successfully');
-      } else {
-        toast.success(res.message || 'Failed to raise dispute');
+      if (!res.success) {
+        toast.error(res.message || 'Failed to raise dispute');
+        return;
       }
-    } catch {
-      toast.error('Failed to raise dispute');
+      await syncNow();
+      setSelectedPayment(null);
+      toast.success(res.message || 'Dispute raised successfully');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to raise dispute');
     } finally {
       setActionLoading(null);
       setDisputeTarget(null);
@@ -132,9 +141,12 @@ const FpoPayments: React.FC = () => {
 
   const ESCROW_BADGE: Record<string, { label: string; color: string; bg: string }> = {
     NONE: { label: 'None', color: 'text-gray-600', bg: 'bg-gray-50 border-gray-200' },
+    INITIATED: { label: 'Initiated', color: 'text-amber-700', bg: 'bg-amber-50 border-amber-200' },
     HELD: { label: 'Held', color: 'text-blue-700', bg: 'bg-blue-50 border-blue-200' },
+    DELIVERY_VERIFIED: { label: 'Delivery verified', color: 'text-violet-700', bg: 'bg-violet-50 border-violet-200' },
     RELEASED: { label: 'Released', color: 'text-emerald-700', bg: 'bg-emerald-50 border-emerald-200' },
     REFUNDED: { label: 'Refunded', color: 'text-gray-600', bg: 'bg-gray-50 border-gray-200' },
+    DISPUTED: { label: 'Disputed', color: 'text-red-700', bg: 'bg-red-50 border-red-200' },
   };
 
   const DELIVERY_BADGE: Record<string, { label: string; color: string; bg: string }> = {
@@ -178,7 +190,7 @@ const FpoPayments: React.FC = () => {
           >
             <Download className="w-4 h-4" /> Download Invoice
           </button>
-          <button onClick={() => toast.success('Opening payment settings...')} className="px-4 py-2.5 bg-brand-deep text-white rounded-lg text-sm font-medium hover:bg-brand-primary transition-colors shadow-sm">
+          <button onClick={() => setShowSettings(true)} className="px-4 py-2.5 bg-brand-deep text-white rounded-lg text-sm font-medium hover:bg-brand-primary transition-colors shadow-sm">
             Payment Settings
           </button>
         </div>
@@ -260,9 +272,18 @@ const FpoPayments: React.FC = () => {
             className="w-full h-10 pl-10 pr-4 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
           />
         </div>
-        <button onClick={() => toast.success('Advanced filters')} className="h-10 px-4 rounded-xl border border-border bg-white text-sm font-medium text-foreground flex items-center gap-2 hover:border-brand-fresh">
-          <Filter className="w-4 h-4" /> Filters
-        </button>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          aria-label="Filter by payment status"
+          className="h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+        >
+          <option value="All">All Statuses</option>
+          <option value="Pending">Pending</option>
+          <option value="Processing">Processing</option>
+          <option value="Completed">Completed</option>
+          <option value="Overdue">Overdue</option>
+        </select>
       </div>
 
       {/* Tabs */}
@@ -301,14 +322,56 @@ const FpoPayments: React.FC = () => {
         actions={
           <>
             <button
-              onClick={() => { toast.success(`Exporting ${summary.count} payment(s)`); clearAfterBulk(); }}
+              onClick={() => {
+                const picked = filteredPayments.filter((p) => selectedSet.has(p.id));
+                if (!picked.length) {
+                  toast.error('Select at least one payment to export.');
+                  return;
+                }
+                const saved = downloadCsv(
+                  picked,
+                  [
+                    { header: 'Payment', value: (p) => p.id },
+                    { header: 'Type', value: (p) => p.type },
+                    { header: 'Order', value: (p) => p.orderId },
+                    { header: 'Party', value: (p) => p.buyer || p.farmer || '' },
+                    { header: 'Amount (INR)', value: (p) => p.amount },
+                    { header: 'Status', value: (p) => p.status },
+                    { header: 'Delivery', value: (p) => p.deliveryStatus },
+                    { header: 'Escrow', value: (p) => p.escrowStatus },
+                    { header: 'Date', value: (p) => p.date },
+                  ],
+                  'fpo-payments-selection.csv',
+                );
+                toast.success(`Exported ${saved} payment${saved === 1 ? '' : 's'}.`);
+                clearAfterBulk();
+              }}
               className="h-8 rounded-lg border border-border bg-white px-3 text-xs font-medium text-foreground hover:border-brand-primary"
               data-testid="fpo-payments-bulk-export"
             >
               Export
             </button>
             <button
-              onClick={() => { toast.success(`Reconciling ${summary.count} payment(s)`); clearAfterBulk(); }}
+              onClick={() => {
+                // Reconcile = compare each selected payment against its order's
+                // escrow row and flag the ones that disagree.
+                const picked = filteredPayments.filter((p) => selectedSet.has(p.id));
+                if (!picked.length) {
+                  toast.error('Select at least one payment to reconcile.');
+                  return;
+                }
+                const mismatched = picked.filter(
+                  (p) => p.status === 'Completed' && p.escrowStatus === 'HELD',
+                );
+                if (mismatched.length) {
+                  toast.error(
+                    `${mismatched.length} payment(s) settled while escrow is still held — review before closing.`,
+                  );
+                } else {
+                  toast.success(`Reconciled ${picked.length} payment(s) — no mismatches.`);
+                }
+                clearAfterBulk();
+              }}
               className="h-8 rounded-lg bg-brand-deep px-3 text-xs font-medium text-white hover:bg-brand-primary"
               data-testid="fpo-payments-bulk-reconcile"
             >
@@ -381,7 +444,7 @@ const FpoPayments: React.FC = () => {
                       {payment.type === 'farmer_settlement' ? 'Settlement' : payment.type === 'platform_fee' ? 'Platform Fee' : payment.type.charAt(0).toUpperCase() + payment.type.slice(1)}
                     </span>
                   </td>
-                  <td className="p-4 whitespace-nowrap text-sm">{payment.orderId}</td>
+                  <td className="p-4 whitespace-nowrap text-sm">{payment.orderNumber ?? payment.orderId}</td>
                   <td className="p-4 whitespace-nowrap text-sm">{payment.buyer || payment.farmer || '—'}</td>
                   <td className="p-4 whitespace-nowrap text-sm font-mono font-medium">₹{payment.amount.toLocaleString()}</td>
                   <td className="p-4">
@@ -410,7 +473,7 @@ const FpoPayments: React.FC = () => {
                       <button onClick={() => setSelectedPayment(payment)} className="w-8 h-8 rounded-lg border border-border flex items-center justify-center hover:border-brand-fresh">
                         <ChevronRight className="w-3.5 h-3.5 text-foreground-secondary" />
                       </button>
-                      {payment.escrowStatus === 'HELD' && (
+                      {payment.escrowStatus === 'DELIVERY_VERIFIED' && (
                         <button
                           onClick={() => handleReleaseEscrow(payment)}
                           disabled={actionLoading === payment.id}
@@ -438,6 +501,49 @@ const FpoPayments: React.FC = () => {
         </div>
       </div>
 
+      {/* Payment Settings Modal — the settlement details the FPO is paid on. */}
+      {showSettings && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30 backdrop-blur-sm" onClick={() => setShowSettings(false)}>
+          <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl p-5" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-base font-semibold text-foreground">Payment Settings</h3>
+              <button onClick={() => setShowSettings(false)} className="w-8 h-8 rounded-full bg-[#F5F6EF] flex items-center justify-center"><X className="w-4 h-4" /></button>
+            </div>
+            <div className="space-y-3">
+              <div className="p-3 rounded-xl bg-[#F5F6EF]">
+                <span className="text-xs text-foreground-secondary block">Beneficiary</span>
+                <span className="font-medium text-foreground">{profile.name}</span>
+              </div>
+              <div className="p-3 rounded-xl bg-[#F5F6EF]">
+                <span className="text-xs text-foreground-secondary block">Registration No.</span>
+                <span className="font-mono text-sm text-foreground">{profile.registrationNo}</span>
+              </div>
+              <div className="p-3 rounded-xl bg-[#F5F6EF]">
+                <span className="text-xs text-foreground-secondary block">Settlement contact</span>
+                <span className="text-sm text-foreground">{profile.email} · {profile.phone}</span>
+              </div>
+              <div className="p-3 rounded-xl bg-[#F5F6EF]">
+                <span className="text-xs text-foreground-secondary block">Platform commission</span>
+                <span className="text-sm text-foreground">2% of settled order value</span>
+              </div>
+              <p className="text-xs text-foreground-secondary">
+                Settlement details are managed on your FPO profile. Update the registered contact
+                there and payouts follow automatically.
+              </p>
+            </div>
+            <div className="flex gap-2 mt-4">
+              <button onClick={() => setShowSettings(false)} className="flex-1 h-10 rounded-xl border border-border bg-white text-sm font-medium text-foreground hover:border-brand-fresh">Close</button>
+              <a
+                href="/fpo/settings"
+                className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary flex items-center justify-center"
+              >
+                Edit Profile
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Payment Detail Modal */}
       {selectedPayment && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30 backdrop-blur-sm" onClick={() => setSelectedPayment(null)}>
@@ -458,7 +564,7 @@ const FpoPayments: React.FC = () => {
                 }`}>
                   {selectedPayment.status}
                 </span>
-                <span className="text-xs text-foreground-secondary">Order: {selectedPayment.orderId}</span>
+                <span className="text-xs text-foreground-secondary">Order: {selectedPayment.orderNumber ?? selectedPayment.orderId}</span>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-foreground-secondary block">Amount</span><span className="font-medium text-foreground">₹{selectedPayment.amount.toLocaleString()}</span></div>
@@ -480,15 +586,15 @@ const FpoPayments: React.FC = () => {
                 </div>
               )}
               <div className="flex gap-2">
-                {selectedPayment.escrowStatus === 'HELD' && (
-                  <>
-                    <button onClick={() => handleReleaseEscrow(selectedPayment)} disabled={actionLoading === selectedPayment.id} className="flex-1 h-10 rounded-xl bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 flex items-center justify-center gap-2 disabled:opacity-50">
-                      <Unlock className="w-4 h-4" /> Release Escrow
-                    </button>
-                    <button onClick={() => openDispute(selectedPayment)} disabled={actionLoading === selectedPayment.id} className="flex-1 h-10 rounded-xl bg-red-50 text-red-600 text-sm font-medium border border-red-200 hover:bg-red-100 flex items-center justify-center gap-2 disabled:opacity-50">
-                      <AlertTriangle className="w-4 h-4" /> Initiate Dispute
-                    </button>
-                  </>
+                {selectedPayment.escrowStatus === 'DELIVERY_VERIFIED' && (
+                  <button onClick={() => handleReleaseEscrow(selectedPayment)} disabled={actionLoading === selectedPayment.id} className="flex-1 h-10 rounded-xl bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 flex items-center justify-center gap-2 disabled:opacity-50">
+                    <Unlock className="w-4 h-4" /> Release Escrow
+                  </button>
+                )}
+                {(selectedPayment.escrowStatus === 'HELD' || selectedPayment.escrowStatus === 'DELIVERY_VERIFIED') && (
+                  <button onClick={() => openDispute(selectedPayment)} disabled={actionLoading === selectedPayment.id} className="flex-1 h-10 rounded-xl bg-red-50 text-red-600 text-sm font-medium border border-red-200 hover:bg-red-100 flex items-center justify-center gap-2 disabled:opacity-50">
+                    <AlertTriangle className="w-4 h-4" /> Initiate Dispute
+                  </button>
                 )}
                 <button
                   onClick={async () => {
@@ -522,7 +628,7 @@ const FpoPayments: React.FC = () => {
               <h3 className="text-base font-semibold text-foreground">Initiate Dispute</h3>
               <button onClick={() => { setDisputeTarget(null); setDisputeReason(''); }} className="w-8 h-8 rounded-full bg-[#F5F6EF] flex items-center justify-center"><X className="w-4 h-4" /></button>
             </div>
-            <p className="text-sm text-foreground-secondary mb-3">Order <span className="font-mono text-foreground">{disputeTarget.orderId}</span></p>
+            <p className="text-sm text-foreground-secondary mb-3">Order <span className="font-mono text-foreground">{disputeTarget.orderNumber ?? disputeTarget.orderId}</span></p>
             <textarea
               value={disputeReason}
               onChange={(e) => setDisputeReason(e.target.value)}

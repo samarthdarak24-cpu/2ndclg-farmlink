@@ -22,6 +22,10 @@ export interface DemandForecast {
   period: '7d' | '14d' | '30d';
   /** How many order rows the model actually used. 0 means "no history". */
   samplesUsed: number;
+  /** Which model/basis produced the direction: order volume or stored outlook. */
+  modelVersion?: string;
+  momentumBasis?: string;
+  windowDays?: number;
 }
 
 export interface PricePrediction {
@@ -35,8 +39,11 @@ export interface PricePrediction {
   maxPrice: number;
   confidence: number;
   recommendation: string;
-  priceHistory: Array<{ date: string; price: number }>;
+  priceHistory: Array<{ date: string; price: number | null; projected?: number | null }>;
   samples: number;
+  /** Provenance of the outlook, so the UI can show what the number is based on. */
+  basis?: string;
+  modelVersion?: string;
 }
 
 export interface AIRecommendation {
@@ -164,9 +171,13 @@ export async function getDemandForecast(
   }));
 
   const samples = Number(d.samplesUsed ?? 0);
+  const windowDays = Number(d.windowDays ?? 90);
+  const modelNote = String(d.momentumBasis ?? '') === 'seasonal-outlook'
+    ? ' Direction is taken from the stored seasonal outlook because there are too few orders for a reliable volume trend.'
+    : '';
   const insights = samples === 0
-    ? `No recent order history for ${cropName} in ${region}, so this forecast is a low-confidence placeholder rather than a projection. Record some orders to activate the model.`
-    : `Based on ${samples} order record${samples === 1 ? '' : 's'}, ${cropName} demand is tracking ${change > 0 ? 'up' : change < 0 ? 'down' : 'flat'} at ${change.toFixed(1)}% over the next ${days} days.`;
+    ? `No orders for ${cropName} in ${region} in the last ${windowDays} days, so this is a low-confidence placeholder rather than a projection. Record some orders to activate the model.`
+    : `${cropName} demand averages ${current.toFixed(1)} kg/day over the last ${windowDays} days (${samples} order record${samples === 1 ? '' : 's'}). The model expects a ${change > 0 ? '+' : ''}${change.toFixed(1)}% change over the next ${days} days.${modelNote}`;
 
   return ok<DemandForecast>({
     cropName,
@@ -180,6 +191,9 @@ export async function getDemandForecast(
     historicalData,
     period,
     samplesUsed: samples,
+    modelVersion: d.modelVersion,
+    momentumBasis: d.momentumBasis,
+    windowDays,
   });
 }
 
@@ -191,7 +205,7 @@ export async function getPricePrediction(
   cropName: string,
   market: string,
 ): Promise<ApiResponse<PricePrediction>> {
-  const r = unwrap<any>(await httpAI.pricePrediction({ cropName, region: market }));
+  const r = unwrap<any>(await httpAI.pricePrediction({ cropName, region: market, market }));
   if (!r.ok || !r.data) return fail<PricePrediction>(r.message || 'Price prediction unavailable');
 
   const d = r.data;
@@ -205,7 +219,8 @@ export async function getPricePrediction(
 
   const priceHistory = (d.priceHistory ?? []).map((p: any) => ({
     date: p.date ?? '',
-    price: Number(p.price ?? 0),
+    price: p.price == null ? null : Number(p.price),
+    projected: p.projected == null ? null : Number(p.projected),
   }));
 
   // The recommendation is assembled from the model's own outputs, not a canned
@@ -228,6 +243,8 @@ export async function getPricePrediction(
     recommendation,
     priceHistory,
     samples,
+    basis: d.basis,
+    modelVersion: d.modelVersion,
   });
 }
 
@@ -301,59 +318,120 @@ export async function analyzeQuality(imageUrl: string, cropName: string): Promis
  * ------------------------------------------------------------------ */
 
 export async function getMarketInsights(cropFilter?: string): Promise<ApiResponse<MarketInsight[]>> {
-  const [mandiRes, demandRes] = await Promise.all([
+  const [mandiRes, demandRes, priceRes] = await Promise.all([
     httpMandi.getPrices({ commodity: cropFilter, limit: 200 } as any),
-    httpAI.demandHistory({ crop: cropFilter, limit: 50 } as any),
+    httpAI.demandHistory({ crop: cropFilter, limit: 200 } as any),
+    httpAI.priceHistory({ crop: cropFilter, limit: 200 } as any),
   ]);
 
-  const prices = unwrap<any[]>(mandiRes);
-  const demands = unwrap<any>(demandRes);
+  const prices = unwrap<any>(mandiRes);
   if (!prices.ok) return fail<MarketInsight[]>(prices.message || 'Market insights unavailable');
 
-  const priceRows = Array.isArray(prices.data) ? prices.data : ((prices.data as any)?.prices ?? []);
-  const demandRows = (demands.data as any)?.forecasts ?? [];
+  const priceRows = Array.isArray(prices.data)
+    ? prices.data
+    : ((prices.data as any)?.prices ?? []);
+  const demandRows = (unwrap<any>(demandRes).data as any)?.forecasts ?? [];
+  const predictionRows = (unwrap<any>(priceRes).data as any)?.predictions ?? [];
 
-  // Group the mandi prices by crop so we can compute a real period-over-period
-  // change instead of asserting one.
-  const byCrop = new Map<string, any[]>();
+  // /mandi/prices returns `commodity`, not `crop.name`; the previous mapping
+  // looked only for `crop?.name` and dropped every row, leaving the panel
+  // blank. Support both shapes here.
+  const cropNameOf = (row: any): string =>
+    row?.commodity ?? row?.crop?.name ?? row?.cropName ?? '';
+
+  const latestFor = (rows: any[], cropId?: string) => {
+    if (!cropId) return null;
+    return (
+      [...rows]
+        .filter((row: any) => row.cropId === cropId)
+        .sort(
+          (a: any, b: any) =>
+            new Date(b.forecastDate ?? 0).getTime() - new Date(a.forecastDate ?? 0).getTime(),
+        )[0] ?? null
+    );
+  };
+
+  interface MarketAgg {
+    cropId?: string;
+    cropName: string;
+    markets: Map<string, { price: number; date: number; demand?: string; change?: number }>;
+  }
+
+  const byCrop = new Map<string, MarketAgg>();
   for (const p of priceRows) {
-    const name = p.crop?.name ?? p.cropName ?? '';
-    if (!name) continue;
-    if (!byCrop.has(name)) byCrop.set(name, []);
-    byCrop.get(name)!.push(p);
+    const cropName = cropNameOf(p);
+    if (!cropName) continue;
+
+    const key = cropName.toLowerCase();
+    if (!byCrop.has(key)) {
+      byCrop.set(key, { cropId: p.cropId, cropName, markets: new Map() });
+    }
+    const agg = byCrop.get(key)!;
+    if (!agg.cropId && p.cropId) agg.cropId = p.cropId;
+
+    const marketName = p.market?.name ?? p.marketName ?? p.market ?? 'APMC';
+    const date = new Date(p.arrivalDate ?? p.date ?? 0).getTime();
+    const price = Number(p.modalPrice ?? p.price ?? 0);
+    if (!Number.isFinite(price) || price <= 0) continue;
+
+    const current = agg.markets.get(marketName);
+    if (!current || date >= current.date) {
+      agg.markets.set(marketName, {
+        price,
+        date,
+        demand: p.demand,
+        change: Number(p.change ?? 0),
+      });
+    }
   }
 
   const insights: MarketInsight[] = [];
-  for (const [cropName, rows] of byCrop) {
-    const sorted = [...rows].sort(
-      (a, b) => new Date(b.date ?? 0).getTime() - new Date(a.date ?? 0).getTime(),
-    );
-    const latest = Number(sorted[0]?.modalPrice ?? sorted[0]?.price ?? 0);
-    const previous = Number(sorted[1]?.modalPrice ?? sorted[1]?.price ?? latest);
-    const priceChange = previous > 0
-      ? Math.round(((latest - previous) / previous) * 1000) / 10
-      : 0;
+  for (const agg of byCrop.values()) {
+    const marketRows = [...agg.markets.values()];
+    if (!marketRows.length) continue;
 
-    const demandRow = demandRows.find(
-      (d: any) => String(d.crop?.name ?? d.cropName ?? '').toLowerCase() === cropName.toLowerCase(),
+    const currentPrice = Math.round(
+      marketRows.reduce((s, m) => s + m.price, 0) / marketRows.length,
     );
+
+    const prediction = latestFor(predictionRows, agg.cropId);
+    const demandRow = latestFor(demandRows, agg.cropId) as any;
+
+    // Prefer the platform's forward price outlook. Fall back to the mandi
+    // row's own day-on-day change when no stored outlook exists.
+    const priceChange = prediction && currentPrice > 0
+      ? Math.round(
+          ((Number(prediction.predictedPrice) - currentPrice) / currentPrice) * 1000,
+        ) / 10
+      : Math.round(
+          (marketRows.reduce((s, m) => s + Number(m.change ?? 0), 0) / marketRows.length) *
+            10,
+        ) / 10;
+
     const demandLabel = String(demandRow?.predictedDemand ?? '').toUpperCase();
-    const demand: MarketInsight['demand'] =
-      demandLabel.includes('VERY HIGH') || demandLabel === 'HIGH'
-        ? 'HIGH'
-        : demandLabel === 'LOW'
-          ? 'LOW'
-          : 'MEDIUM';
+    const mandiDemand = String(marketRows[0]?.demand ?? '').toUpperCase();
+    let demand: MarketInsight['demand'] = 'MEDIUM';
+    if (demandLabel.includes('VERY HIGH') || demandLabel === 'HIGH') demand = 'HIGH';
+    else if (demandLabel.includes('MODERATE') || demandLabel.includes('MEDIUM')) demand = 'MEDIUM';
+    else if (demandLabel === 'LOW') demand = 'LOW';
+    else if (mandiDemand === 'HIGH') demand = 'HIGH';
+    else if (mandiDemand === 'LOW') demand = 'LOW';
 
     insights.push({
-      cropName,
-      market: sorted[0]?.market?.name ?? sorted[0]?.marketName ?? 'APMC',
-      currentPrice: latest,
+      cropName: agg.cropName,
+      market:
+        marketRows.length > 1
+          ? `${marketRows.length} mandis (avg)`
+          : [...agg.markets.keys()][0],
+      currentPrice,
       priceChange,
       demand,
-      trend: trendOf(priceChange),
+      trend: trendOf(priceChange, 1.5),
     });
   }
+
+  // Strongest price signals first so the five visible rows are the useful ones.
+  insights.sort((a, b) => Math.abs(b.priceChange) - Math.abs(a.priceChange));
 
   return ok(insights);
 }
@@ -391,7 +469,7 @@ export async function getAIInsightsFeed(limit = 10): Promise<ApiResponse<AIInsig
 export async function getAIIntelligenceStats(): Promise<ApiResponse<AIIntelligenceStats>> {
   const [demandRes, priceRes, feedRes, logiRes] = await Promise.all([
     getDemandForecast('Tomato', 'Pune', '7d'),
-    getPricePrediction('Onion', 'Pune'),
+    getPricePrediction('Tomato', 'Pune'),
     getAIInsightsFeed(5),
     httpLogistics.dashboard(),
   ]);
@@ -416,11 +494,12 @@ export async function getAIIntelligenceStats(): Promise<ApiResponse<AIIntelligen
     const candidates = ships.filter((s: any) => s.status !== 'DELIVERED').slice(0, 5);
     for (const s of candidates) {
       const o = unwrap<any>(await httpLogistics.optimizeShipment(s.id).catch(() => null));
-      if (o.ok && o.data) {
-        savingsPct = Number(o.data.savingsPct ?? savingsPct);
+      const plan = o?.data?.plan ?? o?.data;
+      if (o.ok && plan) {
+        savingsPct = Number(plan.savingsPct ?? savingsPct);
         const perKm = 18.4;
         savingsAmount += Math.round(
-          (Number(o.data.naiveDistanceKm ?? 0) - Number(o.data.totalDistanceKm ?? 0)) * perKm,
+          (Number(plan.naiveDistanceKm ?? 0) - Number(plan.totalDistanceKm ?? 0)) * perKm,
         );
       }
       break; // one measured route is enough to characterise the fleet

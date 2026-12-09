@@ -152,7 +152,7 @@ export const CropQualityPage: React.FC = () => {
       // — which is why no certificate could ever be downloaded.
       const candidates = [data, data?.data, data?.data?.scans, data?.scans, data?.data?.data];
       const rawScans: any[] = candidates.find((c) => Array.isArray(c)) ?? [];
-      setScans(rawScans.map((s: any) => ({
+      const mapped: QualityScan[] = rawScans.map((s: any) => ({
         id: s.id,
         // Compat sends crop as {name}, older payloads as a plain string. Passing
         // the object through made React throw error #31 when the card rendered.
@@ -184,7 +184,11 @@ export const CropQualityPage: React.FC = () => {
         finalScore: s.finalScore || s.score || 0,
         detections: s.detections || [],
         onionAnalysis: s.result?.onionAnalysis || s.onionAnalysis || undefined,
-      })));
+      }));
+      // The Results tab used to stay on "Run a scan..." until the user created
+      // a new scan. Show the most recent stored scan as soon as history loads.
+      setScans(mapped);
+      setSelectedScan((current) => current ?? mapped[0] ?? null);
     } catch { /* ignore */ } finally { setLoading(false); }
   };
 
@@ -530,11 +534,16 @@ export const CropQualityPage: React.FC = () => {
                         <span className="text-sm font-semibold text-foreground-secondary mb-2 ml-2">{gradeConfig[selectedScan.grade]?.label} Quality</span>
                       </div>
                     </div>
-                    {!selectedScan.certificateId && (
+                    {!selectedScan.certificateId ? (
                       <button onClick={() => handleGenerateCert(selectedScan.id)} disabled={certGenerating}
                         className="flex items-center gap-2 px-5 py-3 rounded-xl bg-emerald-500 text-white font-bold hover:bg-emerald-600 transition-colors disabled:opacity-50">
                         {certGenerating ? <Loader2 size={16} className="animate-spin" /> : <Shield size={16} />}
                         {certGenerating ? 'Generating...' : 'Generate Certificate'}
+                      </button>
+                    ) : (
+                      <button onClick={() => void downloadCertificate(selectedScan)}
+                        className="flex items-center gap-2 px-5 py-3 rounded-xl bg-brand-deep text-white font-bold hover:bg-[#1c2e24] transition-colors">
+                        <Award size={16} /> Download Certificate
                       </button>
                     )}
                   </div>

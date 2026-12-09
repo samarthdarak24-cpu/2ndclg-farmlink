@@ -64,7 +64,7 @@ function downloadPaymentsCsv(rows: PaymentRow[], filename: string) {
   const escape = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
   const header = ['Order', 'Supplier', 'Crop', 'Quantity', 'Amount', 'Status', 'Method', 'Escrow', 'Date'];
   const body = rows.map((p) => [
-    p.orderId, p.sellerName, p.crop, p.quantity, p.amount, p.status, p.method, p.escrowStatus, p.paidAt || p.date,
+    p.orderNumber ?? p.orderId, p.sellerName, p.crop, p.quantity, p.amount, p.status, p.method, p.escrowStatus, p.paidAt || p.date,
   ]);
   const csv = [header, ...body].map((line) => line.map(escape).join(',')).join('\r\n');
   const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
@@ -370,7 +370,7 @@ const BuyerPayments: React.FC = () => {
             {filteredPayments.filter(p => p.status === 'PENDING').map(p => (
               <div key={p.id} className="rounded-xl border border-amber-200 bg-amber-50 p-4">
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-mono text-[#687268]">{p.orderId}</span>
+                  <span className="text-xs font-mono text-[#687268]">{p.orderNumber ?? p.orderId}</span>
                   <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">Pending</span>
                 </div>
                 <div className="text-sm font-medium text-[#18221C]">{p.sellerName}</div>
@@ -487,7 +487,7 @@ const BuyerPayments: React.FC = () => {
                       testId={`buyer-payment-check-${p.id}`}
                     />
                   </td>
-                  <td className="px-5 py-3 font-mono text-xs text-[#18221C]">{p.orderId}</td>
+                  <td className="px-5 py-3 font-mono text-xs text-[#18221C]">{p.orderNumber ?? p.orderId}</td>
                   <td className="px-5 py-3 text-[#18221C]">{p.sellerName}</td>
                   <td className="px-5 py-3 text-[#687268] hidden md:table-cell">{p.crop}</td>
                   <td className="px-5 py-3 text-right font-mono font-medium text-[#18221C]">{formatter.format(p.amount)}</td>
@@ -507,7 +507,7 @@ const BuyerPayments: React.FC = () => {
                       {ESCROW_CONFIG[p.escrowStatus]?.label || p.escrowStatus}
                     </span>
                   </td>
-                  <td className="px-5 py-3 text-right text-[#687268] hidden lg:table-cell">{p.paidAt || '—'}</td>
+                  <td className="px-5 py-3 text-right text-[#687268] hidden lg:table-cell">{p.paidAt || p.date || '—'}</td>
                   <td className="px-5 py-3 text-center">
                     <div className="flex items-center justify-center gap-1">
                       <button onClick={() => setSelectedPayment(p)} className="w-7 h-7 rounded-lg bg-[#EEF3E8] hover:bg-[#3F6B3F] hover:text-white flex items-center justify-center transition-colors">
@@ -570,12 +570,12 @@ const BuyerPayments: React.FC = () => {
                 <span className="text-2xl font-bold font-mono text-[#18221C]">{formatter.format(selectedPayment.amount)}</span>
               </div>
               <div className="grid grid-cols-2 gap-3 text-sm">
-                <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-[#687268] block">Order ID</span><span className="font-mono text-[#18221C]">{selectedPayment.orderId}</span></div>
+                <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-[#687268] block">Order ID</span><span className="font-mono text-[#18221C]">{selectedPayment.orderNumber ?? selectedPayment.orderId}</span></div>
                 <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-[#687268] block">Transaction ID</span><span className="font-mono text-[#18221C]">{selectedPayment.transactionId || '—'}</span></div>
                 <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-[#687268] block">Supplier</span><span className="text-[#18221C]">{selectedPayment.sellerName}</span></div>
                 <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-[#687268] block">Crop</span><span className="text-[#18221C]">{selectedPayment.crop} · {selectedPayment.quantity.toLocaleString()}kg</span></div>
                 <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-[#687268] block">Method</span><span className="text-[#18221C]">{selectedPayment.method}</span></div>
-                <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-[#687268] block">Date</span><span className="font-mono text-[#18221C]">{selectedPayment.paidAt || 'Pending'}</span></div>
+                <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-[#687268] block">Date</span><span className="font-mono text-[#18221C]">{selectedPayment.paidAt || selectedPayment.date || 'Pending'}</span></div>
                 <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-[#687268] block">Delivery Status</span><span className={`text-xs font-medium px-2 py-0.5 rounded-full border ${DELIVERY_CONFIG[selectedPayment.deliveryStatus]?.bg || ''} ${DELIVERY_CONFIG[selectedPayment.deliveryStatus]?.color || ''}`}>{DELIVERY_CONFIG[selectedPayment.deliveryStatus]?.label || selectedPayment.deliveryStatus}</span></div>
                 <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-[#687268] block">Escrow Status</span><span className={`text-xs font-medium px-2 py-0.5 rounded-full border ${ESCROW_CONFIG[selectedPayment.escrowStatus]?.bg || ''} ${ESCROW_CONFIG[selectedPayment.escrowStatus]?.color || ''}`}>{ESCROW_CONFIG[selectedPayment.escrowStatus]?.label || selectedPayment.escrowStatus}</span></div>
               </div>
@@ -631,7 +631,7 @@ const BuyerPayments: React.FC = () => {
               <h3 className="text-base font-semibold text-[#18221C]">Initiate Dispute</h3>
               <button onClick={() => { setDisputeTarget(null); setDisputeReason(''); }} className="w-8 h-8 rounded-full bg-[#F5F6EF] flex items-center justify-center"><X className="w-4 h-4" /></button>
             </div>
-            <p className="text-sm text-[#687268] mb-3">Order <span className="font-mono text-[#18221C]">{disputeTarget.orderId}</span></p>
+            <p className="text-sm text-[#687268] mb-3">Order <span className="font-mono text-[#18221C]">{disputeTarget.orderNumber ?? disputeTarget.orderId}</span></p>
             <textarea
               value={disputeReason}
               onChange={(e) => setDisputeReason(e.target.value)}

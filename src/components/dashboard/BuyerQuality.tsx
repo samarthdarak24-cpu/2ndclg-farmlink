@@ -6,7 +6,7 @@ import {
 import { useBuyerQuality, type QualityRow } from './buyerLive';
 import { toast } from './ui';
 import { downloadDocument } from '../../system/api-client';
-import { httpQuality } from '../../system/http';
+import { httpQuality, httpEscrow } from '../../system/http';
 import { syncNow } from '../../system/backend-sync';
 import { CheckAllBar, CheckAllCheckbox, CheckAllStatus, Checkbox } from '../selection/CheckboxUI';
 import { useSelection } from '../selection/useSelection';
@@ -36,19 +36,79 @@ const BuyerQuality: React.FC = () => {
   const setStatus = (id: string, status: QualityRow['status']) =>
     setReviewState((prev) => ({ ...prev, [id]: status }));
 
-  const handleApprove = (id: string) => {
-    setStatus(id, 'APPROVED');
-    toast.success('Quality approved! Payment will be released from escrow.');
+  // Approving a lot releases the buyer's escrow for that order — the message
+  // used to promise a release that never happened. Reject/dispute raise a real
+  // dispute so the funds stay locked pending review.
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const handleApprove = async (row: QualityRow) => {
+    if (!row.orderId) {
+      toast.error('This scan is not linked to an order, so there is no escrow to release.');
+      return;
+    }
+    setBusyId(row.id);
+    try {
+      // Walk the escrow machine: HELD -> DELIVERY_VERIFIED -> RELEASED.
+      const verify = await httpEscrow.verifyDelivery(row.orderId);
+      const release = await httpEscrow.releaseFunds(row.orderId);
+      if (!release?.success) {
+        toast.error(release?.message || verify?.message || 'Could not release the escrow.');
+        return;
+      }
+      await syncNow();
+      setStatus(row.id, 'APPROVED');
+      toast.success('Quality approved — escrow released to the seller.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not release the escrow.');
+    } finally {
+      setBusyId(null);
+    }
   };
 
-  const handleReject = (id: string) => {
-    setStatus(id, 'REJECTED');
-    toast.error('Quality rejected. Dispute has been raised with the supplier.');
+  const handleReject = async (row: QualityRow) => {
+    if (!row.orderId) {
+      setStatus(row.id, 'REJECTED');
+      toast.error('Quality rejected.');
+      return;
+    }
+    setBusyId(row.id);
+    try {
+      const res = await httpEscrow.raiseDispute(row.orderId, 'Quality rejected by buyer after inspection');
+      if (!res?.success) {
+        toast.error(res?.message || 'Could not raise the dispute.');
+        return;
+      }
+      await syncNow();
+      setStatus(row.id, 'REJECTED');
+      toast.error('Quality rejected. A dispute has been raised and funds stay locked.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not raise the dispute.');
+    } finally {
+      setBusyId(null);
+    }
   };
 
-  const handleDispute = (id: string) => {
-    setStatus(id, 'DISPUTED');
-    toast.info('Dispute raised. QC team will review within 24 hours.');
+  const handleDispute = async (row: QualityRow) => {
+    if (!row.orderId) {
+      setStatus(row.id, 'DISPUTED');
+      toast.info('Marked as disputed.');
+      return;
+    }
+    setBusyId(row.id);
+    try {
+      const res = await httpEscrow.raiseDispute(row.orderId, 'Buyer disputed the delivered quality');
+      if (!res?.success) {
+        toast.error(res?.message || 'Could not raise the dispute.');
+        return;
+      }
+      await syncNow();
+      setStatus(row.id, 'DISPUTED');
+      toast.info('Dispute raised — the QC team will review it.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not raise the dispute.');
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const stats = {
@@ -126,7 +186,15 @@ const BuyerQuality: React.FC = () => {
           <h2 className="text-lg font-semibold text-[#18221C]">Quality Verification</h2>
           <p className="text-xs text-[#687268]">Review AI quality assessments and batch certifications</p>
         </div>
-        <button onClick={() => toast.info('Refreshing quality data...')} className="h-10 px-4 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center gap-2">
+        <button
+          onClick={async () => {
+            // Pull fresh quality scans and orders, then repaint from the store.
+            const res = await syncNow();
+            if (res?.ok === false) toast.error('Refresh failed — showing the last synced data.');
+            else toast.success('Quality data refreshed.');
+          }}
+          className="h-10 px-4 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center gap-2"
+        >
           <RefreshCw className="w-4 h-4" /> Refresh
         </button>
       </div>
@@ -284,12 +352,12 @@ const BuyerQuality: React.FC = () => {
                 </button>
                 {qv.status === 'PENDING' && (
                   <>
-                    <button onClick={() => handleApprove(qv.id)} className="h-7 px-3 rounded-lg bg-[#3F6B3F] text-white text-xs font-medium hover:bg-[#2d5a3d]">Approve</button>
-                    <button onClick={() => handleReject(qv.id)} className="h-7 px-3 rounded-lg border border-red-200 text-red-600 text-xs font-medium hover:bg-red-50">Reject</button>
+                    <button onClick={() => handleApprove(qv)} className="h-7 px-3 rounded-lg bg-[#3F6B3F] text-white text-xs font-medium hover:bg-[#2d5a3d]">Approve</button>
+                    <button onClick={() => handleReject(qv)} className="h-7 px-3 rounded-lg border border-red-200 text-red-600 text-xs font-medium hover:bg-red-50">Reject</button>
                   </>
                 )}
                 {qv.status === 'APPROVED' && (
-                  <button onClick={() => handleDispute(qv.id)} className="h-7 px-3 rounded-lg border border-violet-200 text-violet-600 text-xs font-medium hover:bg-violet-50">Raise Dispute</button>
+                  <button onClick={() => handleDispute(qv)} className="h-7 px-3 rounded-lg border border-violet-200 text-violet-600 text-xs font-medium hover:bg-violet-50">Raise Dispute</button>
                 )}
               </div>
             </div>
@@ -387,8 +455,8 @@ const BuyerQuality: React.FC = () => {
                 )}
                 {selectedQv.status === 'PENDING' && (
                   <>
-                    <button onClick={() => { handleApprove(selectedQv.id); setSelectedQv(null); }} className="flex-1 h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d]">Approve Quality</button>
-                    <button onClick={() => { handleDispute(selectedQv.id); setSelectedQv(null); }} className="h-10 px-4 rounded-xl border border-violet-200 text-violet-600 text-sm font-medium">Dispute</button>
+                    <button onClick={async () => { const row = selectedQv; setSelectedQv(null); if (row) await handleApprove(row); }} className="flex-1 h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d]">Approve Quality</button>
+                    <button onClick={async () => { const row = selectedQv; setSelectedQv(null); if (row) await handleDispute(row); }} className="h-10 px-4 rounded-xl border border-violet-200 text-violet-600 text-sm font-medium">Dispute</button>
                   </>
                 )}
               </div>

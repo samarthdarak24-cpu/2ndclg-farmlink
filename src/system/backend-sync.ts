@@ -508,19 +508,22 @@ export async function syncFromBackend(): Promise<SyncResult> {
             createdAt: day(f?.createdAt ?? o.createdAt),
           });
         }
-        if (!db.farmers.some((x) => x.id === sellerId)) {
-          db.farmers.push({
-            id: sellerId,
-            userId: sellerUserId,
-            code: f?.farmerId ?? f?.code ?? sellerId,
-            phone: f?.phone ?? '',
-            village: f?.village ?? '',
-            district: f?.district ?? '',
-            state: f?.state ?? '',
-            verificationStatus: String(f?.verificationStatus ?? '').toUpperCase() === 'VERIFIED'
-              ? 'VERIFIED' : 'PENDING',
-          });
-        }
+        // Backfill an existing stub row too. Earlier passes registered sellers
+        // from orders that carried only a bare id, leaving rows whose `code`
+        // was the cuid — which is what printed as the supplier's name.
+        const existingFarmer = db.farmers.find((x) => x.id === sellerId);
+        const profilePatch = {
+          userId: sellerUserId || existingFarmer?.userId || '',
+          code: f?.farmerId ?? f?.code ?? existingFarmer?.code ?? sellerId,
+          phone: f?.phone ?? existingFarmer?.phone ?? '',
+          village: f?.village ?? existingFarmer?.village ?? '',
+          district: f?.district ?? existingFarmer?.district ?? '',
+          state: f?.state ?? existingFarmer?.state ?? '',
+          verificationStatus: (String(f?.verificationStatus ?? '').toUpperCase() === 'VERIFIED'
+            ? 'VERIFIED' : existingFarmer?.verificationStatus ?? 'PENDING') as 'VERIFIED' | 'PENDING',
+        };
+        if (existingFarmer) Object.assign(existingFarmer, profilePatch);
+        else db.farmers.push({ id: sellerId, ...profilePatch });
       }
 
       const items: OrderItem[] = (Array.isArray(o.items) ? o.items : []).map((it: any) => ({
@@ -789,7 +792,12 @@ export async function syncFromBackend(): Promise<SyncResult> {
         sold: Number(i.sold ?? 0),
         damaged: Number(i.damaged ?? 0),
         avgGrade: i.avgGrade ?? i.category,
-        pricePerKg: i.pricePerKg,
+        // `/fpo/inventory` returns the total stock value but not a unit price.
+        // Derive the per-kg rate so screens that multiply quantity by
+        // `pricePerKg` (Produce overview, inventory table) show real money
+        // instead of ₹0.
+        pricePerKg: i.pricePerKg
+          ?? (Number(i.available) > 0 && i.value != null ? Number(i.value) / Number(i.available) : 0),
         // Stock value in rupees — previously dropped, so the inventory screen
         // had no way to show what the stock is worth.
         value: i.value !== undefined ? Number(i.value) : undefined,
@@ -837,6 +845,7 @@ export async function syncFromBackend(): Promise<SyncResult> {
   if (Array.isArray(reqList) && reqList.length) {
     replaceTable(db.requirements, reqList.map((r: any) => ({
       id: r.requirementCode ?? r.id,
+      backendId: r.id,
       buyerId: r.buyerId ?? '',
       // `/requirements/open` exposes `companyName` on a flat `buyer` select,
       // the buyer endpoint nests `buyer.user.name` — accept both.

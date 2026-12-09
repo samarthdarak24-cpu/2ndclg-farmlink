@@ -469,6 +469,8 @@ export type RequirementStatus = 'Open' | 'Quoted' | 'Closed';
 
 export interface Requirement {
   id: string;                // RFQ-2026-001
+  /** Backend cuid. The UI keys on the readable code; API calls need this. */
+  backendId?: string;
   buyerId: string;
   buyerName: string;
   buyerLocation: string;

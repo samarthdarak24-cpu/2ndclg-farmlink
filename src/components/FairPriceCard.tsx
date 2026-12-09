@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, RefreshCw, TrendingUp } from 'lucide-react';
+import { httpAI } from '../system/http';
 
-// Both endpoints are served by the FastAPI ML service through nginx:
-//   /ml/price/fair   -> FastAPI /price/fair
-//   /ml/ml/forecast  -> FastAPI /ml/forecast
+// Primary source: Express `/api/ai/price`, which derives its price, band and
+// 7-day projection from real mandi rows in the seeded database. The FastAPI ML
+// endpoints are kept as a fallback only when the API cannot be reached.
 const FAIR_URL = '/ml/price/fair';
 const FORECAST_URL = '/ml/ml/forecast';
 
@@ -122,30 +123,62 @@ export const FairPriceCard: React.FC<FairPriceCardProps> = ({
     setLoading(true);
     setError('');
     try {
-      const [fairRes, forecastRes] = await Promise.all([
-        fetch(FAIR_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            crop,
-            grade,
-            mandi: mandi ?? 0,
-            ...(msp ? { msp } : {}),
-            district,
-          }),
-        }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`fair price HTTP ${r.status}`)))),
-        fetch(FORECAST_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ crop, market, weeks: 4 }),
-        }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`forecast HTTP ${r.status}`)))),
-      ]);
-      setFair(fairRes as FairResponse);
-      setForecast(forecastRes as ForecastResponse);
+      // Live mandi-derived outlook from the Express API.
+      const res = await httpAI.pricePrediction({ cropName: crop, market, quality: grade });
+      const data: any = res?.data;
+      if (!res?.success || !data || !data.predictedFairPrice) {
+        throw new Error(data?.basis || 'Price outlook unavailable');
+      }
+      const current = Number(data.currentPrice) || mandi || 0;
+      const predicted = Number(data.predictedFairPrice);
+      const bandLow = Number(data.minPrice) || Math.round(predicted * 0.95);
+      const bandHigh = Number(data.maxPrice) || Math.round(predicted * 1.05);
+      const label = current >= bandHigh ? 'ABOVE' : current <= bandLow ? 'BELOW' : 'FAIR';
+      setFair({
+        fair_price_qtl: predicted,
+        band_low: bandLow,
+        band_high: bandHigh,
+        parts: { mandi: current, msp: msp ?? null },
+        reasons: [{ factor: data.basis || 'Latest mandi observations', impact_pct: data.confidence ? Math.round(data.confidence * 100) : 0 }],
+        label,
+        data_source: 'LIVE_MANDI',
+        model_version: data.modelVersion,
+      });
+      const projected = (data.priceHistory || [])
+        .filter((p: any) => p.projected != null)
+        .map((p: any) => p.projected as number);
+      setForecast({
+        dates: (data.priceHistory || [])
+          .filter((p: any) => p.projected != null)
+          .map((p: any) => String(p.date)),
+        price_pred: projected,
+        price_low: projected.map((p: number) => Math.round(p * 0.95)),
+        price_high: projected.map((p: number) => Math.round(p * 1.05)),
+        data_source: 'LIVE_MANDI',
+      });
     } catch (err) {
-      setFair(null);
-      setForecast(null);
-      setError(err instanceof Error ? err.message : 'ML service unavailable');
+      // Fallback to the ML service so the card still works if Express is down.
+      try {
+        const [fairRes, forecastRes] = await Promise.all([
+          fetch(FAIR_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ crop, grade, mandi: mandi ?? 0, ...(msp ? { msp } : {}), district }),
+          }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`fair price HTTP ${r.status}`)))),
+          fetch(FORECAST_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ crop, market, weeks: 4, mandi: mandi ?? 0 }),
+          }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`forecast HTTP ${r.status}`)))),
+        ]);
+        setFair(fairRes as FairResponse);
+        setForecast(forecastRes as ForecastResponse);
+      } catch (fallbackErr) {
+        setFair(null);
+        setForecast(null);
+        setError(fallbackErr instanceof Error ? fallbackErr.message : 'Price service unavailable');
+      }
+      void err;
     } finally {
       setLoading(false);
     }
@@ -160,6 +193,7 @@ export const FairPriceCard: React.FC<FairPriceCardProps> = ({
   const high = fair?.band_high ?? 0;
   const verdict = fair ? asVerdict(fair.label ?? fair.verdict, priceMandi, low, high) : null;
   const simulated = fair?.data_source === 'SIMULATED' || forecast?.data_source === 'SIMULATED';
+  const ruleBased = fair?.data_source === 'RULE' || forecast?.data_source === 'RULE';
 
   return (
     <section className="rounded-xl border border-[#d0ddd2] bg-[#fafcfb] p-3" aria-label="Fair price and forecast">
@@ -174,14 +208,28 @@ export const FairPriceCard: React.FC<FairPriceCardProps> = ({
         </button>
       </div>
 
+      {fair?.data_source === 'LIVE_MANDI' && (
+        <span className="inline-flex items-center gap-1 mt-1 rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+          <TrendingUp className="w-3 h-3" /> Live mandi data
+        </span>
+      )}
       {simulated && (
         <span className="inline-flex items-center gap-1 mt-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
           <AlertTriangle className="w-3 h-3" /> SIMULATED data
         </span>
       )}
+      {ruleBased && !simulated && (
+        <span className="inline-flex items-center gap-1 mt-1 rounded-full border border-slate-300 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+          <AlertTriangle className="w-3 h-3" /> Rule-based estimate
+        </span>
+      )}
 
       {error && (
         <p className="text-xs text-red-600 mt-2" role="alert">Price service unavailable: {error}</p>
+      )}
+
+      {!error && forecast?.error && (
+        <p className="text-[11px] text-amber-700 mt-2">Forecast unavailable: {forecast.error}</p>
       )}
 
       {!error && fair && (

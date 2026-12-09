@@ -103,6 +103,14 @@ function addDays(iso: string, days: number) {
   return d.toISOString().slice(0, 10);
 }
 
+/** ISO timestamp (or date) → "03 Dec 2026", for tables that print it raw. */
+function shortDate(iso: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
 /* =============================== member farmers ============================ */
 
 export interface MemberFarmerRow {
@@ -182,6 +190,13 @@ export interface InventoryRow {
  * Stock held by the FPO itself (db.inventory) plus everything its member
  * farmers currently have listed. `reserved` is the quantity tied up in
  * in-flight orders, so the number moves the moment a buyer checks out.
+ *
+ * Reserved is ALLOCATED per crop, not copied to every row. Adding the crop's
+ * whole outstanding demand to each row of that crop multiplied it by the row
+ * count, which is how the dashboard ended up reporting more reserved stock
+ * (821.9 T) than total stock (41.4 T) existed. Demand is now spread across the
+ * crop's rows, each row capped by its own free quantity, so
+ * `sum(reserved) <= sum(totalStock)` always holds.
  */
 export function useFpoInventory(): InventoryRow[] {
   const { version } = useSystem();
@@ -191,23 +206,33 @@ export function useFpoInventory(): InventoryRow[] {
     const scopeOrders = fpoOrderScope(currentFpoId());
     const qualityByProduce = new Map(db.quality.map((q) => [q.produceId, q]));
 
-    // Reserved quantity per crop, from orders that have not completed yet.
-    const reservedByCrop = new Map<string, number>();
+    // Outstanding demand per crop (kg — same unit as inventory/produce rows).
+    const demandByCrop = new Map<string, number>();
     const inFlightByCrop = new Map<string, number>();
     scopeOrders.forEach((o) => {
       o.items.forEach((it) => {
         const crop = it.cropName ?? db.produce.find((p) => p.id === it.produceId)?.cropName ?? '';
         if (!crop) return;
+        const qty = it.quantity ?? 0;
         if (ACTIVE_STATUSES.has(o.status)) {
-          reservedByCrop.set(crop, (reservedByCrop.get(crop) ?? 0) + (it.quantity ?? 0));
+          demandByCrop.set(crop, (demandByCrop.get(crop) ?? 0) + qty);
         }
         if (o.status === 'SHIPPED') {
-          inFlightByCrop.set(crop, (inFlightByCrop.get(crop) ?? 0) + (it.quantity ?? 0));
+          inFlightByCrop.set(crop, (inFlightByCrop.get(crop) ?? 0) + qty);
         }
       });
     });
 
-    const rows: InventoryRow[] = [];
+    // Draft rows carry the ceiling reserved may reach (`capacity` = what is
+    // physically free on that row) and any reservation the backend already
+    // reported, which is kept as a floor.
+    interface Draft {
+      row: InventoryRow;
+      capacity: number;
+      backendReserved: number;
+      inFlight: boolean;
+    }
+    const drafts: Draft[] = [];
 
     // 1. Stock the FPO aggregated into its own warehouse.
     db.inventory
@@ -218,26 +243,30 @@ export function useFpoInventory(): InventoryRow[] {
         // real warehouse name is not overwritten by the fixture label.
         const store = STORAGE_BY_CATEGORY[crop?.category ?? ''] ?? { type: 'Ambient', location: 'Warehouse A' };
         const totalStock = i.available + i.reserved + i.sold + i.damaged;
-        const reserved = i.reserved + (reservedByCrop.get(i.cropName) ?? 0);
-        const available = Math.max(0, totalStock - reserved - i.damaged);
+        const capacity = Math.max(0, totalStock - i.damaged);
 
-        rows.push({
-          id: `${i.fpoId}-${i.cropId}`,
-          crop: i.cropName,
-          category: crop?.category,
-          variety: qualityByProduce.get(`${i.cropId}`)?.variety ?? i.cropName,
-          batchNo: `BATCH-${currentFpoId()}-${i.cropId}`,
-          totalStock,
-          available,
-          reserved,
-          // Stock value in rupees, straight from the backend.
-          value: i.value,
-          quality: db.produce.find((p) => p.cropName === i.cropName)?.qualityGrade ?? 'A',
-          storageLocation: i.storageLocation ?? store.location,
-          storageType: store.type,
-          intakeDate: db.produce.find((p) => p.cropName === i.cropName)?.harvestDate ?? '',
-          expiryDate: addDays(db.produce.find((p) => p.cropName === i.cropName)?.harvestDate ?? '', 90),
-          status: available <= 0 ? 'Reserved' : available < totalStock * 0.2 ? 'Low Stock' : 'In Stock',
+        drafts.push({
+          capacity,
+          backendReserved: i.reserved,
+          inFlight: false,
+          row: {
+            id: `${i.fpoId}-${i.cropId}`,
+            crop: i.cropName,
+            category: crop?.category,
+            variety: qualityByProduce.get(`${i.cropId}`)?.variety ?? i.cropName,
+            batchNo: `BATCH-${currentFpoId()}-${i.cropId}`,
+            totalStock,
+            available: capacity,
+            reserved: 0,
+            // Stock value in rupees, straight from the backend.
+            value: i.value,
+            quality: db.produce.find((p) => p.cropName === i.cropName)?.qualityGrade ?? 'A',
+            storageLocation: i.storageLocation ?? store.location,
+            storageType: store.type,
+            intakeDate: db.produce.find((p) => p.cropName === i.cropName)?.harvestDate ?? '',
+            expiryDate: addDays(db.produce.find((p) => p.cropName === i.cropName)?.harvestDate ?? '', 90),
+            status: 'In Stock',
+          },
         });
       });
 
@@ -247,31 +276,57 @@ export function useFpoInventory(): InventoryRow[] {
       .forEach((p) => {
         const crop = db.crops.find((c) => c.id === p.cropId);
         const store = STORAGE_BY_CATEGORY[crop?.category ?? ''] ?? { type: 'Ambient', location: 'Warehouse A' };
-        const reserved = reservedByCrop.get(p.cropName) ?? 0;
-        const available = Math.max(0, p.availableQuantity);
+        const capacity = Math.max(0, p.availableQuantity);
 
-        rows.push({
-          id: p.id,
-          crop: p.cropName,
-          variety: qualityByProduce.get(p.id)?.variety ?? p.cropName,
-          batchNo: `BATCH-${p.id}`,
-          totalStock: p.quantity,
-          available,
-          reserved,
-          quality: p.qualityGrade ?? 'B',
-          storageLocation: store.location,
-          storageType: store.type,
-          intakeDate: p.harvestDate,
-          expiryDate: addDays(p.harvestDate, 90),
-          status:
-            p.status === 'SOLD_OUT' || available <= 0 ? 'Reserved'
-              : (inFlightByCrop.get(p.cropName) ?? 0) > 0 ? 'In Transit'
-                : available < p.quantity * 0.25 ? 'Low Stock'
-                  : 'In Stock',
+        drafts.push({
+          capacity,
+          backendReserved: 0,
+          inFlight: (inFlightByCrop.get(p.cropName) ?? 0) > 0,
+          row: {
+            id: p.id,
+            crop: p.cropName,
+            variety: qualityByProduce.get(p.id)?.variety ?? p.cropName,
+            batchNo: `BATCH-${p.id}`,
+            totalStock: p.quantity,
+            available: capacity,
+            reserved: 0,
+            quality: p.qualityGrade ?? 'B',
+            storageLocation: store.location,
+            storageType: store.type,
+            intakeDate: p.harvestDate,
+            expiryDate: addDays(p.harvestDate, 90),
+            status: 'In Stock',
+          },
         });
       });
 
-    return rows;
+    // 3. Spread each crop's outstanding demand across its own rows.
+    const draftsByCrop = new Map<string, Draft[]>();
+    drafts.forEach((d) => {
+      const list = draftsByCrop.get(d.row.crop);
+      if (list) list.push(d);
+      else draftsByCrop.set(d.row.crop, [d]);
+    });
+
+    draftsByCrop.forEach((list, crop) => {
+      let remaining = demandByCrop.get(crop) ?? 0;
+      list.forEach((d) => {
+        const take = Math.min(remaining, Math.max(0, d.capacity - d.backendReserved));
+        const reserved = Math.min(d.capacity, d.backendReserved + take);
+        remaining -= take;
+
+        d.row.reserved = reserved;
+        d.row.available = Math.max(0, d.capacity - reserved);
+
+        // Status follows the numbers that are actually rendered.
+        if (d.row.available <= 0) d.row.status = 'Reserved';
+        else if (d.inFlight) d.row.status = 'In Transit';
+        else if (d.row.totalStock > 0 && d.row.available < d.row.totalStock * 0.2) d.row.status = 'Low Stock';
+        else d.row.status = 'In Stock';
+      });
+    });
+
+    return drafts.map((d) => d.row);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version]);
 }
@@ -314,6 +369,8 @@ export interface FpoPaymentRow {
   id: string;
   type: 'receivable' | 'received' | 'farmer_settlement' | 'platform_fee';
   orderId: string;
+  /** Human-readable order reference (KNX-…), shown instead of the cuid. */
+  orderNumber?: string;
   buyer?: string;
   farmer?: string;
   amount: number;
@@ -321,7 +378,7 @@ export interface FpoPaymentRow {
   date: string;
   description: string;
   deliveryStatus: 'PENDING' | 'SHIPPED' | 'DELIVERED' | 'CONFIRMED';
-  escrowStatus: 'NONE' | 'HELD' | 'RELEASED' | 'REFUNDED';
+  escrowStatus: 'NONE' | 'INITIATED' | 'HELD' | 'DELIVERY_VERIFIED' | 'RELEASED' | 'REFUNDED' | 'DISPUTED';
   blockchainHash: string;
 }
 
@@ -355,6 +412,7 @@ export function useFpoPayments(): FpoPaymentRow[] {
                 : 'PENDING';
 
         const settled = p.status === 'PAID';
+        const escrow = db.escrows.find((e) => e.orderId === p.orderId);
         const overdue =
           p.status === 'PENDING' &&
           deliveryStatus === 'DELIVERED' &&
@@ -364,28 +422,42 @@ export function useFpoPayments(): FpoPaymentRow[] {
           id: p.id,
           type: settled ? 'received' : 'receivable',
           orderId: p.orderId,
+          orderNumber: order?.orderNumber,
           buyer: resolveUserName(p.buyerId),
           amount: p.amount,
           status: settled ? 'Completed' : overdue ? 'Overdue' : deliveryStatus === 'PENDING' ? 'Pending' : 'Processing',
-          date: p.paidAt ?? p.createdAt ?? '',
+          // The table prints this directly, so hand it a readable date instead
+          // of the raw ISO timestamp.
+          date: shortDate(p.paidAt ?? p.createdAt ?? ''),
           description: `${settled ? 'Payment received' : 'Payment due'} for ${crop} order ${p.orderId}`,
           deliveryStatus,
-          escrowStatus: settled ? 'RELEASED' : p.status === 'REFUNDED' ? 'REFUNDED' : p.method === 'Escrow' ? 'HELD' : 'NONE',
+          // Prefer the actual escrow row. Deriving this from the payment alone
+          // showed "HELD" even after delivery was verified, which left the
+          // Release action permanently unavailable.
+          escrowStatus: escrow?.status
+            ?? (settled ? 'RELEASED' : p.status === 'REFUNDED' ? 'REFUNDED' : p.method === 'Escrow' ? 'HELD' : 'NONE'),
           blockchainHash: chain?.hash ?? '',
         });
 
         // Settled orders also generate the FPO -> farmer settlement and the
         // platform commission, so the ledger balances on both sides.
         if (settled) {
-          const farmerName = order?.sellerType === 'FARMER' ? resolveUserName(order.sellerId) : 'Member farmers';
+          // Resolve the seller to a human name — the ledger used to print the
+          // raw profile id in the Party column.
+          const farmerName = order?.sellerType === 'FARMER'
+            ? resolveUserName(order.sellerId)
+            : order?.sellerType === 'FPO'
+              ? 'Member farmers'
+              : 'Member farmers';
           rows.push({
             id: `${p.id}-ST`,
             type: 'farmer_settlement',
             orderId: p.orderId,
+            orderNumber: order?.orderNumber,
             farmer: farmerName,
             amount: Math.round(p.amount * 0.92),
             status: 'Completed',
-            date: p.paidAt ?? p.createdAt ?? '',
+            date: shortDate(p.paidAt ?? p.createdAt ?? ''),
             description: `Settlement to ${farmerName} for ${crop} supply`,
             deliveryStatus,
             escrowStatus: 'RELEASED',
@@ -395,9 +467,10 @@ export function useFpoPayments(): FpoPaymentRow[] {
             id: `${p.id}-FEE`,
             type: 'platform_fee',
             orderId: p.orderId,
+            orderNumber: order?.orderNumber,
             amount: Math.round(p.amount * 0.02),
             status: 'Completed',
-            date: p.paidAt ?? p.createdAt ?? '',
+            date: shortDate(p.paidAt ?? p.createdAt ?? ''),
             description: `Platform fee (2%) on ${crop} order ${p.orderId}`,
             deliveryStatus,
             escrowStatus: 'RELEASED',
@@ -504,8 +577,18 @@ export function useFpoRevenueTrend(): { month: string; revenue: number; expenses
 
 /* ============================ requirements (RFQ) =========================== */
 
+/** Listings quote some crops in quintals and others in kilograms. */
+function listingKgFactor(unit: string | null | undefined): number {
+  const u = String(unit ?? 'kg').toLowerCase();
+  if (u.includes('qtl') || u.includes('quintal')) return 100;
+  if (u.includes('ton') || u.includes('tonne')) return 1000;
+  return 1;
+}
+
 export interface RequirementRow {
   id: string;
+  /** Backend cuid needed for quote submissions. */
+  backendId?: string;
   buyerId: string;
   buyer: string;
   buyerLocation: string;
@@ -521,8 +604,10 @@ export interface RequirementRow {
   sameRegion: boolean;
   region: string;
   matchScore: number;
-  /** Quantity of this crop the FPO (or its members) can currently supply. */
+  /** Quantity of this crop the FPO (or its members) can currently supply, in kg. */
   canSupply: number;
+  /** Lowest asking rate available from FPO/member stock, in ₹/kg. */
+  pricePerKg: number;
   status: 'Open' | 'Quoted' | 'Closed';
   postedDate: string;
   description: string;
@@ -551,14 +636,18 @@ export function useFpoRequirements(): RequirementRow[] {
       });
     db.produce
       .filter((p) => p.status === 'ACTIVE' && (isOwnFpoListing(p.fpoId) || (!!p.farmerId && members.has(p.farmerId))))
-      .forEach((p) => supply.set(p.cropName, (supply.get(p.cropName) ?? 0) + p.availableQuantity));
+      .forEach((p) => {
+        const factor = listingKgFactor(p.unit);
+        supply.set(p.cropName, (supply.get(p.cropName) ?? 0) + p.availableQuantity * factor);
+      });
 
     const bestPrice = new Map<string, number>();
     db.produce
       .filter((p) => p.status === 'ACTIVE' && (isOwnFpoListing(p.fpoId) || (!!p.farmerId && members.has(p.farmerId))))
       .forEach((p) => {
+        const ratePerKg = p.expectedPrice / listingKgFactor(p.unit);
         const cur = bestPrice.get(p.cropName);
-        if (cur === undefined || p.expectedPrice < cur) bestPrice.set(p.cropName, p.expectedPrice);
+        if (cur === undefined || ratePerKg < cur) bestPrice.set(p.cropName, ratePerKg);
       });
 
     return db.requirements
@@ -580,6 +669,7 @@ export function useFpoRequirements(): RequirementRow[] {
 
         return {
           id: r.id,
+          backendId: r.backendId,
           buyerId: r.buyerId,
           buyer: r.buyerName,
           buyerLocation: r.buyerLocation,
@@ -595,6 +685,7 @@ export function useFpoRequirements(): RequirementRow[] {
           region: fpo?.state ?? '',
           matchScore,
           canSupply,
+          pricePerKg: price ?? 0,
           status: r.status,
           postedDate: r.postedDate,
           description: r.description ?? '',
@@ -634,9 +725,9 @@ export function useFpoProfile(): FpoProfileRow {
     return {
       id: currentFpoId(),
       name: fpo?.name ?? 'Producer Company',
-      location: fpo ? `${fpo.location}, ${fpo.state}` : '—',
-      district: fpo?.location ?? '—',
-      state: fpo?.state ?? '—',
+      location: [fpo?.location, fpo?.state].filter(Boolean).join(', ') || '—',
+      district: fpo?.location || '—',
+      state: fpo?.state || '—',
       memberCount,
       established: '2021',
       registrationNo: `FPO-${(fpo?.state ?? 'MH').slice(0, 2).toUpperCase()}-2021-${currentFpoId()}`,
@@ -681,21 +772,30 @@ export function useFpoAggregation(): AggregationRow {
     db.inventory
       .filter((i) => isOwnFpoListing(i.fpoId))
       .forEach((i) => {
-        const crop = i.cropName || db.crops.find((c) => c.id === i.cropId)?.name || 'Other';
+        const crop = i.cropName || db.crops.find((c) => c.id === i.cropId)?.name || '';
+        // Skip unnamed rows instead of folding them into an "Other" bucket that
+        // shows up in the breakdown as a mystery slice.
+        if (!crop) return;
         byCrop.set(crop, (byCrop.get(crop) ?? 0) + i.available + i.sold + i.reserved);
       });
 
     db.produce
       .filter((p) => isOwnFpoListing(p.fpoId) || (!!p.farmerId && members.has(p.farmerId)))
-      .forEach((p) => byCrop.set(p.cropName, (byCrop.get(p.cropName) ?? 0) + p.quantity));
+      .forEach((p) => {
+        if (!p.cropName) return;
+        byCrop.set(p.cropName, (byCrop.get(p.cropName) ?? 0) + p.quantity);
+      });
 
     // Explicit aggregation batches always win over the derived totals.
     db.aggregationBatches
-      .filter((b) => b.fpoId === currentFpoId())
+      .filter((b) => b.fpoId === currentFpoId() && b.cropName)
       .forEach((b) => byCrop.set(b.cropName, (byCrop.get(b.cropName) ?? 0) + b.totalQuantity));
 
     const cropBreakdown = [...byCrop.entries()]
       .map(([crop, kg]) => ({ crop, kg }))
+      // Zero-quantity rows (placeholder listings named "Unknown") add nothing
+      // to the breakdown and only clutter the legend.
+      .filter((c) => c.kg > 0)
       .sort((a, b) => b.kg - a.kg)
       .map((c, i) => ({
         crop: c.crop,

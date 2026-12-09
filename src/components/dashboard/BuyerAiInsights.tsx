@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { toast } from './ui';
 import {
   Brain, TrendingUp, TrendingDown, AlertTriangle, Clock, Target,
@@ -23,6 +24,19 @@ const INSIGHT_ICONS: Record<string, React.ReactNode> = {
   TIMING: <Clock className="w-4 h-4" />,
 };
 
+/**
+ * Where "Take Action" lands for each insight type. The button used to fire a
+ * toast and close; it now opens the screen where the advice can be acted on.
+ */
+const INSIGHT_TARGET: Record<string, string> = {
+  DEMAND_FORECAST: '/buyer/marketplace',
+  PRICE_PREDICTION: '/buyer/marketplace',
+  SUPPLIER_REC: '/buyer/suppliers',
+  OPPORTUNITY: '/buyer/requirements',
+  ALERT: '/buyer/orders',
+  TIMING: '/buyer/requirements',
+};
+
 const INSIGHT_COLORS: Record<string, { bg: string; border: string; iconBg: string; iconText: string }> = {
   DEMAND_FORECAST: { bg: 'bg-blue-50', border: 'border-blue-200', iconBg: 'bg-blue-100', iconText: 'text-blue-600' },
   PRICE_PREDICTION: { bg: 'bg-emerald-50', border: 'border-emerald-200', iconBg: 'bg-emerald-100', iconText: 'text-emerald-600' },
@@ -41,6 +55,7 @@ const SERIES_COLORS = ['#3F6B3F', '#f97316', '#f59e0b', '#8b5cf6'];
 const BuyerAiInsights: React.FC = () => {
   const { version } = useSystem();
   const [selectedInsight, setSelectedInsight] = useState<AIInsight | null>(null);
+  const navigate = useNavigate();
 
   // Stored recommendations carry no confidence/impact from the backend, so
   // do not invent one from the row index. Map their real type and show no
@@ -129,13 +144,17 @@ const BuyerAiInsights: React.FC = () => {
         // per crop, and their dates are all "today", so index is the x-axis.
         const histories = prices.map((p, i) => ({
           key: crops[i].toLowerCase(),
-          points: (((p?.data ?? p)?.priceHistory ?? []) as { date: string; price: number }[]),
+          points: (((p?.data ?? p)?.priceHistory ?? []) as { date: string; price: number | null; projected?: number | null }[]),
         }));
         const len = Math.max(0, ...histories.map((h) => h.points.length));
         const rows: Record<string, any>[] = [];
         for (let i = 0; i < len; i += 1) {
           const row: Record<string, any> = { day: histories[0]?.points[i]?.date ?? `T${i + 1}` };
-          histories.forEach((h) => { if (h.points[i]) row[h.key] = h.points[i].price; });
+          histories.forEach((h) => {
+            const point = h.points[i];
+            const value = point ? point.price ?? point.projected ?? null : null;
+            if (value != null) row[h.key] = value;
+          });
           rows.push(row);
         }
         setPriceSeries(rows);
@@ -435,7 +454,7 @@ const BuyerAiInsights: React.FC = () => {
               </div>
 
               {selectedInsight.actionable && (
-                <button onClick={() => { toast.success(`Taking action on: ${selectedInsight.title}`); setSelectedInsight(null); }}
+                <button onClick={() => { const target = INSIGHT_TARGET[selectedInsight.type] ?? '/buyer/ai-insights'; setSelectedInsight(null); navigate(target); }}
                   className="w-full h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] flex items-center justify-center gap-2">
                   <Zap className="w-4 h-4" /> Take Action
                 </button>

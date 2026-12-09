@@ -28,6 +28,22 @@ function generateCertificateId(): string {
   return `CERT-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 }
 
+/**
+ * Scan rows can carry multi-megabyte base64 images. Returning those inline in
+ * every list response made /api/quality/scans ~3 MB and stalled dashboards that
+ * sync quality data on load. Lists now point at a small image route instead;
+ * the bytes are streamed only when a detail view actually renders the image.
+ */
+export function publicScan<T extends { id: string; imageUrl?: string | null; annotatedImage?: string | null }>(scan: T) {
+  const imageUrl = typeof scan.imageUrl === 'string' && scan.imageUrl.startsWith('data:')
+    ? `/api/quality/scans/${scan.id}/image`
+    : scan.imageUrl;
+  const annotatedImage = typeof scan.annotatedImage === 'string' && scan.annotatedImage.startsWith('data:')
+    ? `/api/quality/scans/${scan.id}/image?variant=annotated`
+    : scan.annotatedImage;
+  return { ...scan, imageUrl, annotatedImage };
+}
+
 async function resolveCropId(cropName: string): Promise<string> {
   const name = cropName.trim();
   const existing = await prisma.crop.findFirst({ where: { name }, select: { id: true } });
@@ -286,9 +302,47 @@ router.get(
       const legacy = s.cropId?.startsWith('crop-')
         ? s.cropId.slice(5).replace(/^./, (c) => c.toUpperCase())
         : null;
-      return { ...s, cropName: known ?? legacy ?? 'Unknown crop' };
+      return { ...publicScan(s), cropName: known ?? legacy ?? 'Unknown crop' };
     });
     res.json(ok(labeled));
+  })
+);
+
+router.get(
+  '/scans/:scanId/image',
+  asyncHandler(async (req, res) => {
+    const scan = await prisma.qualityScan.findUnique({
+      where: { id: req.params.scanId },
+      select: { imageUrl: true, annotatedImage: true },
+    });
+    if (!scan) return res.status(404).json(fail('Scan not found', 'NOT_FOUND'));
+
+    const raw = req.query.variant === 'annotated'
+      ? (scan.annotatedImage || scan.imageUrl)
+      : scan.imageUrl;
+    if (!raw) return res.status(404).json(fail('Scan has no image', 'NOT_FOUND'));
+
+    if (raw.startsWith('data:')) {
+      const match = raw.match(/^data:([^;,]+);base64,(.*)$/s);
+      if (!match) return res.status(415).json(fail('Unsupported image encoding', 'UNSUPPORTED'));
+      const bytes = Buffer.from(match[2], 'base64');
+      // The stored data URL is sometimes mislabelled (WebP bytes tagged
+      // image/jpeg). Sniff the magic number so browsers decode reliably.
+      const magic = bytes.subarray(0, 12).toString('hex');
+      const type = magic.startsWith('89504e47')
+        ? 'image/png'
+        : magic.startsWith('ffd8ff')
+          ? 'image/jpeg'
+          : magic.startsWith('52494646') && magic.slice(16, 24) === '57454250'
+            ? 'image/webp'
+            : match[1];
+      res.setHeader('Content-Type', type);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.send(bytes);
+    }
+
+    // Remote seed images (Unsplash, etc.) are already browser-fetchable.
+    return res.redirect(raw);
   })
 );
 

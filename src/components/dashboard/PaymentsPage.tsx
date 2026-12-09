@@ -908,9 +908,8 @@ export const PaymentsPage: React.FC = () => {
               </motion.div>
               <motion.div
                 className="p-5 space-y-4"
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.15, staggerChildren: 0.06 }}
+                initial="hidden"
+                animate="show"
                 variants={container}
               >
                 <motion.div className="flex items-center justify-between" variants={item}>

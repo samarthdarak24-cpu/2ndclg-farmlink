@@ -40,6 +40,8 @@ export const FarmerLogisticsPage: React.FC = () => {
   const [optimizationOpen, setOptimizationOpen] = useState(false);
   const [optimization, setOptimization] = useState<RouteOptimization | null>(null);
   const [optimizing, setOptimizing] = useState(false);
+  const [savingOptimization, setSavingOptimization] = useState(false);
+  const [optimizationError, setOptimizationError] = useState<string | null>(null);
   const [historyFilter, setHistoryFilter] = useState<'all' | 'delivered' | 'delayed'>('all');
   const [loadError, setLoadError] = useState<string | null>(null);
   const [advancing, setAdvancing] = useState(false);
@@ -54,6 +56,11 @@ export const FarmerLogisticsPage: React.FC = () => {
   const allHistoryIds = useMemo(() => deliveryHistory.map(h => h.orderId), [deliveryHistory]);
   const selection = useSelection({ ids: historyIds, allIds: allHistoryIds });
   const [bulkNotice, setBulkNotice] = useState('');
+  const hasRouteSavings = !!optimization && (
+    optimization.savings.distance > 0 ||
+    optimization.savings.time > 0 ||
+    optimization.savings.cost > 0
+  );
 
   const bulkExportHistory = () => {
     const rows = deliveryHistory.filter(h => selection.selectedSet.has(h.orderId));
@@ -135,19 +142,55 @@ export const FarmerLogisticsPage: React.FC = () => {
     setOptimizationOpen(true);
     setOptimizing(true);
     setOptimization(null);
+    setOptimizationError(null);
     
     try {
       const res = await optimizeRoute(shipment.id);
       if (res.success && res.data) {
         setOptimization(res.data);
-        toast.success('Route optimized successfully');
+        const s = res.data.savings;
+        toast.success(
+          s.distance > 0 || s.time > 0 || s.cost > 0
+            ? `Route optimized — ${s.distance} km shorter`
+            : 'Route analyzed — already on the shortest pickup → delivery sequence',
+        );
       } else {
-        toast.error('Failed to optimize route');
+        setOptimizationError(res.message || 'Failed to optimize route');
+        toast.error(res.message || 'Failed to optimize route');
       }
     } catch (error) {
+      setOptimizationError('Error optimizing route');
       toast.error('Error optimizing route');
     } finally {
       setOptimizing(false);
+    }
+  };
+
+  /** Re-run the solver and persist the plan on the shipment (the modal CTA). */
+  const handleSaveOptimizedRoute = async () => {
+    if (!selectedShipment || savingOptimization) return;
+    setSavingOptimization(true);
+    try {
+      const res = await optimizeRoute(selectedShipment.id);
+      if (!res.success || !res.data) {
+        toast.error(res.message || 'Could not apply the optimized route');
+        return;
+      }
+      setOptimization(res.data);
+      // The re-plan is persisted server-side; pull the fresh row so the ETA and
+      // distance cards outside the modal stay in sync.
+      const fresh = await getShipmentDetails(selectedShipment.id);
+      if (fresh.success && fresh.data) setSelectedShipment(fresh.data);
+      const s = res.data.savings;
+      toast.success(
+        s.distance > 0 || s.time > 0 || s.cost > 0
+          ? `Route saved — ${s.distance} km, ${s.time} min and ₹${s.cost} saved`
+          : 'Plan saved — this shipment is already on the shortest legal sequence',
+      );
+    } catch {
+      toast.error('Could not apply the optimized route');
+    } finally {
+      setSavingOptimization(false);
     }
   };
 
@@ -720,7 +763,7 @@ export const FarmerLogisticsPage: React.FC = () => {
           open={optimizationOpen}
           onClose={() => setOptimizationOpen(false)}
           title="AI Route Optimization"
-          subtitle={`Order ${selectedShipment.orderId}`}
+          subtitle={`Order ${selectedShipment.orderNumber || selectedShipment.orderId} · ${selectedShipment.shipmentCode}`}
           widthClass="max-w-2xl"
         >
           <div className="space-y-6">
@@ -733,6 +776,18 @@ export const FarmerLogisticsPage: React.FC = () => {
                 <p className="text-xs text-foreground-secondary max-w-sm mx-auto">
                   Processing traffic data, distance constraints and delivery windows
                 </p>
+              </div>
+            ) : optimizationError ? (
+              <div className="py-10 text-center">
+                <AlertCircle className="w-10 h-10 text-red-500 mx-auto mb-3" />
+                <p className="text-sm font-medium text-foreground mb-1">Could not optimize this route</p>
+                <p className="text-xs text-foreground-secondary mb-4">{optimizationError}</p>
+                <button
+                  onClick={() => selectedShipment && handleOptimizeRoute(selectedShipment)}
+                  className="px-4 py-2 text-sm font-medium text-white bg-brand-deep hover:bg-brand-deep/90 rounded-xl transition-colors"
+                >
+                  Try again
+                </button>
               </div>
             ) : optimization ? (
               <>
@@ -760,21 +815,27 @@ export const FarmerLogisticsPage: React.FC = () => {
                     <div className="flex items-center justify-between mb-3">
                       <p className="text-xs font-medium text-brand-deep">AI Optimized Route</p>
                       <span className="px-2 py-0.5 bg-brand-fresh text-white text-xs font-medium rounded-full">
-                        Recommended
+                        {hasRouteSavings ? 'Recommended' : 'Already optimal'}
                       </span>
                     </div>
                     <div className="space-y-2">
                       <div>
                         <p className="text-2xl font-bold text-foreground">{optimization.optimizedRoute.distance} km</p>
-                        <p className="text-xs text-green-600 font-medium">-{optimization.savings.distance} km</p>
+                        <p className={`text-xs font-medium ${optimization.savings.distance > 0 ? 'text-green-600' : 'text-foreground-secondary'}`}>
+                          {optimization.savings.distance > 0 ? `-${optimization.savings.distance} km` : 'No shorter route'}
+                        </p>
                       </div>
                       <div>
                         <p className="text-lg font-bold text-foreground">{Math.floor(optimization.optimizedRoute.time / 60)}h {optimization.optimizedRoute.time % 60}m</p>
-                        <p className="text-xs text-green-600 font-medium">-{optimization.savings.time} min</p>
+                        <p className={`text-xs font-medium ${optimization.savings.time > 0 ? 'text-green-600' : 'text-foreground-secondary'}`}>
+                          {optimization.savings.time > 0 ? `-${optimization.savings.time} min` : 'No faster route'}
+                        </p>
                       </div>
                       <div>
-                        <p className="text-lg font-bold text-foreground">₹{optimization.optimizedRoute.cost.toLocaleString()}</p>
-                        <p className="text-xs text-green-600 font-medium">Save ₹{optimization.savings.cost}</p>
+                        <p className="text-lg font-bold text-foreground">₹{optimization.optimizedRoute.cost.toLocaleString('en-IN')}</p>
+                        <p className={`text-xs font-medium ${optimization.savings.cost > 0 ? 'text-green-600' : 'text-foreground-secondary'}`}>
+                          {optimization.savings.cost > 0 ? `Save ₹${optimization.savings.cost.toLocaleString('en-IN')}` : 'No cost change'}
+                        </p>
                       </div>
                     </div>
                   </div>
@@ -788,20 +849,28 @@ export const FarmerLogisticsPage: React.FC = () => {
                     </div>
                     <div className="flex-1">
                       <p className="text-sm font-bold text-green-900 mb-1">Potential Savings</p>
-                      <div className="grid grid-cols-3 gap-4 text-xs">
-                        <div>
-                          <p className="text-green-700 font-medium">{optimization.savings.distance} km</p>
-                          <p className="text-green-600">Shorter distance</p>
+                      {hasRouteSavings ? (
+                        <div className="grid grid-cols-3 gap-4 text-xs">
+                          <div>
+                            <p className="text-green-700 font-medium">{optimization.savings.distance} km</p>
+                            <p className="text-green-600">Shorter distance</p>
+                          </div>
+                          <div>
+                            <p className="text-green-700 font-medium">{optimization.savings.time} min</p>
+                            <p className="text-green-600">Faster delivery</p>
+                          </div>
+                          <div>
+                            <p className="text-green-700 font-medium">₹{optimization.savings.cost.toLocaleString('en-IN')}</p>
+                            <p className="text-green-600">{optimization.savings.percentage}% cost reduction</p>
+                          </div>
                         </div>
-                        <div>
-                          <p className="text-green-700 font-medium">{optimization.savings.time} min</p>
-                          <p className="text-green-600">Faster delivery</p>
-                        </div>
-                        <div>
-                          <p className="text-green-700 font-medium">₹{optimization.savings.cost}</p>
-                          <p className="text-green-600">{optimization.savings.percentage}% cost reduction</p>
-                        </div>
-                      </div>
+                      ) : (
+                        <p className="text-xs text-green-700 leading-relaxed">
+                          This order is a single pickup → delivery leg, so there is no alternative stop
+                          order to save distance on. The solver confirmed the current sequence is already
+                          the shortest legal route. Savings appear when one vehicle carries multiple stops.
+                        </p>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -821,22 +890,11 @@ export const FarmerLogisticsPage: React.FC = () => {
                     Close
                   </button>
                   <button
-                    onClick={async () => {
-                      if (!selectedShipment) return;
-                      const res = await optimizeRoute(selectedShipment.id);
-                      if (res.success) {
-                        setOptimization(res.data!);
-                        // The re-plan is persisted server-side; pull the fresh row.
-                        const fresh = await getShipmentDetails(selectedShipment.id);
-                        if (fresh.success && fresh.data) setSelectedShipment(fresh.data);
-                        toast.success('Optimized route persisted to this shipment');
-                      } else {
-                        toast.error(res.message || 'Could not apply the optimized route');
-                      }
-                    }}
-                    className="flex-1 px-4 py-2.5 text-sm font-medium text-white bg-brand-deep hover:bg-brand-deep/90 rounded-xl transition-colors"
+                    onClick={handleSaveOptimizedRoute}
+                    disabled={savingOptimization}
+                    className="flex-1 px-4 py-2.5 text-sm font-medium text-white bg-brand-deep hover:bg-brand-deep/90 disabled:opacity-60 rounded-xl transition-colors"
                   >
-                    Re-run &amp; save route
+                    {savingOptimization ? 'Saving…' : 'Re-run & save route'}
                   </button>
                 </div>
               </>

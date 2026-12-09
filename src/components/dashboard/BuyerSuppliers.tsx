@@ -10,13 +10,35 @@ import {
 } from 'recharts';
 import { useBuyerSuppliers, type SupplierProfile } from './buyerLive';
 import { httpRequirements } from '../../system/http';
+import { downloadCsv } from '../../system/csv';
 import {
   CheckAllBar, CheckAllCheckbox, CheckAllStatus, Checkbox, useSelection,
 } from '../selection';
 
+/** Favourites survive a reload, unlike the in-memory Set this used to be. */
+const FAVOURITES_KEY = 'kisannexus_buyer_supplier_favourites';
+
+function readFavourites(): Set<string> {
+  try {
+    const raw = localStorage.getItem(FAVOURITES_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(arr) ? arr.map(String) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function persistFavorites(next: Set<string>): void {
+  try {
+    localStorage.setItem(FAVOURITES_KEY, JSON.stringify([...next]));
+  } catch {
+    // Storage full or blocked — the in-memory flag still works this session.
+  }
+}
+
 const BuyerSuppliers: React.FC = () => {
   const { suppliers: baseSuppliers, performance } = useBuyerSuppliers();
-  const [favorites, setFavorites] = useState<Set<string>>(new Set());
+  const [favorites, setFavorites] = useState<Set<string>>(() => readFavourites());
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSupplier, setSelectedSupplier] = useState<SupplierProfile | null>(null);
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
@@ -146,6 +168,7 @@ const BuyerSuppliers: React.FC = () => {
     setFavorites(prev => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id); else next.add(id);
+      persistFavorites(next);
       return next;
     });
   };
@@ -231,14 +254,51 @@ const BuyerSuppliers: React.FC = () => {
         actions={
           <>
             <button
-              onClick={() => { toast.success(`Messaging ${summary.count} supplier(s)`); clearSelection(); }}
+              onClick={() => {
+                const picked = filteredSuppliers.filter((s) => selectedSet.has(s.id));
+                if (!picked.length) {
+                  toast.error('Select at least one supplier.');
+                  return;
+                }
+                // Contact details in a file the buyer can act on from a phone.
+                const saved = downloadCsv(
+                  picked,
+                  [
+                    { header: 'Supplier', value: (s) => s.name },
+                    { header: 'Contact person', value: (s) => s.contactPerson },
+                    { header: 'Location', value: (s) => s.location },
+                    { header: 'Phone', value: (s) => s.phone },
+                    { header: 'Crops', value: (s) => s.crops.join('; ') },
+                    { header: 'Quality %', value: (s) => s.qualityScore },
+                    { header: 'Reliability %', value: (s) => s.reliabilityScore },
+                  ],
+                  'buyer-supplier-contacts.csv',
+                );
+                toast.success(`Exported ${saved} contact${saved === 1 ? '' : 's'}.`);
+                clearSelection();
+              }}
               className="h-8 rounded-lg border border-border bg-white px-3 text-xs font-medium text-foreground hover:border-brand-primary"
               data-testid="suppliers-bulk-message"
             >
-              <span className="inline-flex items-center gap-1"><MessageSquare className="w-3 h-3" /> Message</span>
+              <span className="inline-flex items-center gap-1"><MessageSquare className="w-3 h-3" /> Export contacts</span>
             </button>
             <button
-              onClick={() => { toast.success(`Added ${summary.count} supplier(s) to favourites`); clearSelection(); }}
+              onClick={() => {
+                const picked = filteredSuppliers.filter((s) => selectedSet.has(s.id));
+                if (!picked.length) {
+                  toast.error('Select at least one supplier.');
+                  return;
+                }
+                // Favourites are persisted, so the flag survives a reload.
+                setFavorites((prev) => {
+                  const next = new Set(prev);
+                  picked.forEach((s) => next.add(s.id));
+                  persistFavorites(next);
+                  return next;
+                });
+                toast.success(`Added ${picked.length} supplier(s) to favourites.`);
+                clearSelection();
+              }}
               className="h-8 rounded-lg bg-brand-deep px-3 text-xs font-medium text-white hover:bg-brand-primary"
               data-testid="suppliers-bulk-favorite"
             >
@@ -320,9 +380,13 @@ const BuyerSuppliers: React.FC = () => {
               <button onClick={() => setSelectedSupplier(supplier)} className="flex-1 h-8 rounded-lg bg-[#3F6B3F] text-white text-xs font-medium hover:bg-[#2d5a3d] flex items-center justify-center gap-1">
                 <Eye className="w-3 h-3" /> View
               </button>
-              <button onClick={() => toast.success(`Contacting ${supplier.name}...`)} className="h-8 px-3 rounded-lg border border-[rgba(30,50,30,0.12)] flex items-center justify-center hover:border-[#3F6B3F]">
+              <a
+                href={supplier.phone ? `tel:${supplier.phone}` : undefined}
+                aria-label={`Call ${supplier.name}`}
+                className={`h-8 px-3 rounded-lg border border-[rgba(30,50,30,0.12)] flex items-center justify-center hover:border-[#3F6B3F] ${supplier.phone ? '' : 'opacity-40 pointer-events-none'}`}
+              >
                 <MessageSquare className="w-3.5 h-3.5 text-[#687268]" />
-              </button>
+              </a>
             </div>
           </div>
           );
@@ -440,9 +504,12 @@ const BuyerSuppliers: React.FC = () => {
               </div>
 
               <div className="flex gap-2">
-                <button onClick={() => { toast.success(`Contacting ${selectedSupplier.name}...`); setSelectedSupplier(null); }} className="flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center justify-center gap-2">
+                <a
+                  href={selectedSupplier.phone ? `tel:${selectedSupplier.phone}` : undefined}
+                  className={`flex-1 h-10 rounded-xl border border-[rgba(30,50,30,0.12)] text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center justify-center gap-2 ${selectedSupplier.phone ? '' : 'opacity-40 pointer-events-none'}`}
+                >
                   <Phone className="w-4 h-4" /> Contact
-                </button>
+                </a>
                 <button onClick={() => openRfq(selectedSupplier)} className="flex-1 h-10 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] flex items-center justify-center gap-2">
                   Create RFQ
                 </button>

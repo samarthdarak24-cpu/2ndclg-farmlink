@@ -18,8 +18,11 @@ export default defineConfig(({ mode }) => {
     env.VITE_API_ORIGIN ||
     'http://localhost:3001'
 
-  // The ML service is only reachable through nginx in the Docker stack.
-  // Vite forwards /ml/* to that gateway during local development.
+  // The browser uses nginx-style /ml/* URLs: nginx strips the /ml/ prefix
+  // before proxying to FastAPI. Vite must apply the same rewrite locally,
+  // otherwise requests arrive with a doubled prefix and return HTTP 404.
+  // Locally uvicorn serves the ML app directly on :8080 (in Docker, :8080 is
+  // nginx and the ML app is internal on :8001).
   const mlTarget =
     process.env.ML_PROXY_TARGET ||
     env.ML_PROXY_TARGET ||
@@ -47,6 +50,10 @@ export default defineConfig(({ mode }) => {
           target: mlTarget,
           changeOrigin: true,
           secure: false,
+          // Mirror nginx `location /ml/ { proxy_pass http://ml-service:8001/; }`.
+          // /ml/price/fair  -> /price/fair
+          // /ml/ml/forecast -> /ml/forecast
+          rewrite: (path) => path.replace(/^\/ml\/?/, '/'),
         },
       },
     },

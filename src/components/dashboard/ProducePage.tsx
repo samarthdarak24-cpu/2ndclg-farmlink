@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search, Filter, Plus, Package, TrendingUp, Sprout, Eye, Edit3, Trash2,
@@ -67,7 +67,43 @@ const SkeletonCard: React.FC = () => (
   </div>
 );
 
-/** Map a store ProduceListing to the Produce view-model shape this page expects. */
+/**
+ * Crop lifecycle inside the farmer's own inventory.
+ *
+ * The backend stores the marketplace listing state (DRAFT/ACTIVE/SOLD_OUT/…),
+ * not the crop lifecycle. Mapping every ACTIVE row to "Listed" left the
+ * Growing / Ready / Harvested / Partial / Sold tabs empty even when the farmer
+ * had drafts, partly sold stock and sold-out rows. Derive the lifecycle from
+ * real quantities and the harvest date instead.
+ */
+function produceStatusFrom(l: {
+  status?: string | null;
+  quantity?: number | null;
+  availableQuantity?: number | null;
+  harvestDate?: string | null;
+}): ProduceStatus {
+  const status = String(l.status ?? '').toUpperCase();
+  const quantity = Number(l.quantity ?? 0);
+  const available = Number(l.availableQuantity ?? quantity);
+
+  if (status === 'SOLD_OUT' || available <= 0) return 'SOLD';
+  if (quantity > 0 && available < quantity) return 'PARTIALLY_SOLD';
+
+  if (status === 'DRAFT') {
+    const harvest = l.harvestDate ? new Date(l.harvestDate).getTime() : NaN;
+    if (!Number.isFinite(harvest)) return 'GROWING';
+    const days = Math.ceil((harvest - Date.now()) / 864e5);
+    if (days > 7) return 'GROWING';
+    if (days >= 0) return 'READY_TO_HARVEST';
+    return 'HARVESTED';
+  }
+
+  if (status === 'EXPIRED' || status === 'CANCELLED') return 'HARVESTED';
+  if (status === 'RESERVED') return 'PARTIALLY_SOLD';
+  return 'LISTED';
+}
+
+/** Map a store/API ProduceListing to the Produce view-model this page expects. */
 function listingToProduce(l: ProduceListing): Produce {
   const statusMap: Record<string, ProduceStatus> = {
     ACTIVE: 'LISTED',
@@ -91,15 +127,15 @@ function listingToProduce(l: ProduceListing): Produce {
     crop: l.cropName,
     variety: l.variety || 'Standard',
     farm: l.location,
-    quantity: l.quantity,
-    availableQuantity: l.availableQuantity,
-    listedQuantity: l.quantity - l.availableQuantity,
-    soldQuantity: l.quantity - l.availableQuantity,
-    status: statusMap[l.status] || 'HARVESTED',
+    quantity: Number(l.quantity ?? 0),
+    availableQuantity: Number(l.availableQuantity ?? l.quantity ?? 0),
+    listedQuantity: Math.max(0, Number(l.quantity ?? 0) - Number(l.availableQuantity ?? l.quantity ?? 0)),
+    soldQuantity: Math.max(0, Number(l.quantity ?? 0) - Number(l.availableQuantity ?? l.quantity ?? 0)),
+    status: produceStatusFrom(l) || statusMap[l.status] || 'HARVESTED',
     listingStatus: listingMap[l.status] || 'NOT_LISTED',
     quality: l.qualityGrade,
     qualityScore: l.qualityScore,
-    harvestDate: l.harvestDate,
+    harvestDate: l.harvestDate || '',
     expectedPrice: l.expectedPrice,
     marketPrice: Math.round(l.expectedPrice * 1.1),
     minPrice: l.minimumPrice || Math.round(l.expectedPrice * 0.85),
@@ -138,8 +174,41 @@ export const ProducePage: React.FC = () => {
     location: '',
   });
 
-  // Load produce from the store, scoped to the current farmer.
-  const produce = useMemo(() => {
+  // The store only receives the marketplace feed (ACTIVE listings), so drafts,
+  // sold-out stock and partial rows never reached this page. Load the farmer's
+  // full inventory from the backend instead, and keep the store view as the
+  // first-paint fallback while that request is in flight.
+  const [liveProduce, setLiveProduce] = useState<Produce[] | null>(null);
+  const [loadingProduce, setLoadingProduce] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoadingProduce(true);
+
+    (async () => {
+      try {
+        const res = await httpFarmer.getProduce({ limit: 200 });
+        const rows = Array.isArray(res.data)
+          ? res.data
+          : ((res.data as any)?.produce ?? []);
+        if (cancelled || !res.success || !Array.isArray(rows)) return;
+        setLiveProduce(rows.map((row: any) => listingToProduce({
+          ...row,
+          cropName: row.cropName ?? row.crop?.name ?? '',
+          harvestDate: row.harvestDate ?? '',
+          images: row.images ?? [],
+        } as ProduceListing)));
+      } catch {
+        // Keep whatever the store sync already loaded.
+      } finally {
+        if (!cancelled) setLoadingProduce(false);
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [version]);
+
+  const storeProduce = useMemo(() => {
     const actor = getActorIds('FARMER');
     if (!actor.farmerId) return [];
     return db.produce
@@ -147,7 +216,10 @@ export const ProducePage: React.FC = () => {
       .map(listingToProduce);
   }, [version]);
 
-  const loading = false;
+  const produce = liveProduce ?? storeProduce;
+
+  // Only show the skeleton when there is genuinely nothing to paint yet.
+  const loading = loadingProduce && storeProduce.length === 0 && liveProduce === null;
 
   // Derive alerts from store data — produce that is low on stock or near harvest.
   const produceAlerts = useMemo(() => {
@@ -157,6 +229,7 @@ export const ProducePage: React.FC = () => {
         alerts.push({ id: `low-${p.id}`, type: 'warning', message: `${p.crop} stock is running low (${p.availableQuantity} kg remaining).`, action: p.id });
       }
       const harvestDate = new Date(p.harvestDate);
+      if (!Number.isFinite(harvestDate.getTime())) return;
       const daysUntil = Math.ceil((harvestDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
       if (daysUntil >= 0 && daysUntil <= 7) {
         alerts.push({ id: `harvest-${p.id}`, type: 'info', message: `${p.crop} harvest in ${daysUntil} day${daysUntil !== 1 ? 's' : ''} (${p.harvestDate}).`, action: p.id });
@@ -168,6 +241,10 @@ export const ProducePage: React.FC = () => {
   // Derive harvest calendar from store produce.
   const harvestCalendar = useMemo(() => {
     return produce
+      .filter((p) => {
+        if (!p.harvestDate) return false;
+        return Number.isFinite(new Date(p.harvestDate).getTime());
+      })
       .map((p) => {
         const harvestDate = new Date(p.harvestDate);
         const daysUntil = Math.ceil((harvestDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
@@ -236,16 +313,25 @@ export const ProducePage: React.FC = () => {
 
   const clearProduceSelection = () => selection.clear();
 
-  const bulkListSelected = () => {
-    setBulkNotice(`Listing ${bulkProduce.length} crop${bulkProduce.length === 1 ? '' : 's'} on the marketplace…`);
+  const bulkListSelected = async () => {
+    const drafts = bulkProduce.filter((p) => p.listingStatus === 'NOT_LISTED');
+    if (drafts.length === 0) {
+      setBulkNotice('Only draft crops can be listed. Publish a draft to place it on the marketplace.');
+      return;
+    }
+    setBulkNotice(`Listing ${drafts.length} crop${drafts.length === 1 ? '' : 's'} on the marketplace…`);
+    await Promise.allSettled(drafts.map((p) => httpFarmer.publishProduce(p.id)));
+    await syncNow();
+    setBulkNotice(`${drafts.length} crop${drafts.length === 1 ? '' : 's'} listed on the marketplace.`);
     clearProduceSelection();
   };
 
-  const bulkRemoveSelected = () => {
+  const bulkRemoveSelected = async () => {
     const ids = new Set(selection.selected);
-    for (let i = db.produce.length - 1; i >= 0; i -= 1) {
-      if (ids.has(db.produce[i].id)) db.produce.splice(i, 1);
-    }
+    if (ids.size === 0) return;
+    setBulkNotice(`Removing ${ids.size} crop${ids.size === 1 ? '' : 's'} from your inventory…`);
+    await Promise.allSettled([...ids].map((id) => httpFarmer.deleteProduce(id)));
+    await syncNow();
     setBulkNotice(`Removed ${ids.size} crop${ids.size === 1 ? '' : 's'} from your inventory.`);
     clearProduceSelection();
     if (selectedProduce && ids.has(selectedProduce.id)) closeDetail();

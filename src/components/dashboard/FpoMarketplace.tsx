@@ -10,6 +10,35 @@ import { useSelection } from '../selection/useSelection';
 
 type TabFilter = 'All' | 'Recommended' | 'Local' | 'High Volume';
 
+/** Requirements are stored in mixed units; the quote API always takes kg. */
+function requirementUnitFactor(unit: string | null | undefined): number {
+  const u = String(unit ?? 'kg').toLowerCase();
+  if (u.includes('qtl') || u.includes('quintal')) return 100;
+  if (u.includes('ton') || u.includes('tonne')) return 1000;
+  return 1;
+}
+
+function requirementQuantityKg(quantity: number, unit: string | null | undefined): number {
+  return quantity * requirementUnitFactor(unit);
+}
+
+function formatRequirementQuantity(quantity: number, unit: string | null | undefined): string {
+  const u = String(unit ?? 'kg').toLowerCase();
+  const kg = requirementQuantityKg(quantity, unit);
+  if (u.includes('qtl') || u.includes('quintal')) {
+    return `${quantity.toLocaleString('en-IN')} qtl (${kg.toLocaleString('en-IN')} kg)`;
+  }
+  if (u.includes('ton') || u.includes('tonne')) {
+    return `${quantity.toLocaleString('en-IN')} T (${kg.toLocaleString('en-IN')} kg)`;
+  }
+  return kg >= 1000 ? `${(kg / 1000).toFixed(1)} T` : `${kg.toLocaleString('en-IN')} kg`;
+}
+
+/** Buyer ceiling is quoted per requirement unit; the quote form asks ₹/kg. */
+function requirementPricePerKg(maxPrice: number, unit: string | null | undefined): number {
+  return maxPrice / requirementUnitFactor(unit);
+}
+
 const FpoMarketplace: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<TabFilter>('All');
@@ -21,8 +50,12 @@ const FpoMarketplace: React.FC = () => {
   const [compareList, setCompareList] = useState<string[]>([]);
   const [showCompare, setShowCompare] = useState(false);
 
-  // Create-listing modal state (replaces the old no-op alert stub).
-  const [showCreateListing, setShowCreateListing] = useState(false);
+  // Create-listing modal state (replaces the old no-op alert stub). The
+  // Inventory screen's "+ Add Stock" links here with ?new=1 so the form opens
+  // immediately instead of dumping the user on a read-only page.
+  const [showCreateListing, setShowCreateListing] = useState(
+    () => new URLSearchParams(window.location.search).get('new') === '1',
+  );
   const [listingForm, setListingForm] = useState({
     cropName: '',
     quantity: '',
@@ -35,18 +68,37 @@ const FpoMarketplace: React.FC = () => {
   const [listingError, setListingError] = useState('');
   const [listingSuccess, setListingSuccess] = useState(false);
   const [quoteSuccess, setQuoteSuccess] = useState(false);
+  const [quoteError, setQuoteError] = useState('');
+  const [quoteSubmitting, setQuoteSubmitting] = useState(false);
+  const [quoteNotes, setQuoteNotes] = useState('');
   const [bulkNotice, setBulkNotice] = useState('');
 
   // Requirements are the buyer's own rows from the shared store — the same set
   // the buyer sees on their "Procurement Requirements" screen.
   const requirements = useFpoRequirements();
 
+  // Open the quote form with a sensible starting rate and quantity instead of
+  // blank fields. The rate is the buyer's ceiling in ₹/kg less 5%, and the
+  // quantity defaults to the smaller of the buyer's need and the FPO's stock.
+  const openQuoteForm = useCallback((req: RequirementRow) => {
+    const kgRequired = requirementQuantityKg(req.quantity, req.unit);
+    const qty = req.canSupply > 0 ? Math.min(kgRequired, req.canSupply) : kgRequired;
+    const ceilingPerKg = requirementPricePerKg(req.maxPrice, req.unit);
+    setSelectedRequirement(req);
+    setQuotePrice(ceilingPerKg > 0 ? String(Math.round(ceilingPerKg * 0.95 * 100) / 100) : '');
+    setQuoteQty(qty > 0 ? String(Math.round(qty)) : '');
+    setQuoteNotes('');
+    setQuoteError('');
+    setQuoteSuccess(false);
+    setShowQuoteForm(true);
+  }, []);
+
   const filteredRequirements = useMemo(() => {
     let result = requirements;
 
     if (activeTab === 'Recommended') result = result.filter(r => r.matchScore >= 85);
     if (activeTab === 'Local') result = result.filter(r => r.sameRegion);
-    if (activeTab === 'High Volume') result = result.filter(r => r.quantity >= 5000);
+    if (activeTab === 'High Volume') result = result.filter(r => requirementQuantityKg(r.quantity, r.unit) >= 5000);
 
     if (cropFilter !== 'All') result = result.filter(r => r.crop === cropFilter);
 
@@ -83,12 +135,85 @@ const FpoMarketplace: React.FC = () => {
     setCompareList([]);
   }, [selection]);
 
-  const bulkSubmitQuotes = useCallback(() => {
-    const names = bulkRequirements.slice(0, 3).map(r => r.buyer).join(', ');
-    const extra = bulkRequirements.length > 3 ? ` +${bulkRequirements.length - 3} more` : '';
-    setBulkNotice(`Quotations prepared for ${bulkRequirements.length} buyer${bulkRequirements.length === 1 ? '' : 's'}: ${names}${extra}`);
+  const bulkSubmitQuotes = useCallback(async () => {
+    if (!bulkRequirements.length) return;
+    setBulkNotice('');
+    let submitted = 0;
+    const failed: string[] = [];
+
+    for (const requirement of bulkRequirements) {
+      const requirementId = requirement.backendId || requirement.id;
+      if (!requirementId || requirement.pricePerKg <= 0 || requirement.canSupply <= 0) {
+        failed.push(requirement.id);
+        continue;
+      }
+      try {
+        const res: any = await httpFpo.submitQuote(requirementId, {
+          pricePerKg: Math.round(requirement.pricePerKg * 100) / 100,
+          quantityKg: Math.min(requirement.quantity, requirement.canSupply),
+          notes: 'Bulk quotation submitted from the FPO marketplace.',
+        });
+        if (res?.success) submitted += 1;
+        else failed.push(requirement.id);
+      } catch {
+        failed.push(requirement.id);
+      }
+    }
+
     clearAfterBulk();
+    setBulkNotice(
+      submitted
+        ? `Submitted ${submitted} real quotation${submitted === 1 ? '' : 's'}${failed.length ? `; ${failed.length} could not be quoted` : ''}. The buyer can now accept or decline them under Supplier Bids.`
+        : `No quotations were submitted${failed.length ? ` - ${failed.length} requirement(s) had no eligible stock` : ''}.`,
+    );
   }, [bulkRequirements, clearAfterBulk]);
+
+  const submitQuote = async () => {
+    if (!selectedRequirement) return;
+    setQuoteError('');
+    const price = Number(quotePrice);
+    const quantity = Number(quoteQty) || selectedRequirement.quantity;
+    if (!Number.isFinite(price) || price <= 0) {
+      setQuoteError('Enter a price greater than zero.');
+      return;
+    }
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      setQuoteError('Enter a quantity greater than zero.');
+      return;
+    }
+
+    const requirementId = selectedRequirement.backendId || selectedRequirement.id;
+    if (!requirementId) {
+      setQuoteError('This requirement is missing its backend id. Refresh and try again.');
+      return;
+    }
+
+    setQuoteSubmitting(true);
+    try {
+      const res: any = await httpFpo.submitQuote(requirementId, {
+        pricePerKg: price,
+        quantityKg: quantity,
+        notes: quoteNotes.trim() || undefined,
+      });
+      if (!res?.success) {
+        setQuoteError(res?.message || 'Could not submit the quotation.');
+        return;
+      }
+      setQuoteSuccess(true);
+      setTimeout(() => {
+        setShowQuoteForm(false);
+        setSelectedRequirement(null);
+        setQuotePrice('');
+        setQuoteQty('');
+        setQuoteNotes('');
+        setQuoteSuccess(false);
+      }, 1200);
+    } catch (e) {
+      setQuoteError(e instanceof Error ? e.message : 'Could not submit the quotation.');
+    } finally {
+      setQuoteSubmitting(false);
+    }
+  };
 
   const toggleCompare = (id: string) => {
     setCompareList(prev =>
@@ -297,7 +422,7 @@ const FpoMarketplace: React.FC = () => {
             <div className="space-y-2 mb-4">
               <div className="flex items-center justify-between text-sm">
                 <span className="text-foreground-secondary flex items-center gap-1"><Package className="w-3.5 h-3.5" /> Quantity</span>
-                <span className="font-medium text-foreground">{(req.quantity / 1000).toFixed(1)} T</span>
+                <span className="font-medium text-foreground">{formatRequirementQuantity(req.quantity, req.unit)}</span>
               </div>
               <div className="flex items-center justify-between text-sm">
                 <span className="text-foreground-secondary flex items-center gap-1"><Award className="w-3.5 h-3.5" /> Quality</span>
@@ -306,12 +431,12 @@ const FpoMarketplace: React.FC = () => {
               <div className="flex items-center justify-between text-sm">
                 <span className="text-foreground-secondary flex items-center gap-1"><Warehouse className="w-3.5 h-3.5" /> Your Stock</span>
                 <span className={`font-medium ${req.canSupply > 0 ? 'text-foreground' : 'text-amber-600'}`}>
-                  {req.canSupply > 0 ? `${req.canSupply.toLocaleString('en-IN')} ${req.unit}` : 'None held'}
+                  {req.canSupply > 0 ? `${req.canSupply.toLocaleString('en-IN')} kg` : 'None held'}
                 </span>
               </div>
               <div className="flex items-center justify-between text-sm">
                 <span className="text-foreground-secondary flex items-center gap-1"><TrendingUp className="w-3.5 h-3.5" /> Max Price</span>
-                <span className="font-medium text-emerald-600">₹{req.maxPrice.toLocaleString()}/q</span>
+                <span className="font-medium text-emerald-600">₹{req.maxPrice.toLocaleString()}/{req.unit || 'kg'}</span>
               </div>
               <div className="flex items-center justify-between text-sm">
                 <span className="text-foreground-secondary flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> Location</span>
@@ -343,7 +468,7 @@ const FpoMarketplace: React.FC = () => {
                 View Details <ChevronRight className="w-3 h-3" />
               </button>
               <button
-                onClick={() => { setSelectedRequirement(req); setShowQuoteForm(true); }}
+                onClick={() => openQuoteForm(req)}
                 className="flex-1 h-9 rounded-lg bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary flex items-center justify-center gap-1"
               >
                 Submit Quote <ArrowRight className="w-3 h-3" />
@@ -374,9 +499,9 @@ const FpoMarketplace: React.FC = () => {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-foreground-secondary block">Crop</span><span className="font-medium text-foreground">{selectedRequirement.crop} ({selectedRequirement.variety})</span></div>
-                <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-foreground-secondary block">Quantity</span><span className="font-medium text-foreground">{(selectedRequirement.quantity / 1000).toFixed(1)} T</span></div>
+                <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-foreground-secondary block">Quantity</span><span className="font-medium text-foreground">{formatRequirementQuantity(selectedRequirement.quantity, selectedRequirement.unit)}</span></div>
                 <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-foreground-secondary block">Quality Required</span><span className="font-medium text-foreground">{selectedRequirement.quality}</span></div>
-                <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-foreground-secondary block">Max Price</span><span className="font-medium text-emerald-600">₹{selectedRequirement.maxPrice.toLocaleString()}/q</span></div>
+                <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-foreground-secondary block">Max Price</span><span className="font-medium text-emerald-600">₹{selectedRequirement.maxPrice.toLocaleString()}/{selectedRequirement.unit || 'kg'}</span></div>
                 <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-foreground-secondary block">Delivery By</span><span className="font-medium text-foreground">{selectedRequirement.deliveryDate}</span></div>
                 <div className="p-3 rounded-xl bg-[#F5F6EF]"><span className="text-xs text-foreground-secondary block">AI Match Score</span><span className="font-medium text-brand-deep">{selectedRequirement.matchScore}%</span></div>
               </div>
@@ -386,7 +511,7 @@ const FpoMarketplace: React.FC = () => {
               </div>
               <div className="flex gap-2">
                 <button onClick={() => setSelectedRequirement(null)} className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground hover:border-brand-fresh">Close</button>
-                <button onClick={() => setShowQuoteForm(true)} className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary">Submit Quotation</button>
+                <button onClick={() => openQuoteForm(selectedRequirement)} className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary">Submit Quotation</button>
               </div>
             </div>
           </div>
@@ -403,47 +528,73 @@ const FpoMarketplace: React.FC = () => {
             </div>
             <div className="p-5 space-y-4">
               <div className="p-3 rounded-xl bg-[#EEF3E8] text-sm text-brand-deep">
-                Quoting for: <strong>{selectedRequirement.buyer}</strong> — {selectedRequirement.crop} ({(selectedRequirement.quantity / 1000).toFixed(1)} T)
+                Quoting for: <strong>{selectedRequirement.buyer}</strong> — {selectedRequirement.crop} ({formatRequirementQuantity(selectedRequirement.quantity, selectedRequirement.unit)})
+              </div>
+              <div className="grid grid-cols-2 gap-3 text-sm">
+                <div className="p-3 rounded-xl bg-[#F5F6EF]">
+                  <span className="text-xs text-foreground-secondary block">Your stock</span>
+                  <span className="font-medium text-foreground">{selectedRequirement.canSupply.toLocaleString('en-IN')} kg</span>
+                </div>
+                <div className="p-3 rounded-xl bg-[#F5F6EF]">
+                  <span className="text-xs text-foreground-secondary block">Buyer ceiling</span>
+                  <span className="font-medium text-emerald-600">₹{selectedRequirement.maxPrice.toLocaleString()}/{selectedRequirement.unit || 'kg'}</span>
+                </div>
               </div>
               {quoteSuccess && (
                 <div className="p-3 rounded-xl bg-emerald-50 text-emerald-700 text-sm flex items-center gap-2">
                   <CheckCircle className="w-4 h-4" /> Quotation submitted successfully!
                 </div>
               )}
+              {quoteError && (
+                <div className="p-3 rounded-xl bg-red-50 text-red-700 text-sm">{quoteError}</div>
+              )}
               <div>
-                <label className="text-xs text-foreground-secondary block mb-1">Your Price (₹/q)</label>
+                <label className="text-xs text-foreground-secondary block mb-1">Your Price (₹/kg)</label>
                 <input
                   type="number"
+                  min="0"
+                  step="0.01"
                   value={quotePrice}
+                  disabled={quoteSubmitting || quoteSuccess}
                   onChange={(e) => setQuotePrice(e.target.value)}
-                  placeholder={`Suggested: ₹${(selectedRequirement.maxPrice * 0.95).toLocaleString()}`}
-                  className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+                  placeholder="Rate per kilogram"
+                  className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh disabled:opacity-60"
                 />
               </div>
               <div>
-                <label className="text-xs text-foreground-secondary block mb-1">Available Quantity (KG)</label>
+                <label className="text-xs text-foreground-secondary block mb-1">Available Quantity (kg)</label>
                 <input
                   type="number"
+                  min="0"
                   value={quoteQty}
+                  disabled={quoteSubmitting || quoteSuccess}
                   onChange={(e) => setQuoteQty(e.target.value)}
-                  placeholder={`Required: ${selectedRequirement.quantity}`}
-                  className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+                  placeholder={`Required: ${Math.round(requirementQuantityKg(selectedRequirement.quantity, selectedRequirement.unit))}`}
+                  className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh disabled:opacity-60"
                 />
               </div>
               <div>
-                <label className="text-xs text-foreground-secondary block mb-1">Remarks</label>
+                <label className="text-xs text-foreground-secondary block mb-1">Remarks (optional)</label>
                 <textarea
+                  value={quoteNotes}
+                  disabled={quoteSubmitting || quoteSuccess}
+                  onChange={(e) => setQuoteNotes(e.target.value)}
                   placeholder="Add any notes for the buyer..."
-                  className="w-full h-20 px-3 py-2 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh resize-none"
+                  className="w-full h-20 px-3 py-2 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh resize-none disabled:opacity-60"
                 />
               </div>
               <div className="flex gap-2">
-                <button onClick={() => { setShowQuoteForm(false); setSelectedRequirement(null); }} className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground">Cancel</button>
                 <button
-                  onClick={() => { setQuoteSuccess(true); setTimeout(() => { setShowQuoteForm(false); setSelectedRequirement(null); setQuotePrice(''); setQuoteQty(''); setQuoteSuccess(false); }, 1000); }}
-                  className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary"
+                  onClick={() => { setShowQuoteForm(false); setSelectedRequirement(null); }}
+                  disabled={quoteSubmitting}
+                  className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground disabled:opacity-60"
+                >Cancel</button>
+                <button
+                  onClick={submitQuote}
+                  disabled={quoteSubmitting || quoteSuccess}
+                  className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary disabled:opacity-60"
                 >
-                  Submit Quotation
+                  {quoteSubmitting ? 'Submitting...' : quoteSuccess ? 'Submitted' : 'Submit Quotation'}
                 </button>
               </div>
             </div>
@@ -475,9 +626,9 @@ const FpoMarketplace: React.FC = () => {
                     </thead>
                     <tbody className="divide-y divide-border/60">
                       <tr><td className="p-3 text-foreground-secondary">Crop</td>{comparedItems.map(i => <td key={i.id} className="p-3 text-foreground">{i.crop}</td>)}</tr>
-                      <tr><td className="p-3 text-foreground-secondary">Quantity</td>{comparedItems.map(i => <td key={i.id} className="p-3 text-foreground">{(i.quantity / 1000).toFixed(1)} T</td>)}</tr>
+                      <tr><td className="p-3 text-foreground-secondary">Quantity</td>{comparedItems.map(i => <td key={i.id} className="p-3 text-foreground">{formatRequirementQuantity(i.quantity, i.unit)}</td>)}</tr>
                       <tr><td className="p-3 text-foreground-secondary">Quality</td>{comparedItems.map(i => <td key={i.id} className="p-3 text-foreground">{i.quality}</td>)}</tr>
-                      <tr><td className="p-3 text-foreground-secondary">Max Price</td>{comparedItems.map(i => <td key={i.id} className="p-3 text-emerald-600 font-medium">₹{i.maxPrice.toLocaleString()}/q</td>)}</tr>
+                      <tr><td className="p-3 text-foreground-secondary">Max Price</td>{comparedItems.map(i => <td key={i.id} className="p-3 text-emerald-600 font-medium">₹{i.maxPrice.toLocaleString()}/{i.unit || 'kg'}</td>)}</tr>
                       <tr><td className="p-3 text-foreground-secondary">Region</td>{comparedItems.map(i => <td key={i.id} className="p-3 text-foreground">{i.sameRegion ? i.region : 'Interstate'}</td>)}</tr>
                       <tr><td className="p-3 text-foreground-secondary">Delivery</td>{comparedItems.map(i => <td key={i.id} className="p-3 text-foreground">{i.deliveryDate}</td>)}</tr>
                       <tr><td className="p-3 text-foreground-secondary">AI Match</td>{comparedItems.map(i => <td key={i.id} className="p-3 text-brand-deep font-bold">{i.matchScore}%</td>)}</tr>
@@ -519,7 +670,7 @@ const FpoMarketplace: React.FC = () => {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs text-foreground-secondary block mb-1">Quantity (KG)</label>
+                  <label className="text-xs text-foreground-secondary block mb-1">Quantity ({listingForm.unit === 'kg' ? 'KG' : 'QTL'})</label>
                   <input
                     type="number"
                     value={listingForm.quantity}
@@ -529,7 +680,7 @@ const FpoMarketplace: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="text-xs text-foreground-secondary block mb-1">Expected Price (₹/q)</label>
+                  <label className="text-xs text-foreground-secondary block mb-1">Expected Price (₹/{listingForm.unit})</label>
                   <input
                     type="number"
                     value={listingForm.expectedPrice}

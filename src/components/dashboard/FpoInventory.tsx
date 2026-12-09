@@ -1,7 +1,8 @@
 import React, { useState, useMemo, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle, TrendingUp, ArrowUpDown, ChevronRight, X, Layers,
-  Warehouse, FileDown, Trash2, Package,
+  Warehouse, FileDown, Loader2, Package,
 } from 'lucide-react';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
@@ -9,6 +10,9 @@ import {
 import { useFpoInventory, useFpoInventoryMovement, type InventoryRow } from './fpoLive';
 import { toast } from './ui';
 import { CheckAllPanel, type Id } from '../selection';
+import { downloadCsv } from '../../system/csv';
+import { httpFpo } from '../../system/http';
+import { syncNow } from '../../system/backend-sync';
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string }> = {
   'In Stock': { label: 'In Stock', color: 'text-emerald-700', bg: 'bg-emerald-50 border-emerald-200' },
@@ -22,10 +26,36 @@ const BulkActions: React.FC<{
   rows: InventoryRow[];
   allSelected: boolean;
   onDone: () => void;
-}> = ({ selected, rows, allSelected, onDone }) => {
-  const tonnes = rows
-    .filter((r) => selected.includes(r.id))
-    .reduce((s, r) => s + r.available, 0);
+  onReserve: (rows: InventoryRow[]) => Promise<void>;
+  busy: boolean;
+}> = ({ selected, rows, allSelected, onDone, onReserve, busy }) => {
+  const picked = rows.filter((r) => selected.includes(r.id));
+  const tonnes = picked.reduce((s, r) => s + r.available, 0);
+
+  // Real CSV of exactly the rows that are ticked.
+  const exportPicked = () => {
+    if (!picked.length) {
+      toast.error('Select at least one batch to export.');
+      return;
+    }
+    const saved = downloadCsv(
+      picked,
+      [
+        { header: 'Batch', value: (r) => r.batchNo },
+        { header: 'Crop', value: (r) => r.crop },
+        { header: 'Variety', value: (r) => r.variety },
+        { header: 'Total (kg)', value: (r) => r.totalStock },
+        { header: 'Available (kg)', value: (r) => r.available },
+        { header: 'Reserved (kg)', value: (r) => r.reserved },
+        { header: 'Grade', value: (r) => r.quality },
+        { header: 'Storage', value: (r) => r.storageLocation },
+        { header: 'Status', value: (r) => r.status },
+      ],
+      'fpo-inventory-selection.csv',
+    );
+    toast.success(`Exported ${saved} batch${saved === 1 ? '' : 'es'}.`);
+    onDone();
+  };
 
   return (
     <>
@@ -34,25 +64,19 @@ const BulkActions: React.FC<{
         {allSelected ? ' · whole page' : ''}
       </span>
       <button
-        onClick={() => { toast.success(`Reserving ${selected.length} batch(es)`); onDone(); }}
-        className="h-8 px-3 rounded-lg bg-brand-deep text-white text-xs font-medium hover:bg-brand-primary flex items-center gap-1"
+        onClick={() => onReserve(picked)}
+        disabled={busy || !picked.length}
+        className="h-8 px-3 rounded-lg bg-brand-deep text-white text-xs font-medium hover:bg-brand-primary flex items-center gap-1 disabled:opacity-50"
         data-testid="bulk-reserve"
       >
-        Reserve
+        {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : null} Reserve
       </button>
       <button
-        onClick={() => { toast.success(`Exporting ${selected.length} batch(es)`); onDone(); }}
+        onClick={exportPicked}
         className="h-8 px-3 rounded-lg border border-border bg-white text-xs font-medium text-foreground hover:border-brand-fresh flex items-center gap-1"
         data-testid="bulk-export"
       >
         <FileDown className="w-3 h-3" /> Export
-      </button>
-      <button
-        onClick={() => { toast.success(`Writing off ${selected.length} batch(es)`); onDone(); }}
-        className="h-8 px-3 rounded-lg border border-red-200 bg-white text-xs font-medium text-red-700 hover:border-red-400 flex items-center gap-1"
-        data-testid="bulk-writeoff"
-      >
-        <Trash2 className="w-3 h-3" /> Write off
       </button>
     </>
   );
@@ -60,7 +84,10 @@ const BulkActions: React.FC<{
 
 const FpoInventory: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState('All');
+  const [sortBy, setSortBy] = useState<'stock' | 'available' | 'crop' | 'batch'>('crop');
   const [selectedItem, setSelectedItem] = useState<InventoryRow | null>(null);
+  const [reserving, setReserving] = useState(false);
+  const navigate = useNavigate();
 
   // The live selection, mirrored out of CheckAllPanel so the bulk actions and
   // the summary line can read it too.
@@ -83,8 +110,14 @@ const FpoInventory: React.FC = () => {
   const filteredInventory = useMemo(() => {
     let result = items;
     if (statusFilter !== 'All') result = result.filter(i => i.status === statusFilter);
-    return result;
-  }, [items, statusFilter]);
+    // Sorting is real: it used to open a toast.
+    const sorted = [...result];
+    if (sortBy === 'stock') sorted.sort((a, b) => b.totalStock - a.totalStock);
+    else if (sortBy === 'available') sorted.sort((a, b) => b.available - a.available);
+    else if (sortBy === 'batch') sorted.sort((a, b) => a.batchNo.localeCompare(b.batchNo));
+    else sorted.sort((a, b) => a.crop.localeCompare(b.crop));
+    return sorted;
+  }, [items, statusFilter, sortBy]);
 
   const handleSelectionChange = useCallback(
     (ids: Id[], summary: { all: boolean }) => {
@@ -118,6 +151,63 @@ const FpoInventory: React.FC = () => {
     return Array.from(map.entries()).map(([crop, data]) => ({ crop, ...data }));
   }, [items]);
 
+  // Reserve = pull the picked crops into an aggregation batch on the backend.
+  // The old button only printed a toast, so nothing was ever reserved.
+  const handleReserve = async (picked: InventoryRow[]) => {
+    if (!picked.length) {
+      toast.error('Select at least one batch to reserve.');
+      return;
+    }
+    setReserving(true);
+    const crops = [...new Set(picked.map((r) => r.crop))];
+    let created = 0;
+    try {
+      for (const crop of crops) {
+        const res = await httpFpo.createBatch({ cropId: crop, cropName: crop });
+        if (res?.success) created += 1;
+      }
+      if (created) {
+        await syncNow();
+        toast.success(`Reserved ${created} crop batch${created === 1 ? '' : 'es'}.`);
+        clearSelection();
+      } else {
+        toast.error('Could not create the aggregation batch.');
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Reservation failed');
+    } finally {
+      setReserving(false);
+    }
+  };
+
+  const exportReport = () => {
+    if (!items.length) {
+      toast.error('No inventory rows to export.');
+      return;
+    }
+    const saved = downloadCsv(
+      items,
+      [
+        { header: 'Batch', value: (r) => r.batchNo },
+        { header: 'Crop', value: (r) => r.crop },
+        { header: 'Category', value: (r) => r.category ?? '' },
+        { header: 'Variety', value: (r) => r.variety },
+        { header: 'Total (kg)', value: (r) => r.totalStock },
+        { header: 'Available (kg)', value: (r) => r.available },
+        { header: 'Reserved (kg)', value: (r) => r.reserved },
+        { header: 'Grade', value: (r) => r.quality },
+        { header: 'Storage', value: (r) => r.storageLocation },
+        { header: 'Type', value: (r) => r.storageType },
+        { header: 'Intake', value: (r) => r.intakeDate },
+        { header: 'Expiry', value: (r) => r.expiryDate },
+        { header: 'Value (INR)', value: (r) => r.value ?? '' },
+        { header: 'Status', value: (r) => r.status },
+      ],
+      'fpo-inventory-report.csv',
+    );
+    toast.success(`Exported ${saved} inventory row${saved === 1 ? '' : 's'}.`);
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -127,10 +217,10 @@ const FpoInventory: React.FC = () => {
           <p className="text-sm text-foreground-secondary mt-1">Track stock levels, batches, and storage locations</p>
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={() => toast.success('Opening add stock form...')} className="px-4 py-2.5 bg-white border border-border rounded-lg text-sm font-medium text-foreground hover:bg-background-secondary transition-colors shadow-sm">
+          <button onClick={() => navigate('/fpo/marketplace?new=1')} className="px-4 py-2.5 bg-white border border-border rounded-lg text-sm font-medium text-foreground hover:bg-background-secondary transition-colors shadow-sm">
             + Add Stock
           </button>
-          <button onClick={() => toast.success('Generating inventory report...')} className="px-4 py-2.5 bg-brand-deep text-white rounded-lg text-sm font-medium hover:bg-brand-primary transition-colors shadow-sm">
+          <button onClick={exportReport} className="px-4 py-2.5 bg-brand-deep text-white rounded-lg text-sm font-medium hover:bg-brand-primary transition-colors shadow-sm">
             Export Report
           </button>
         </div>
@@ -214,9 +304,17 @@ const FpoInventory: React.FC = () => {
           <option value="Reserved">Reserved</option>
           <option value="In Transit">In Transit</option>
         </select>
-        <button onClick={() => toast.success('Sort options')} className="h-10 px-4 rounded-xl border border-border bg-white text-sm font-medium text-foreground flex items-center gap-2 hover:border-brand-fresh">
-          <ArrowUpDown className="w-4 h-4" /> Sort
-        </button>
+        <select
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+          className="h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+          aria-label="Sort inventory"
+        >
+          <option value="crop">Sort: Crop A–Z</option>
+          <option value="batch">Sort: Batch no.</option>
+          <option value="stock">Sort: Total stock</option>
+          <option value="available">Sort: Available</option>
+        </select>
       </div>
 
       {/* Inventory list with check-all selection.
@@ -245,6 +343,8 @@ const FpoInventory: React.FC = () => {
             rows={filteredInventory}
             allSelected={allOnPageSelected}
             onDone={clearSelection}
+            onReserve={handleReserve}
+            busy={reserving}
           />
         }
         onSelectionChange={handleSelectionChange}
@@ -344,8 +444,19 @@ const FpoInventory: React.FC = () => {
                 </div>
               </div>
               <div className="flex gap-2">
-                <button onClick={() => { toast.success('Reserve stock form opened'); setSelectedItem(null); }} className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground hover:border-brand-fresh">Reserve Stock</button>
-                <button onClick={() => { toast.success('Creating listing...'); setSelectedItem(null); }} className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary">Create Listing</button>
+                <button
+                  onClick={() => { const row = selectedItem; setSelectedItem(null); if (row) handleReserve([row]); }}
+                  disabled={reserving}
+                  className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground hover:border-brand-fresh disabled:opacity-50"
+                >
+                  Reserve Stock
+                </button>
+                <button
+                  onClick={() => { setSelectedItem(null); navigate('/fpo/marketplace'); }}
+                  className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary"
+                >
+                  Create Listing
+                </button>
               </div>
             </div>
           </div>

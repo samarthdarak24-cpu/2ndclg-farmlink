@@ -6,6 +6,7 @@ data (the CSV's data_source column); without models the response is explicitly
 a rule fallback.
 """
 import json
+import logging
 from pathlib import Path
 
 import joblib
@@ -35,6 +36,9 @@ class ForecastIn(BaseModel):
     crop: str
     market: str = "Pune"
     weeks: int = 4
+    # Optional live mandi rate. Used to project a rule-based band for crops
+    # that have no row in the (limited) historical weekly series.
+    mandi: float | None = None
 
 
 def _tuned_weight() -> float:
@@ -126,6 +130,22 @@ def forecast(payload: ForecastIn):
     if series.empty:
         series = frame[frame["crop"].str.lower() == payload.crop.lower()].sort_values("date")
     if series.empty:
+        if payload.mandi and payload.mandi > 0:
+            # Several UI crops (e.g. Pomegranate) are absent from the shipped
+            # weekly series. Project a flat band from the live mandi rate so
+            # the fair-price card still shows something honest and useful.
+            preds = [round(float(payload.mandi), 2)] * payload.weeks
+            return {
+                "crop": payload.crop,
+                "market": payload.market,
+                "dates": [f"week+{i + 1}" for i in range(payload.weeks)],
+                "price_pred": preds,
+                "price_low": [round(p * 0.93, 2) for p in preds],
+                "price_high": [round(p * 1.07, 2) for p in preds],
+                "model_version": "rule-fallback-v1",
+                "data_source": "RULE",
+                "note": "No historical series for this crop; flat projection from the current mandi rate.",
+            }
         return {"error": "unknown crop", "model_version": "none", "data_source": data_source}
 
     prices = series["modal_price"].to_numpy(dtype=float)
@@ -139,7 +159,12 @@ def forecast(payload: ForecastIn):
     stl = last_stl(build_features(series))
     week_dates = future_weeks(str(last_row["date"]), payload.weeks)
 
-    xgb_model = joblib.load(model_path) if model_path.exists() else None
+    xgb_model = None
+    if model_path.exists():
+        try:
+            xgb_model = joblib.load(model_path)
+        except Exception as exc:  # noqa: BLE001 - artifact may be from another xgboost version
+            logging.getLogger(__name__).warning("Could not load %s: %s", model_path.name, exc)
     lstm = _load_lstm()
     weight = _tuned_weight() if (xgb_model is not None and lstm is not None) else 0.0
     if xgb_model is not None and lstm is not None:

@@ -407,7 +407,7 @@ export const httpAI = {
     const qs = q.toString();
     return get<any>(`/ai/demand/history${qs ? `?${qs}` : ''}`);
   },
-  pricePrediction: (data: { cropName: string; region?: string; quality?: string }) =>
+  pricePrediction: (data: { cropName: string; region?: string; market?: string; quality?: string }) =>
     post<any>('/ai/price', data),
   priceHistory: (params?: { crop?: string; page?: number; limit?: number }) => {
     const q = new URLSearchParams();
@@ -593,11 +593,28 @@ export const httpFpo = {
 
   // Aggregation
   getAggregation: () => get<any>('/fpo/aggregation'),
-  createBatch: (data: { cropId: string; cropName: string }) => post<any>('/fpo/aggregation', data),
+  createBatch: (data: {
+    cropId: string;
+    cropName: string;
+    items?: Array<{
+      farmerId: string;
+      produceId: string;
+      quantity: number; // kilograms
+      qualityGrade?: string;
+      pricePerKg?: number;
+    }>;
+  }) => post<any>('/fpo/aggregation', data),
   addBatchItem: (batchId: string, data: { farmerId: string; produceId?: string; quantity: number; qualityGrade?: string; pricePerKg?: number }) =>
     post<any>(`/fpo/aggregation/${batchId}/items`, data),
   updateBatchStatus: (batchId: string, data: { status: string; qualityGrade?: string }) =>
     put<any>(`/fpo/aggregation/${batchId}/status`, data),
+
+  // Quotations against a buyer requirement. Creates a real proposal the buyer
+  // can accept from /buyer/bids.
+  submitQuote: (
+    requirementId: string,
+    data: { pricePerKg: number; quantityKg: number; listingId?: string; notes?: string },
+  ) => post<any>(`/fpo/requirements/${requirementId}/quotes`, data),
 
   // Orders
   getOrders: (params?: { status?: string; page?: number; limit?: number }) => {

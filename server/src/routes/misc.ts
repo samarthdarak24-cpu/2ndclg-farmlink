@@ -138,80 +138,66 @@ miscRouter.post(
       resolvedCropId = loose?.id ?? undefined;
     }
 
-    // Base the forecast on actual recent order volume for the crop.
+    // Base the forecast on actual order volume for the crop.
     const items = await prisma.orderItem.findMany({
       where: resolvedCropId ? { cropId: resolvedCropId } : {},
       select: { quantity: true, order: { select: { createdAt: true } } },
-      take: 500,
+      take: 2000,
     });
 
     const DAY = 864e5;
     const now = Date.now();
     const ageOf = (i: any) => now - new Date(i.order.createdAt).getTime();
+    const WINDOW_DAYS = 90;
 
-    const recent = items.filter((i) => ageOf(i) < 90 * DAY);
-    const last45 = recent.filter((i) => ageOf(i) < 45 * DAY);
-    const prior45 = recent.filter((i) => ageOf(i) >= 45 * DAY);
+    // Average daily demand across a fixed 90-day window. The previous version
+    // split the history at a fixed 45-day boundary, which made any crop whose
+    // last order happened to be older than 45 days collapse to "0 kg/day" and
+    // "-40%" even though it had real, recent history. A fixed denominator keeps
+    // the level stable and comparable between crops.
+    const window = items.filter((i) => ageOf(i) < WINDOW_DAYS * DAY);
+    const totalQty = window.reduce((s, i) => s + i.quantity, 0);
+    const currentDemand = Math.round((totalQty / WINDOW_DAYS) * 100) / 100;
 
-    const totalQty = recent.reduce((s, i) => s + i.quantity, 0);
-    const dailyAvg = recent.length ? totalQty / 90 : 0;
+    // Momentum: last 30 days versus the 30 days before that. This is only
+    // trusted when there are enough order rows to distinguish a real signal
+    // from a single bulk order.
+    const recent30 = window.filter((i) => ageOf(i) < 30 * DAY);
+    const prior30 = window.filter((i) => ageOf(i) >= 30 * DAY && ageOf(i) < 60 * DAY);
+    const recentQty = recent30.reduce((s, i) => s + i.quantity, 0);
+    const priorQty = prior30.reduce((s, i) => s + i.quantity, 0);
 
-    // Direction of travel from the two 45-day halves, so the forecast is driven
-    // by real order volume rather than a fixed guess.
-    //
-    // The baseline used to be `avgPrior || avgLast`, which collapses to 0%
-    // whenever the dataset is younger than 45 days — every demo order sits in
-    // the recent window, so `prior45` is empty and the forecast came out flat
-    // for every crop. When there is no prior window, compare the two halves of
-    // whatever history exists instead, and fall back to the seasonal demand
-    // signal (`DemandForecast.trend`) when there is only a single data point.
-    let avgLast: number;
-    let baseline: number;
+    let percentageChange = 0;
+    let momentumBasis: 'order-volume' | 'seasonal-outlook' | 'insufficient' = 'insufficient';
 
-    if (prior45.length > 0) {
-      avgLast = last45.reduce((s, i) => s + i.quantity, 0) / 45;
-      baseline = prior45.reduce((s, i) => s + i.quantity, 0) / 45;
-    } else {
-      // Split the available history at its midpoint.
-      const sorted = [...recent].sort(
-        (a, b) => new Date(a.order.createdAt).getTime() - new Date(b.order.createdAt).getTime()
-      );
-      const mid = Math.floor(sorted.length / 2);
-      const older = sorted.slice(0, mid);
-      const newer = sorted.slice(mid);
-      const spanDays = sorted.length
-        ? Math.max(
-            1,
-            (new Date(sorted[sorted.length - 1].order.createdAt).getTime() -
-              new Date(sorted[0].order.createdAt).getTime()) / DAY
-          )
-        : 1;
-      avgLast = newer.reduce((s, i) => s + i.quantity, 0) / Math.max(1, spanDays / 2);
-      baseline = older.reduce((s, i) => s + i.quantity, 0) / Math.max(1, spanDays / 2);
-    }
-
-    let percentageChange = baseline > 0
-      ? Math.round(((avgLast - baseline) / baseline) * 1000) / 10
-      : 0;
-
-    // Clamp to a defensible band — a 2-sample split can otherwise imply ±300%,
-    // which is noise rather than signal.
-    percentageChange = Math.max(-40, Math.min(40, percentageChange));
-
-    // With too little history to compute a slope, defer to the stored seasonal
-    // outlook (DemandForecast.trend) instead of reporting a flat 0%.
-    if (recent.length < 4 && resolvedCropId) {
+    if (window.length >= 8) {
+      const recentDaily = recentQty / 30;
+      const priorDaily = priorQty / 30;
+      if (priorDaily > 0) {
+        percentageChange = ((recentDaily - priorDaily) / priorDaily) * 100;
+      } else if (recentDaily > 0) {
+        // Demand has restarted from no orders in the previous window. Treat it
+        // as an emerging signal rather than an infinite percentage increase.
+        percentageChange = 25;
+      }
+      momentumBasis = 'order-volume';
+    } else if (resolvedCropId) {
+      // Too few orders for a reliable volume split: defer to the stored
+      // seasonal outlook (seeded by the data pipeline) instead of reporting a
+      // misleading 0% or -40% from one or two rows.
       const stored = await prisma.demandForecast.findFirst({
         where: { cropId: resolvedCropId },
-        orderBy: { createdAt: 'desc' },
+        orderBy: { forecastDate: 'desc' },
       });
       if (stored) {
-        const bias = stored.trend === 'UP' ? 12 : stored.trend === 'DOWN' ? -12 : 0;
-        percentageChange = bias;
+        percentageChange = stored.trend === 'UP' ? 12 : stored.trend === 'DOWN' ? -12 : 0;
+        momentumBasis = 'seasonal-outlook';
       }
     }
 
-    const currentDemand = Math.round(avgLast * 100) / 100;
+    // Clamp to a defensible band — sparse demo data can otherwise imply ±300%.
+    percentageChange = Math.max(-40, Math.min(40, Math.round(percentageChange * 10) / 10));
+
     const predictedDemand = Math.round(currentDemand * (1 + percentageChange / 100) * 100) / 100;
 
     // Series for the forecast chart (the UI reads `predicted` per point).
@@ -223,8 +209,13 @@ miscRouter.post(
       ) / 100,
     }));
 
-    // confidence is a 0–1 fraction: the dashboards render it as `confidence * 100`.
-    const confidence = recent.length >= 40 ? 0.9 : recent.length >= 10 ? 0.75 : recent.length > 0 ? 0.55 : 0.3;
+    // Confidence is a 0–1 fraction: the dashboards render it as `confidence * 100`.
+    const coverage = Math.min(1, window.length / 30);
+    const confidence = momentumBasis === 'order-volume'
+      ? 0.55 + 0.35 * coverage
+      : momentumBasis === 'seasonal-outlook'
+        ? 0.4
+        : 0.3;
 
     res.json(
       ok({
@@ -236,12 +227,15 @@ miscRouter.post(
         predictedDemand,
         percentageChange,
         history,
-        confidence,
-        confidenceLabel: recent.length >= 40 ? 'high' : recent.length >= 10 ? 'medium' : 'low',
+        confidence: Math.round(confidence * 100) / 100,
+        confidenceLabel: confidence >= 0.75 ? 'high' : confidence >= 0.5 ? 'medium' : 'low',
         // --- original fields, kept for existing callers ---
-        forecastQuantity: Math.round(dailyAvg * horizonDays),
-        dailyAverage: Math.round(dailyAvg * 100) / 100,
-        samplesUsed: recent.length,
+        forecastQuantity: Math.round(predictedDemand * horizonDays),
+        dailyAverage: currentDemand,
+        samplesUsed: window.length,
+        modelVersion: 'order-volume-v2',
+        momentumBasis,
+        windowDays: WINDOW_DAYS,
         generatedAt: new Date().toISOString(),
       })
     );
@@ -264,58 +258,128 @@ miscRouter.post(
     }
     const { cropName, market } = parsed.data;
 
-    const where: any = {};
-    // NOTE: SQLite does not support Prisma `mode: 'insensitive'` — passing it
-    // raises PrismaClientValidationError. Plain `contains` is used instead
-    // (SQLite's LIKE is already case-insensitive for ASCII).
-    if (cropName) where.crop = { name: { contains: cropName } };
-    if (market) where.market = { name: { contains: market } };
+    // Resolve the crop once so the optional market filter can be applied to a
+    // real cropId (SQLite has no `mode: 'insensitive'`).
+    const crop = cropName
+      ? await prisma.crop.findFirst({
+          where: { name: { contains: cropName } },
+          select: { id: true, name: true },
+        })
+      : null;
 
-    const prices = await prisma.marketPrice.findMany({
-      where,
+    const baseWhere: any = {};
+    if (crop) baseWhere.cropId = crop.id;
+    else if (cropName) baseWhere.crop = { name: { contains: cropName } };
+    if (market) baseWhere.market = { name: { contains: market } };
+
+    let prices = await prisma.marketPrice.findMany({
+      where: baseWhere,
       include: { crop: { select: { name: true } }, market: { select: { name: true } } },
       orderBy: { date: 'desc' },
-      take: 30,
+      take: 120,
     });
 
-    if (!prices.length) {
-      return res.json(
-        ok({ predictedPrice: null, basis: 'no market data', samples: 0 })
-      );
+    // A selected market may not trade this crop (Grapes are listed in Nashik,
+    // for example). Fall back to the crop's best available market outlook
+    // instead of returning an empty price card.
+    let marketFallback = false;
+    if (!prices.length && market) {
+      const { market: _requestedMarket, ...withoutMarket } = baseWhere;
+      void _requestedMarket;
+      prices = await prisma.marketPrice.findMany({
+        where: withoutMarket,
+        include: { crop: { select: { name: true } }, market: { select: { name: true } } },
+        orderBy: { date: 'desc' },
+        take: 120,
+      });
+      marketFallback = prices.length > 0;
     }
 
-    const avg = prices.reduce((s, p) => s + p.modalPrice, 0) / prices.length;
-    const trend =
-      prices.length > 1
-        ? (prices[0].modalPrice - prices[prices.length - 1].modalPrice) /
-          Math.max(1, prices.length)
-        : 0;
+    if (!prices.length) {
+      return res.json(ok({ predictedPrice: null, basis: 'no market data', samples: 0, priceHistory: [] }));
+    }
 
-    const currentPrice = prices[0].modalPrice;
-    const predictedPrice = Math.round(avg + trend * 7);
+    // Average the modal price across markets for each trading day. The seed
+    // carries one row per market, so using the first row made "current price"
+    // depend on arbitrary query order and compared different markets as if
+    // they were a time series.
+    const byDate = new Map<string, number[]>();
+    for (const p of prices) {
+      const key = p.date.toISOString().slice(0, 10);
+      if (!byDate.has(key)) byDate.set(key, []);
+      byDate.get(key)!.push(p.modalPrice);
+    }
+    const daily = [...byDate.entries()]
+      .map(([date, vals]) => ({
+        date,
+        price: vals.reduce((s, n) => s + n, 0) / vals.length,
+      }))
+      .sort((a, b) => (a.date < b.date ? -1 : 1));
 
-    // The Fair Price panels read predictedFairPrice / minPrice / maxPrice /
-    // priceTrend, and treat `confidence` as a 0–1 fraction (they render
-    // `confidence * 100`). Derive all of them from the sampled market rows.
-    const minPrice = Math.round(predictedPrice * 0.95);
-    const maxPrice = Math.round(predictedPrice * 1.05);
-    const priceTrend =
-      trend > 1 ? 'UP' : trend < -1 ? 'DOWN' : 'STABLE';
-    const confidence = prices.length >= 10 ? 0.88 : prices.length >= 5 ? 0.74 : 0.6;
+    const latest = daily[daily.length - 1];
+    const currentPrice = Math.round(latest.price);
 
-    // Recent modal price per market day, oldest first, for the trend chart.
-    const priceHistory = [...prices]
-      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
-      .slice(-14)
-      .map((p) => ({
-        date: new Date(p.date).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' }),
-        price: p.modalPrice,
-      }));
+    // The seeded seasonal price outlook (PricePrediction) is the platform's
+    // forward model. Use it when present, otherwise extrapolate the observed
+    // daily drift so the card is never a flat copy of the current price.
+    const stored = crop
+      ? await prisma.pricePrediction.findFirst({
+          where: { cropId: crop.id },
+          orderBy: { forecastDate: 'desc' },
+        })
+      : null;
+
+    const drift = daily.length > 1
+      ? (daily[daily.length - 1].price - daily[0].price) / Math.max(1, daily.length - 1)
+      : 0;
+    const predictedPrice = Math.round(stored?.predictedPrice ?? latest.price + drift * 7);
+    const minPrice = Math.round(stored?.minPrice ?? predictedPrice * 0.95);
+    const maxPrice = Math.round(stored?.maxPrice ?? predictedPrice * 1.05);
+    const changePct = currentPrice > 0
+      ? Math.round(((predictedPrice - currentPrice) / currentPrice) * 1000) / 10
+      : 0;
+    const priceTrend = changePct > 1.5 ? 'UP' : changePct < -1.5 ? 'DOWN' : 'STABLE';
+    const confidence = stored?.confidence ?? (prices.length >= 10 ? 0.78 : 0.6);
+
+    // Actual daily closes followed by a deterministic 7-day projection toward
+    // the model price. The frontend renders the projected segment as dashed.
+    const actualHistory = daily.map((d) => ({
+      date: new Date(`${d.date}T00:00:00Z`).toLocaleDateString('en-IN', {
+        month: 'short',
+        day: 'numeric',
+      }),
+      price: Math.round(d.price),
+      projected: null as number | null,
+    }));
+    if (actualHistory.length) {
+      // Join the projection to the final actual point so the lines connect.
+      actualHistory[actualHistory.length - 1].projected = actualHistory[actualHistory.length - 1].price;
+    }
+    const lastActual = new Date(`${latest.date}T00:00:00Z`);
+    const forecastPoints = Array.from({ length: 7 }, (_, i) => {
+      const date = new Date(lastActual.getTime() + (i + 1) * 864e5);
+      return {
+        date: date.toLocaleDateString('en-IN', { month: 'short', day: 'numeric' }),
+        price: null as number | null,
+        projected: Math.round(
+          latest.price + ((predictedPrice - latest.price) * (i + 1)) / 7
+        ),
+      };
+    });
+    const priceHistory = [...actualHistory, ...forecastPoints];
+
+    const markets = [...new Set(prices.map((p) => p.market.name))];
+    const marketLabel = market && !marketFallback
+      ? (markets[0] ?? market)
+      : markets.length > 1
+        ? `${markets.length} mandis (avg)`
+        : (markets[0] ?? market ?? 'APMC');
 
     res.json(
       ok({
-        crop: cropName ?? prices[0].crop?.name ?? null,
-        market: market ?? prices[0].market?.name ?? null,
+        crop: crop?.name ?? cropName ?? prices[0].crop?.name ?? null,
+        market: marketLabel,
+        marketFallback,
         // --- fields the Fair Price panels read ---
         currentPrice,
         predictedPrice,
@@ -324,11 +388,13 @@ miscRouter.post(
         maxPrice,
         priceTrend,
         confidence,
-        confidenceLabel: prices.length >= 10 ? 'high' : 'medium',
+        confidenceLabel: confidence >= 0.8 ? 'high' : confidence >= 0.65 ? 'medium' : 'low',
         priceHistory,
         // --- original fields, kept for existing callers ---
-        trendPerDay: Math.round(trend * 100) / 100,
+        trendPerDay: Math.round(drift * 100) / 100,
         samples: prices.length,
+        modelVersion: stored ? 'seasonal-price-outlook-v1' : 'mandi-daily-average-v1',
+        basis: stored ? 'stored seasonal price outlook' : 'latest mandi observations',
         generatedAt: new Date().toISOString(),
       })
     );

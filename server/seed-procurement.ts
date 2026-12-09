@@ -280,8 +280,11 @@ async function main() {
     };
     const status = statusByOrder[order.status] || 'PLANNED';
 
-    // Choose a vehicle that actually fits the load.
-    const vehicle = vehicles.find((v) => v.capacityKg >= loadKg) ?? vehicles[vehicles.length - 1];
+    // Choose a vehicle that actually fits the load. If the demo fleet has no
+    // truck big enough, use the largest one — the route solver reports the
+    // capacity warning rather than returning a meaningless 0 km plan.
+    const vehicle = vehicles.find((v) => v.capacityKg >= loadKg)
+      ?? [...vehicles].sort((a, b) => b.capacityKg - a.capacityKg)[0];
     vehicleIdx++;
 
     const speed = vehicle.refrigerated ? 38 : 40;

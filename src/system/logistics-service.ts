@@ -264,8 +264,12 @@ export async function optimizeRoute(shipmentId: string): Promise<ApiResponse<Rou
   if (!res.success || !res.data) return empty<RouteOptimization>(res.message || 'Route optimization failed');
 
   const d: any = res.data;
-  const naive: number = Number(d.naiveDistanceKm ?? d.totalDistanceKm ?? 0);
-  const optimized: number = Number(d.totalDistanceKm ?? 0);
+  // The endpoint answers `{ shipmentId, plan }`; older shapes may be flat. The
+  // modal previously read the flat fields only, so every number rendered as 0
+  // even though the solver had computed a real plan.
+  const plan: any = d.plan ?? d;
+  const naive: number = Number(plan.naiveDistanceKm ?? plan.totalDistanceKm ?? 0);
+  const optimized: number = Number(plan.totalDistanceKm ?? 0);
   const perKm = costPerKm();
 
   const currentTime = Math.round((naive / AVG_SPEED_KMPH) * 60);
@@ -273,8 +277,8 @@ export async function optimizeRoute(shipmentId: string): Promise<ApiResponse<Rou
   const currentCost = Math.round(naive * perKm);
   const optimizedCost = Math.round(optimized * perKm);
   const savingsPct =
-    typeof d.savingsPct === 'number'
-      ? Math.round(d.savingsPct)
+    typeof plan.savingsPct === 'number'
+      ? Math.round(plan.savingsPct)
       : naive > 0
         ? Math.round(((naive - optimized) / naive) * 100)
         : 0;
@@ -284,15 +288,15 @@ export async function optimizeRoute(shipmentId: string): Promise<ApiResponse<Rou
     message: res.message || 'Route optimization completed',
     timestamp: res.timestamp,
     data: {
-      currentRoute: { distance: Math.round(naive), time: currentTime, cost: currentCost },
-      optimizedRoute: { distance: Math.round(optimized), time: optimizedTime, cost: optimizedCost },
+      currentRoute: { distance: Math.round(naive * 10) / 10, time: currentTime, cost: currentCost },
+      optimizedRoute: { distance: Math.round(optimized * 10) / 10, time: optimizedTime, cost: optimizedCost },
       savings: {
-        distance: Math.round(naive - optimized),
+        distance: Math.round((naive - optimized) * 10) / 10,
         time: currentTime - optimizedTime,
         cost: currentCost - optimizedCost,
         percentage: savingsPct,
       },
-      algorithm: d.algorithm || 'CAPACITY_AWARE_NN_2OPT_V1',
+      algorithm: plan.algorithm || 'CAPACITY_AWARE_NN_2OPT_V1',
       savingsMeasured: true,
     },
   };

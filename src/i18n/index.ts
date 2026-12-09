@@ -93,6 +93,9 @@ const en: Dict = {
   'nav.payments': 'Payments',
   'nav.liveMandi': 'Live Mandi',
   'nav.qualityVerify': 'Quality Verify',
+  // FPO and buyer sidebars link to /fpo/quality and /buyer/quality, which used
+  // this key — it was never defined, so those menus printed "nav.quality".
+  'nav.quality': 'Quality',
   'nav.traceability': 'Traceability',
   'nav.govSchemes': 'Government Schemes',
   'nav.settings': 'Settings',
@@ -132,7 +135,7 @@ const hi: Dict = {
   'nav.closeMenu': 'मेनू बंद करें', 'nav.openMenu': 'मेनू खोलें',
   'nav.dashboard': 'डैशबोर्ड', 'nav.myProduce': 'मेरी उपज', 'nav.addProduce': 'उपज जोड़ें',
   'nav.orders': 'ऑर्डर', 'nav.smartLogistics': 'स्मार्ट लॉजिस्टिक्स', 'nav.aiIntelligence': 'AI इंटेलिजेंस',
-  'nav.payments': 'भुगतान', 'nav.liveMandi': 'लाइव मंडी', 'nav.qualityVerify': 'गुणवत्ता सत्यापन',
+  'nav.payments': 'भुगतान', 'nav.liveMandi': 'लाइव मंडी', 'nav.qualityVerify': 'गुणवत्ता सत्यापन', 'nav.quality': 'गुणवत्ता',
   'nav.traceability': ' ट्रैसेबिलिटी', 'nav.govSchemes': 'सरकारी योजनाएं', 'nav.settings': 'सेटिंग्स',
   'nav.marketplace': 'बाज़ार', 'nav.farmers': 'किसान', 'nav.produce': 'उत्पाद',
   'nav.inventory': 'इन्वेंटरी', 'nav.logistics': 'लॉजिस्टिक्स', 'nav.aiInsights': 'AI सुझाव',

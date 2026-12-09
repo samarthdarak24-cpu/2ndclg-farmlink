@@ -166,7 +166,12 @@ async function planShipmentRoute(shipment: {
   // Depot = the pickup itself for a single-leg shipment, so leg 1 is short and
   // the reported distance reflects the actual haul.
   const start = { name: shipment.pickupName, lat: shipment.pickupLat, lng: shipment.pickupLng };
-  return routeService.optimizeRoute(start, stops, capacityKg, vehicleType, refrigerated);
+  // A single-leg shipment must always get a distance, even when seeded demo
+  // data pairs an oversized load with a small vehicle. Let the solver warn
+  // about the capacity mismatch instead of refusing every stop and returning
+  // a useless 0 km plan.
+  const effectiveCapacity = Math.max(Number(capacityKg) || 0, Math.abs(shipment.loadKg));
+  return routeService.optimizeRoute(start, stops, effectiveCapacity, vehicleType, refrigerated);
 }
 
 // ---------------------------------------------------------------------------

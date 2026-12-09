@@ -46,7 +46,7 @@ interface AiOutlook {
   priceTrend?: string;
   confidence?: number;
   samples?: number;
-  priceHistory?: { date: string; price: number }[];
+  priceHistory?: { date: string; price: number | null; projected?: number | null }[];
 }
 
 const INR = (n: number | null | undefined) =>
@@ -645,8 +645,8 @@ export const LiveMandiPage: React.FC = () => {
                       <LineChart data={ai.priceHistory} margin={{ top: 4, right: 4, left: -24, bottom: 0 }}>
                         <XAxis dataKey="date" tick={{ fontSize: 9, fill: '#7B8579' }} axisLine={false} tickLine={false} />
                         <YAxis hide domain={['dataMin', 'dataMax']} />
-                        <Tooltip formatter={(v: any) => [INR(Number(v)), 'Modal']} />
-                        <Line type="monotone" dataKey="price" stroke="#7C3AED" strokeWidth={2} dot={false} />
+                        <Tooltip formatter={(v: any) => [INR(Number(v)), 'Projected']} />
+                        <Line type="monotone" dataKey="projected" stroke="#7C3AED" strokeWidth={2} dot={false} connectNulls />
                       </LineChart>
                     </ResponsiveContainer>
                   </div>

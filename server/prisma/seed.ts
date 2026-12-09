@@ -288,6 +288,48 @@ async function main() {
     createdListings.push(listing);
   }
 
+  // Demo lifecycle rows for the primary demo farmer.
+  //
+  // Without these the status tabs on My Produce were skewed: every seeded
+  // farmer listing was ACTIVE or SOLD_OUT, so Growing / Ready / Harvested had
+  // nothing to count. These are drafts at different harvest offsets, which the
+  // client derives into Growing (+45d), Ready (+4d) and Harvested (-6d).
+  // Appended after the loop so `createdListings` indexes used by the orders
+  // below stay stable.
+  console.log('🌱 Creating demo lifecycle drafts (growing / ready / harvested)...');
+  const dayOffset = (days: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + days);
+    return d.toISOString().slice(0, 10);
+  };
+  const lifecycleDrafts = [
+    { cropId: tomato.id, cropName: 'Tomato', quantity: 450, expectedPrice: 2900, harvestDays: 45, description: 'Roma tomatoes in the field, expected harvest in about six weeks.', images: JSON.stringify([IMG.tomato]) },
+    { cropId: onion.id, cropName: 'Onion', quantity: 320, expectedPrice: 2200, harvestDays: 4, description: 'Nashik red onions ready to lift within the week.', images: JSON.stringify([IMG.onion]) },
+    { cropId: pomegranate.id, cropName: 'Pomegranate', quantity: 180, expectedPrice: 6500, harvestDays: -6, description: 'Bhagwa pomegranate harvested last week, awaiting grading and listing.', images: JSON.stringify([IMG.pomegranate]) },
+  ];
+  for (const d of lifecycleDrafts) {
+    await prisma.produceListing.create({
+      data: {
+        farmerId: farmer1.id,
+        fpoId: sahyadriFpoId,
+        cropId: d.cropId,
+        cropName: d.cropName,
+        quantity: d.quantity,
+        availableQuantity: d.quantity,
+        unit: 'qtl',
+        expectedPrice: d.expectedPrice,
+        minimumOrderQuantity: 5,
+        qualityGrade: 'A',
+        qualityScore: 90,
+        status: 'DRAFT',
+        harvestDate: dayOffset(d.harvestDays),
+        location: 'Ozar, Pune',
+        description: d.description,
+        images: d.images,
+      },
+    });
+  }
+
   // ============ ORDERS & ESCROW LIFECYCLES ============
   console.log('📑 Creating interlinked orders, payments, and escrows across all lifecycle stages...');
 

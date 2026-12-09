@@ -21,7 +21,7 @@ import { blockchainService } from './services/blockchain.service.js';
 import { weatherService } from './services/weather.service.js';
 import { initWebSocket, notifyUser, notifyNewOrder, notifyPaymentReceived, notifyQualityComplete, notifyOrderStatusUpdate } from './lib/websocket.js';
 import blockchainRouter from './routes/blockchain.js';
-import qualityRouter from './routes/quality.js';
+import qualityRouter, { publicScan } from './routes/quality.js';
 import roboflowRouter from './routes/roboflow.js';
 import codeAssistantRouter from './routes/code-assistant.js';
 import voiceAssistantRouter from './routes/voice-assistant.js';
@@ -896,7 +896,16 @@ app.get('/api/orders', authMiddleware, async (req, res) => {
       where,
       skip: (Number(page) - 1) * Number(limit),
       take: Number(limit),
-      include: { buyer: true, items: { include: { crop: true } }, payment: true, escrow: true },
+      // The seller profile travels with each order so the client can label the
+      // supplier by name. Without it every buyer screen (orders, payments,
+      // suppliers, quality) printed the raw FarmerProfile cuid.
+      include: {
+        buyer: true,
+        farmer: { include: { user: { select: PUBLIC_USER_SELECT } } },
+        items: { include: { crop: true } },
+        payment: true,
+        escrow: true,
+      },
       orderBy: { createdAt: 'desc' },
     });
     
@@ -1639,11 +1648,28 @@ app.get('/api/payments', authMiddleware, async (req, res) => {
 
     // The endpoint used to scope to the farmer only, so a buyer's payments
     // screen was always empty even after paying for an order.
-    const where: any = farmer
-      ? { farmerId: farmer.id }
-      : buyer
-        ? { order: { buyerId: buyer.id } }
-        : { id: '__no_payments_for_this_account__' };
+    let where: any;
+    if (farmer) {
+      where = { farmerId: farmer.id };
+    } else if (buyer) {
+      where = { order: { buyerId: buyer.id } };
+    } else {
+      // FPO account: scope to payments for orders sold by the FPO's member
+      // farmers. `/orders` already has this branch, but `/payments` did not, so
+      // the FPO ledger was permanently empty even with 60+ live orders. The
+      // membership rule is identical to the orders route: farmers who have
+      // listings assigned to this FPO. A sentinel keeps "no members" meaning
+      // "no payments" rather than "no filter".
+      const members = await prisma.produceListing.findMany({
+        where: { fpoId: req.userId! },
+        select: { farmerId: true },
+        distinct: ['farmerId'],
+      });
+      const memberFarmerIds = members.map((m) => m.farmerId).filter(Boolean);
+      where = {
+        farmerId: memberFarmerIds.length ? { in: memberFarmerIds } : '__no_fpo_members__',
+      };
+    }
 
     const payments = await prisma.payment.findMany({
       where,
@@ -1834,7 +1860,23 @@ app.get('/api/quality/scans', authMiddleware, async (req, res) => {
       include: { result: true, certificate: true },
       orderBy: { createdAt: 'desc' },
     });
-    res.json({ success: true, data: scans, timestamp: new Date().toISOString() });
+    // QualityScan stores cropId without a Prisma relation, so resolve display
+    // names here. Legacy rows may point at old ids (`crop-tomato`) that no
+    // longer exist; present those as "Tomato" instead of a raw cuid.
+    const cropIds = [...new Set(scans.map((s) => s.cropId).filter(Boolean))];
+    const crops = await prisma.crop.findMany({
+      where: { id: { in: cropIds } },
+      select: { id: true, name: true },
+    });
+    const cropName = new Map(crops.map((c) => [c.id, c.name]));
+    const labeled = scans.map((s) => {
+      const known = cropName.get(s.cropId);
+      const legacy = s.cropId?.startsWith('crop-')
+        ? s.cropId.slice(5).replace(/^./, (c) => c.toUpperCase())
+        : null;
+      return { ...publicScan(s), cropName: known ?? legacy ?? 'Unknown crop' };
+    });
+    res.json({ success: true, data: labeled, timestamp: new Date().toISOString() });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -2593,14 +2635,33 @@ app.get('/api/fpo/profile', authMiddleware, async (req, res) => {
 
     // There is no dedicated FPO table yet; derive the profile from the user plus
     // the produce/orders the FPO has aggregated.
-    const [listingCount, orderCount, inventory] = await Promise.all([
+    const [listingCount, orderCount, inventory, seat] = await Promise.all([
       prisma.produceListing.count({ where: { fpoId: user.id } }),
       prisma.order.count({ where: { items: { some: { listing: { fpoId: user.id } } } } }),
       prisma.produceListing.aggregate({
         where: { fpoId: user.id, status: 'ACTIVE' },
         _sum: { availableQuantity: true },
       }),
+      // The FPO has no address of its own, so the operating district is taken
+      // from the stock it aggregates (first listing with a location). Without
+      // this the dashboard header and its weather card had no place to point at.
+      prisma.produceListing.findFirst({
+        where: { fpoId: user.id, location: { not: '' } },
+        select: { location: true },
+        orderBy: { createdAt: 'asc' },
+      }),
     ]);
+
+    // Fall back to a member farmer's district when the FPO's own listings carry
+    // no location at all.
+    let district = (seat?.location ?? '').split(',')[0]?.trim() ?? '';
+    let state = '';
+    const member = await prisma.produceListing.findFirst({
+      where: { fpoId: user.id },
+      select: { farmer: { select: { district: true, state: true } } },
+    });
+    if (!district) district = member?.farmer?.district ?? '';
+    state = member?.farmer?.state ?? '';
 
     res.json({
       success: true,
@@ -2612,6 +2673,9 @@ app.get('/api/fpo/profile', authMiddleware, async (req, res) => {
         phone: user.phone,
         role: user.role,
         fpoName: user.name,
+        location: district,
+        district,
+        state,
         listings: listingCount,
         orders: orderCount,
         inventoryQuantity: inventory._sum.availableQuantity ?? 0,

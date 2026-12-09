@@ -147,14 +147,31 @@ function monthLabel(key: string) {
   return `${MONTH_ABBR[Number(m) - 1] ?? '?'}`;
 }
 
+/**
+ * True when a string is really a database id rather than a human label.
+ * Prisma cuids are 25 chars of lowercase base36 starting with "cm".
+ */
+function looksLikeId(value: string | undefined | null): boolean {
+  if (!value) return false;
+  return /^c[a-z0-9]{20,}$/.test(value);
+}
+
 /** Resolve the display name of a seller (FPO row or farmer -> user row). */
 function sellerName(sellerId: string, sellerType: 'FARMER' | 'FPO') {
   if (sellerType === 'FPO') {
-    return db.fpos.find((f) => f.id === sellerId)?.name ?? sellerId;
+    const fpo = db.fpos.find((f) => f.id === sellerId || f.backendId === sellerId || f.userId === sellerId);
+    if (fpo?.name) return fpo.name;
   }
   const profile = db.farmers.find((f) => f.id === sellerId);
   const user = profile ? db.users.find((u) => u.id === profile.userId) : undefined;
-  return user?.name ?? profile?.code ?? sellerId;
+  if (user?.name) return user.name;
+  if (profile?.code && !looksLikeId(profile.code)) return profile.code;
+  // The id may be a *user* id rather than a profile id.
+  const direct = db.users.find((u) => u.id === sellerId);
+  if (direct?.name) return direct.name;
+  // Last resort: never print a raw cuid — show the farmer code if one exists,
+  // otherwise a stable short label.
+  return sellerId ? `Supplier ${sellerId.slice(-4).toUpperCase()}` : '—';
 }
 
 function sellerLocation(sellerId: string, sellerType: 'FARMER' | 'FPO') {
@@ -474,7 +491,11 @@ export function useBuyerSuppliers(): {
       const profile = db.farmers.find((f) => f.id === id);
       const user = profile ? db.users.find((u) => u.id === profile.userId) : undefined;
       const fpo = db.fpos.find((f) => f.id === id);
-      const name = type === 'FPO' ? (fpo?.name ?? id) : sellerName(id, type);
+      // Never fall back to a raw cuid: an FPO's row may be keyed by its code,
+      // its backend id or its user id, so check all three before giving up.
+      const name = type === 'FPO'
+        ? (fpo?.name ?? sellerName(id, type))
+        : sellerName(id, type);
       const state = profile?.state ?? 'Maharashtra';
 
       return {
@@ -503,7 +524,32 @@ export function useBuyerSuppliers(): {
       };
     });
 
-    suppliers.sort((a, b) => b.spend - a.spend || b.completedOrders - a.completedOrders);
+    // The same grower can be reachable through more than one profile row (an
+    // old stub id plus the real one), so fold rows that resolve to the same
+    // name and place into a single directory entry.
+    const merged = new Map<string, SupplierProfile>();
+    suppliers.forEach((sup) => {
+      const key = `${sup.name.trim().toLowerCase()}|${sup.location}`;
+      const prev = merged.get(key);
+      if (!prev) {
+        merged.set(key, sup);
+        return;
+      }
+      prev.crops = [...new Set([...prev.crops, ...sup.crops])];
+      prev.completedOrders += sup.completedOrders;
+      prev.spend += sup.spend;
+      prev.qualityScore = Math.round((prev.qualityScore + sup.qualityScore) / 2);
+      prev.reliabilityScore = Math.max(prev.reliabilityScore, sup.reliabilityScore);
+      if (!prev.phone && sup.phone) prev.phone = sup.phone;
+      if (!prev.image && sup.image) prev.image = sup.image;
+    });
+
+    // Rows with neither stock nor order history are orphan ids from old
+    // listings; they only cluttered the directory with cuid names.
+    const real = [...merged.values()].filter(
+      (sup) => sup.crops.length > 0 || sup.completedOrders > 0 || sup.spend > 0,
+    );
+    real.sort((a, b) => b.spend - a.spend || b.completedOrders - a.completedOrders);
 
     /* ------------- performance trend (from real deliveries) -------------- */
     const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -534,7 +580,7 @@ export function useBuyerSuppliers(): {
       };
     });
 
-    return { suppliers, performance };
+    return { suppliers: real, performance };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version]);
 }
@@ -661,6 +707,8 @@ export function useBuyerOrders(): OrderDetail[] {
 export interface PaymentRow {
   id: string;
   orderId: string;
+  /** Human-readable order reference (KNX-…); the table shows this, not the cuid. */
+  orderNumber?: string;
   transactionId: string;
   sellerName: string;
   crop: string;
@@ -724,6 +772,7 @@ export function useBuyerPayments(): PaymentRow[] {
         return {
           id: p.id,
           orderId: p.orderId,
+          orderNumber: order?.orderNumber,
           transactionId: p.transactionId,
           sellerName: order ? sellerName(order.sellerId, order.sellerType) : '—',
           crop: first?.cropName ?? listing?.cropName ?? '—',
@@ -757,6 +806,10 @@ export interface QualityRow {
   verifiedAt: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'DISPUTED';
   certificateUrl: string;
+  /** Order this scan belongs to — needed to act on its escrow. */
+  orderId?: string;
+  /** Escrow state for that order, so approve/release reflects reality. */
+  escrowStatus?: string;
 }
 
 /**
@@ -811,6 +864,8 @@ export function useBuyerQuality(): QualityRow[] {
           verifiedAt: (q.producedAt ?? listing?.harvestDate ?? '').slice(0, 10),
           status: score >= 85 ? 'APPROVED' : score >= 70 ? 'PENDING' : 'REJECTED',
           certificateUrl: q.certificateId ? `/quality/certificates/${q.certificateId}/pdf` : '',
+          orderId: order?.id,
+          escrowStatus: order ? db.escrows.find((e) => e.orderId === order.id)?.status : undefined,
         };
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps

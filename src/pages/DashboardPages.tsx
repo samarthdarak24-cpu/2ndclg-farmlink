@@ -767,7 +767,7 @@ const ORDER_STATUSES = {
   PENDING_PAYMENT: { label: 'Awaiting Payment', color: 'bg-blue-500', text: 'text-blue-700', bg: 'bg-blue-50', border: 'border-blue-200', gradient: 'from-blue-500 to-blue-600', step: 0 },
   PAYMENT_PROCESSING: { label: 'Payment Processing', color: 'bg-blue-500', text: 'text-blue-700', bg: 'bg-blue-50', border: 'border-blue-200', gradient: 'from-blue-500 to-blue-600', step: 0 },
   ESCROW_FUNDED: { label: 'Escrow Funded', color: 'bg-amber-500', text: 'text-amber-700', bg: 'bg-amber-50', border: 'border-amber-200', gradient: 'from-amber-500 to-amber-600', step: 1 },
-  CONFIRMED: { label: 'Confirmed', color: 'bg-amber-500', text: 'text-amber-700', bg: 'bg-amber-50', border: 'border-amber-200', gradient: 'from-amber-500 to-amber-600', step: 1 },
+  CONFIRMED: { label: 'Accepted', color: 'bg-amber-500', text: 'text-amber-700', bg: 'bg-amber-50', border: 'border-amber-200', gradient: 'from-amber-500 to-amber-600', step: 1 },
   QUALITY_VERIFIED: { label: 'Quality Verified', color: 'bg-orange-500', text: 'text-orange-700', bg: 'bg-orange-50', border: 'border-orange-200', gradient: 'from-orange-500 to-orange-600', step: 2 },
   PICKUP_SCHEDULED: { label: 'Pickup Scheduled', color: 'bg-purple-500', text: 'text-purple-700', bg: 'bg-purple-50', border: 'border-purple-200', gradient: 'from-purple-500 to-purple-600', step: 3 },
   READY_FOR_DISPATCH: { label: 'Ready', color: 'bg-purple-500', text: 'text-purple-700', bg: 'bg-purple-50', border: 'border-purple-200', gradient: 'from-purple-500 to-purple-600', step: 3 },
@@ -951,7 +951,7 @@ const FarmerOrdersPage: React.FC = () => {
                   <div className="flex-1 p-5">
                     <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                       <div className="flex-1">
-                        <div className="flex items-center gap-2 mb-2"><StatusBadge status={o.status} /><span className="font-mono text-sm font-bold text-brand-deep">{o.id}</span></div>
+                        <div className="flex items-center gap-2 mb-2"><StatusBadge status={o.status} /><span className="font-mono text-sm font-bold text-brand-deep">{o.orderNumber ?? o.id}</span></div>
                         <div className="font-semibold text-foreground flex items-center gap-2">{o.buyer.name} {o.buyer.verified && <BadgeCheck className="w-4 h-4 text-brand-primary" />}</div>
                         <div className="text-sm text-foreground-secondary mt-1">{o.items.map((i) => `${CROP_EMOJI[i.crop] || ''} ${i.crop} · ${i.qty} KG × ₹${i.unitPrice}/Qtl`).join(' · ')}</div>
                         <div className="flex items-center gap-3 mt-2 text-xs text-foreground-muted"><span className="flex items-center gap-1"><Truck className="w-3 h-3" /> {o.deliveryDate || 'TBD'}</span><span className="flex items-center gap-1"><CreditCard className="w-3 h-3" /> {o.paymentStatus === 'ESCROW' ? 'Escrow Secured' : o.paymentStatus}</span></div>
@@ -1301,11 +1301,20 @@ const FarmerAIInsightsPage: React.FC = () => {
 
           <div className="grid lg:grid-cols-2 gap-5 mt-5">
             <Panel title={`Demand Forecast — ${crop}`}>
-              {demand?.history ? (
-                <div className="h-56 flex items-end gap-1.5">
-                  {(demand.history as any[]).map((d: any, i: number) => (
-                    <div key={i} className="flex-1 bg-brand-fresh/70 rounded-t" style={{ height: `${Math.max(4, (d.predicted / 100) * 100)}%` }} />
-                  ))}
+              {demand?.history?.length ? (
+                <div className="h-56 flex items-end gap-1.5 overflow-hidden">
+                  {(() => {
+                    const points = demand.history as Array<{ predicted?: number; actual?: number }>;
+                    const peak = Math.max(...points.map((d) => Number(d.predicted) || 0), 1);
+                    return points.map((d, i) => (
+                      <div
+                        key={i}
+                        className="flex-1 min-w-0 bg-brand-fresh/70 rounded-t"
+                        style={{ height: `${Math.max(4, ((Number(d.predicted) || 0) / peak) * 100)}%` }}
+                        title={`Day ${i + 1}: ${Number(d.predicted || 0).toLocaleString('en-IN')} qtl/day`}
+                      />
+                    ));
+                  })()}
                 </div>
               ) : (
                 <Empty text="Run analysis to see forecast." />
@@ -2234,7 +2243,7 @@ const BuyerOrdersPage: React.FC = () => {
             : orders.map((o: any) => (
               <div key={o.id} className="rounded-2xl border border-border bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <div className="font-mono font-semibold text-brand-deep text-sm">{o.id}
+                  <div className="font-mono font-semibold text-brand-deep text-sm">{o.orderNumber ?? o.id}
                     <span className="ml-2"><StatusBadge status={o.status} /></span>
                   </div>
                   <div className="text-sm text-foreground mt-1">
@@ -2460,61 +2469,6 @@ const BuyerSuppliersPage: React.FC = () => {
               ))}
             </div>
           )}
-        </div>
-      )}
-    </DashboardLayout>
-  );
-};
-
-// ====================== BUYER AI RECOMMENDATIONS PAGE ======================
-const BuyerAIInsightsPage: React.FC = () => {
-  const [crop, setCrop] = useState('Tomato');
-  const [demand, setDemand] = useState<any>(null);
-  const [price, setPrice] = useState<any>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-
-  const runAnalysis = async () => {
-    setLoading(true);
-    setError('');
-    await new Promise((r) => setTimeout(r, 800));
-    const mockDemand = { percentageChange: crop === 'Tomato' ? 12.5 : crop === 'Onion' ? -3.2 : 5.8, season: 'Kharif 2026', region: 'Maharashtra' };
-    const mockPrice = { predictedPrice: crop === 'Tomato' ? 2850 : crop === 'Onion' ? 2200 : crop === 'Pomegranate' ? 6800 : 4500, confidence: 0.87, trend: 'UP' };
-    setDemand(mockDemand);
-    setPrice(mockPrice);
-    setLoading(false);
-  };
-
-  useEffect(() => { runAnalysis(); }, [crop]);
-
-  return (
-    <DashboardLayout role="buyer">
-      <h1 className="font-display font-bold text-2xl text-foreground">AI Recommendations</h1>
-      <p className="text-foreground-secondary text-sm">Procurement intelligence powered by marketplace data.</p>
-
-      <div className="flex gap-2 mt-4 flex-wrap">
-        {crops.map((c) => <button key={c} onClick={() => setCrop(c)} className={`px-4 py-2 rounded-full text-sm ${crop === c ? 'bg-brand-deep text-white' : 'bg-white border border-border'}`}>{c}</button>)}
-      </div>
-
-      {loading && <Loading text="Analyzing market data..." />}
-      {error && <ErrorState message={error} onRetry={runAnalysis} />}
-
-      {!loading && !error && (
-        <div className="grid sm:grid-cols-3 gap-4 mt-5">
-          <div className="rounded-2xl bg-white border border-border p-5">
-            <div className="text-[11px] text-foreground-secondary">Demand Trend</div>
-            <div className={`text-2xl font-display font-extrabold ${((demand?.percentageChange ?? 0) >= 0 ? 'text-green-600' : 'text-red-500')}`}>
-              {demand?.percentageChange != null ? `${demand.percentageChange >= 0 ? '+' : ''}${demand.percentageChange}%` : '--'}
-            </div>
-          </div>
-          <div className="rounded-2xl bg-white border border-border p-5">
-            <div className="text-[11px] text-foreground-secondary">Predicted Price</div>
-            <div className="text-2xl font-display font-extrabold text-brand-deep">₹{price?.predictedPrice ?? '--'}/Qtl</div>
-          </div>
-          <div className="rounded-2xl bg-white border border-border p-5">
-            <div className="text-[11px] text-foreground-secondary">Confidence</div>
-            <div className="text-2xl font-display font-extrabold">{price?.confidence != null ? `${Math.round(price.confidence * 100)}%` : '--'}</div>
-          </div>
         </div>
       )}
     </DashboardLayout>
@@ -2826,20 +2780,12 @@ const FpoAggregationPage: React.FC = () => {
     const created: any = await httpFpo.createBatch({
       cropId: selectedCrop.id,
       cropName: selectedCrop.name,
+      items,
     });
     setCreating(false);
     if (!created?.success || !created.data?.batch?.id) {
       setError(created?.message ?? 'Could not create the batch.');
       return;
-    }
-
-    const batchId = created.data.batch.id;
-    for (const item of items) {
-      const added = await httpFpo.addBatchItem(batchId, item);
-      if (!added?.success) {
-        setError(added?.message ?? 'Could not add produce to the batch.');
-        return;
-      }
     }
 
     setShowCreate(false);
@@ -3469,7 +3415,7 @@ const AdminOrdersPage: React.FC = () => {
           testIdPrefix="admin-orders"
           renderCells={(o: any) => (
             <>
-              <td className="py-3 px-4 font-mono font-semibold text-brand-deep">{o.id}</td>
+              <td className="py-3 px-4 font-mono font-semibold text-brand-deep">{o.orderNumber ?? o.id}</td>
               <td className="py-3 px-4 text-foreground">{o.buyer?.name || o.buyerId}</td>
               <td className="py-3 px-4 font-mono text-brand-deep text-right">₹{o.totalAmount?.toLocaleString()}</td>
               <td className="py-3 px-4"><StatusBadge status={o.status} /></td>
@@ -5655,7 +5601,6 @@ export const BuyerPages = {
   Payments: BuyerPaymentsWrapper,
   Traceability: BuyerTraceabilityWrapper,
   AiInsights: BuyerAiInsightsWrapper,
-  AI: BuyerAIInsightsPage,
   Schemes: () => <SchemesPage role="BUYER" />,
   Assistant: () => <AssistantPage role="BUYER" />,
   Analytics: BuyerAnalyticsPage,

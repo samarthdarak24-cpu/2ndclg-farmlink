@@ -3,42 +3,64 @@ import { toast } from './ui';
 import {
   Search, Filter, Plus, Users, MapPin, Phone, Award, Package,
   ChevronRight, X, Calendar, TrendingUp, Eye, Edit3, Wheat,
-  Leaf, CheckCircle, Clock,
+  Leaf, CheckCircle, Clock, Loader2, FileDown,
 } from 'lucide-react';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
 } from 'recharts';
 import { useFpoFarmers, type MemberFarmerRow } from './fpoLive';
 import { CheckAllPanel, type Id } from '../selection';
+import { downloadCsv } from '../../system/csv';
+import { httpFpo } from '../../system/http';
+import { syncNow } from '../../system/backend-sync';
 
-const BulkActions: React.FC<{ selected: Id[]; onDone: () => void }> = ({ selected, onDone }) => (
+const BulkActions: React.FC<{ selected: Id[]; rows: MemberFarmerRow[]; onDone: () => void }> = ({ selected, rows, onDone }) => (
   <>
     <button
-      onClick={() => { toast.success(`Messaging ${selected.length} member(s)`); onDone(); }}
-      className="h-8 px-3 rounded-lg bg-brand-deep text-white text-xs font-medium hover:bg-brand-primary"
-      data-testid="bulk-message"
+      onClick={() => {
+        const picked = rows.filter((r) => selected.includes(r.id));
+        if (!picked.length) {
+          toast.error('Select at least one member to export.');
+          return;
+        }
+        const saved = downloadCsv(
+          picked,
+          [
+            { header: 'Farmer', value: (r) => r.name },
+            { header: 'Village', value: (r) => r.village },
+            { header: 'Location', value: (r) => r.location },
+            { header: 'Phone', value: (r) => r.phone },
+            { header: 'Crops', value: (r) => r.crops.join('; ') },
+            { header: 'Total (kg)', value: (r) => r.totalQuantity },
+            { header: 'Grade', value: (r) => r.quality },
+            { header: 'Land', value: (r) => r.landArea },
+            { header: 'Status', value: (r) => r.status },
+          ],
+          'fpo-members-selection.csv',
+        );
+        toast.success(`Exported ${saved} member${saved === 1 ? '' : 's'}.`);
+        onDone();
+      }}
+      className="h-8 px-3 rounded-lg bg-brand-deep text-white text-xs font-medium hover:bg-brand-primary flex items-center gap-1"
+      data-testid="bulk-export"
     >
-      Send SMS
+      <FileDown className="w-3 h-3" /> Export
     </button>
-    <button
-      onClick={() => { toast.success(`Grading ${selected.length} member(s)`); onDone(); }}
-      className="h-8 px-3 rounded-lg border border-border bg-white text-xs font-medium text-foreground hover:border-brand-fresh"
-      data-testid="bulk-grade"
+    <a
+      href={`tel:${rows.filter((r) => selected.includes(r.id))[0]?.phone || ''}`}
+      className={`h-8 px-3 rounded-lg border border-border bg-white text-xs font-medium flex items-center gap-1 hover:border-brand-fresh ${
+        rows.filter((r) => selected.includes(r.id) && r.phone).length === 1 ? 'text-foreground' : 'text-foreground-muted pointer-events-none opacity-50'
+      }`}
+      data-testid="bulk-call"
     >
-      Assign grade
-    </button>
-    <button
-      onClick={() => { toast.success(`Scheduling collection for ${selected.length} member(s)`); onDone(); }}
-      className="h-8 px-3 rounded-lg border border-border bg-white text-xs font-medium text-foreground hover:border-brand-fresh"
-      data-testid="bulk-schedule"
-    >
-      Schedule pickup
-    </button>
+      <Phone className="w-3 h-3" /> Call member
+    </a>
   </>
 );
 
 const FpoFarmers: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState('All');
+  const [cropFilter, setCropFilter] = useState('All');
   const [selectedFarmer, setSelectedFarmer] = useState<MemberFarmerRow | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
   const [showRecordCollection, setShowRecordCollection] = useState(false);
@@ -47,6 +69,20 @@ const FpoFarmers: React.FC = () => {
   // the note in FpoInventory — resetting only the mirror leaves rows checked.
   const [clearSignal, setClearSignal] = useState(0);
 
+  // Form state for the two write actions. Both call the backend; neither is a
+  // toast-only stub any more.
+  const [farmerCode, setFarmerCode] = useState('');
+  const [addingFarmer, setAddingFarmer] = useState(false);
+  const [collection, setCollection] = useState({
+    farmerId: '',
+    crop: 'Wheat',
+    quantity: '',
+    price: '',
+    grade: 'A',
+    notes: '',
+  });
+  const [savingCollection, setSavingCollection] = useState(false);
+
   // The member roster comes from the shared store (fpoFarmers -> farmers ->
   // users/farms/produce), so a farmer added or a collection recorded anywhere in
   // the app shows up here immediately.
@@ -54,11 +90,18 @@ const FpoFarmers: React.FC = () => {
 
   const allFarmerIds = useMemo(() => farmers.map((f) => f.id), [farmers]);
 
+  // Every crop the roster actually supplies, for the filter dropdown.
+  const cropOptions = useMemo(
+    () => [...new Set(farmers.flatMap((f) => f.crops))].filter(Boolean).sort(),
+    [farmers],
+  );
+
   const filteredFarmers = useMemo(() => {
     let result = farmers;
     if (statusFilter !== 'All') result = result.filter(f => f.status === statusFilter);
+    if (cropFilter !== 'All') result = result.filter(f => f.crops.includes(cropFilter));
     return result;
-  }, [farmers, statusFilter]);
+  }, [farmers, statusFilter, cropFilter]);
 
   const handleSelectionChange = useCallback((ids: Id[]) => setSelectedIds(ids), []);
   const clearSelection = useCallback(() => {
@@ -74,6 +117,94 @@ const FpoFarmers: React.FC = () => {
   }), [farmers]);
 
   const topFarmers = [...farmers].sort((a, b) => b.totalQuantity - a.totalQuantity).slice(0, 5);
+
+  // Attach an existing farmer account to this FPO by their farmer ID code.
+  // The backend links membership by tagging the farmer's listings with this
+  // FPO, so the code (not a name) is what it needs.
+  const handleAddFarmer = async () => {
+    const code = farmerCode.trim();
+    if (!code) {
+      toast.error('Enter the farmer ID code.');
+      return;
+    }
+    setAddingFarmer(true);
+    try {
+      const res = await httpFpo.addFarmer(code);
+      if (!res?.success) {
+        toast.error(res?.message || 'Could not add that farmer.');
+        return;
+      }
+      await syncNow();
+      toast.success(`Farmer ${code} added.`);
+      setFarmerCode('');
+      setShowAddForm(false);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not add that farmer.');
+    } finally {
+      setAddingFarmer(false);
+    }
+  };
+
+  // Recording a collection publishes the harvested quantity as FPO stock under
+  // the selected member, which is what the backend models a collection as.
+  const handleRecordCollection = async () => {
+    const farmerId = collection.farmerId || selectedFarmer?.id || '';
+    const qty = Number(collection.quantity);
+    const price = Number(collection.price);
+    if (!farmerId) {
+      toast.error('Choose the farmer this collection came from.');
+      return;
+    }
+    if (!Number.isFinite(qty) || qty <= 0) {
+      toast.error('Enter a quantity greater than zero.');
+      return;
+    }
+    if (!Number.isFinite(price) || price <= 0) {
+      toast.error('Enter the price per unit.');
+      return;
+    }
+    setSavingCollection(true);
+    try {
+      const res = await httpFpo.createListing({
+        cropName: collection.crop,
+        quantity: qty,
+        expectedPrice: price,
+        // Attribute the collection to the member it was recorded for, not to
+        // whichever member the backend happens to list first.
+        farmerId,
+        unit: 'kg',
+        qualityGrade: collection.grade,
+        harvestDate: new Date().toISOString().slice(0, 10),
+        status: 'ACTIVE',
+      });
+      if (!res?.success) {
+        toast.error(res?.message || 'Could not record the collection.');
+        return;
+      }
+      await syncNow();
+      toast.success(`Recorded ${qty} kg of ${collection.crop}.`);
+      setCollection({ farmerId: '', crop: 'Wheat', quantity: '', price: '', grade: 'A', notes: '' });
+      setShowRecordCollection(false);
+      setSelectedFarmer(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not record the collection.');
+    } finally {
+      setSavingCollection(false);
+    }
+  };
+
+  const openCollectionFor = (farmer: MemberFarmerRow) => {
+    setCollection({
+      farmerId: farmer.id,
+      crop: farmer.crops[0] ?? 'Wheat',
+      quantity: '',
+      price: '',
+      grade: farmer.quality || 'A',
+      notes: '',
+    });
+    setSelectedFarmer(farmer);
+    setShowRecordCollection(true);
+  };
 
   return (
     <div className="space-y-6">
@@ -156,9 +287,17 @@ const FpoFarmers: React.FC = () => {
           <option value="Pending">Pending</option>
           <option value="Inactive">Inactive</option>
         </select>
-        <button onClick={() => toast.success('Advanced filters')} className="h-10 px-4 rounded-xl border border-border bg-white text-sm font-medium text-foreground flex items-center gap-2 hover:border-brand-fresh">
-          <Filter className="w-4 h-4" /> Filters
-        </button>
+        <select
+          value={cropFilter}
+          onChange={(e) => setCropFilter(e.target.value)}
+          className="h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+          aria-label="Filter by crop"
+        >
+          <option value="All">All Crops</option>
+          {cropOptions.map((crop) => (
+            <option key={crop} value={crop}>{crop}</option>
+          ))}
+        </select>
       </div>
 
       {/* Members list with check-all selection */}
@@ -178,7 +317,7 @@ const FpoFarmers: React.FC = () => {
           { key: 'actions', label: '', className: 'w-32' },
         ]}
         bulkActions={
-          <BulkActions selected={selectedIds} onDone={clearSelection} />
+          <BulkActions selected={selectedIds} rows={filteredFarmers} onDone={clearSelection} />
         }
         onSelectionChange={handleSelectionChange}
         clearSignal={clearSignal}
@@ -220,7 +359,7 @@ const FpoFarmers: React.FC = () => {
                 <Eye className="w-3 h-3" /> View
               </button>
               <button
-                onClick={() => { setSelectedFarmer(farmer); setShowRecordCollection(true); }}
+                onClick={() => openCollectionFor(farmer)}
                 aria-label={`Record collection for ${farmer.name}`}
                 className="h-8 px-2.5 rounded-lg bg-brand-deep text-white text-xs font-medium hover:bg-brand-primary"
               >
@@ -272,7 +411,7 @@ const FpoFarmers: React.FC = () => {
                 </div>
               </div>
               <div className="flex gap-2">
-                <button onClick={() => { setSelectedFarmer(null); setShowRecordCollection(true); }} className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary">Record Collection</button>
+                <button onClick={() => { if (selectedFarmer) openCollectionFor(selectedFarmer); else { setShowRecordCollection(true); } }} className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary">Record Collection</button>
                 <button onClick={() => setSelectedFarmer(null)} className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground">Close</button>
               </div>
             </div>
@@ -289,27 +428,28 @@ const FpoFarmers: React.FC = () => {
               <button onClick={() => setShowAddForm(false)} className="w-8 h-8 rounded-full bg-[#F5F6EF] flex items-center justify-center"><X className="w-4 h-4" /></button>
             </div>
             <div className="p-5 space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div><label className="text-xs text-foreground-secondary block mb-1">Full Name</label><input placeholder="Enter name" className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh" /></div>
-                <div><label className="text-xs text-foreground-secondary block mb-1">Phone</label><input placeholder="+91 XXXXX XXXXX" className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh" /></div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div><label className="text-xs text-foreground-secondary block mb-1">Village</label><input placeholder="Village name" className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh" /></div>
-                <div><label className="text-xs text-foreground-secondary block mb-1">Land Area</label><input placeholder="e.g. 5.5 acres" className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh" /></div>
-              </div>
+              <p className="text-xs text-foreground-secondary">
+                Membership is linked by the farmer's ID code. The farmer must already have an
+                account with at least one unassigned produce listing.
+              </p>
               <div>
-                <label className="text-xs text-foreground-secondary block mb-1">Crops</label>
-                <div className="flex flex-wrap gap-2">
-                  {['Wheat', 'Tomato', 'Onion', 'Pomegranate', 'Grapes', 'Soybean', 'Potato'].map(crop => (
-                    <button key={crop} className="px-3 py-1 rounded-full border border-border text-xs font-medium text-foreground hover:border-brand-fresh hover:bg-[#EEF3E8]">
-                      {crop}
-                    </button>
-                  ))}
-                </div>
+                <label className="text-xs text-foreground-secondary block mb-1">Farmer ID Code *</label>
+                <input
+                  value={farmerCode}
+                  onChange={(e) => setFarmerCode(e.target.value)}
+                  placeholder="e.g. FRM-1024"
+                  className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+                />
               </div>
               <div className="flex gap-2">
-                <button onClick={() => setShowAddForm(false)} className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground">Cancel</button>
-                <button onClick={() => { toast.success('Farmer added successfully!'); setShowAddForm(false); }} className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary">Add Farmer</button>
+                <button onClick={() => { setShowAddForm(false); setFarmerCode(''); }} className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground">Cancel</button>
+                <button
+                  onClick={handleAddFarmer}
+                  disabled={addingFarmer}
+                  className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  {addingFarmer ? <Loader2 className="w-4 h-4 animate-spin" /> : null} Add Farmer
+                </button>
               </div>
             </div>
           </div>
@@ -332,28 +472,77 @@ const FpoFarmers: React.FC = () => {
               )}
               <div className="grid grid-cols-2 gap-3">
                 <div><label className="text-xs text-foreground-secondary block mb-1">Farmer</label>
-                  <select className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh">
+                  <select
+                    value={collection.farmerId}
+                    onChange={(e) => setCollection((c) => ({ ...c, farmerId: e.target.value }))}
+                    className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+                  >
+                    <option value="">Select farmer…</option>
                     {farmers.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
                   </select>
                 </div>
                 <div><label className="text-xs text-foreground-secondary block mb-1">Crop</label>
-                  <select className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh">
-                    <option>Wheat</option><option>Tomato</option><option>Onion</option><option>Pomegranate</option><option>Grapes</option><option>Soybean</option><option>Potato</option>
+                  <select
+                    value={collection.crop}
+                    onChange={(e) => setCollection((c) => ({ ...c, crop: e.target.value }))}
+                    className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+                  >
+                    {['Wheat', 'Tomato', 'Onion', 'Pomegranate', 'Grapes', 'Soybean', 'Potato'].map(c => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
                   </select>
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
-                <div><label className="text-xs text-foreground-secondary block mb-1">Quantity (KG)</label><input type="number" placeholder="500" className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh" /></div>
-                <div><label className="text-xs text-foreground-secondary block mb-1">Quality Grade</label>
-                  <select className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh">
-                    <option>A+</option><option>A</option><option>B</option><option>C</option>
-                  </select>
+                <div>
+                  <label className="text-xs text-foreground-secondary block mb-1">Quantity (KG)</label>
+                  <input
+                    type="number"
+                    value={collection.quantity}
+                    onChange={(e) => setCollection((c) => ({ ...c, quantity: e.target.value }))}
+                    placeholder="500"
+                    className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-foreground-secondary block mb-1">Price / KG (₹)</label>
+                  <input
+                    type="number"
+                    value={collection.price}
+                    onChange={(e) => setCollection((c) => ({ ...c, price: e.target.value }))}
+                    placeholder="25"
+                    className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+                  />
                 </div>
               </div>
-              <div><label className="text-xs text-foreground-secondary block mb-1">Notes</label><textarea placeholder="Any observations..." className="w-full h-16 px-3 py-2 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh resize-none" /></div>
+              <div>
+                <label className="text-xs text-foreground-secondary block mb-1">Quality Grade</label>
+                <select
+                  value={collection.grade}
+                  onChange={(e) => setCollection((c) => ({ ...c, grade: e.target.value }))}
+                  className="w-full h-10 px-3 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+                >
+                  <option value="A+">A+</option><option value="A">A</option><option value="B">B</option><option value="C">C</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-xs text-foreground-secondary block mb-1">Notes</label>
+                <textarea
+                  value={collection.notes}
+                  onChange={(e) => setCollection((c) => ({ ...c, notes: e.target.value }))}
+                  placeholder="Any observations..."
+                  className="w-full h-16 px-3 py-2 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh resize-none"
+                />
+              </div>
               <div className="flex gap-2">
                 <button onClick={() => { setShowRecordCollection(false); setSelectedFarmer(null); }} className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground">Cancel</button>
-                <button onClick={() => { toast.success('Collection recorded successfully!'); setShowRecordCollection(false); setSelectedFarmer(null); }} className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary">Record Collection</button>
+                <button
+                  onClick={handleRecordCollection}
+                  disabled={savingCollection}
+                  className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  {savingCollection ? <Loader2 className="w-4 h-4 animate-spin" /> : null} Record Collection
+                </button>
               </div>
             </div>
           </div>

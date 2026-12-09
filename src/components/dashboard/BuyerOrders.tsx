@@ -1,10 +1,12 @@
 import React, { useState, useMemo, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence, type Variants } from 'framer-motion';
 import {
   Search, Eye, X, Truck, Package, CheckCircle, Download, RefreshCw,
 } from 'lucide-react';
 import { useBuyerOrders, statusMeta } from './buyerLive';
 import { toast } from './ui';
+import { downloadCsv } from '../../system/csv';
 import {
   CheckAllBar,
   CheckAllCheckbox,
@@ -66,6 +68,7 @@ const payTone = (status?: string): string => {
 
 const BuyerOrders: React.FC = () => {
   const orders = useBuyerOrders();
+  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<OrderTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -231,14 +234,48 @@ const BuyerOrders: React.FC = () => {
           actions={
             <>
               <button
-                onClick={() => { toast.success(`Exporting ${summary.count} order(s)`); clearSelection(); }}
+                onClick={() => {
+                  const picked = filtered.filter((o) => selectedSet.has(o.id));
+                  if (!picked.length) {
+                    toast.error('Select at least one order to export.');
+                    return;
+                  }
+                  const saved = downloadCsv(
+                    picked,
+                    [
+                      { header: 'Order', value: (o) => o.orderNumber ?? o.id },
+                      { header: 'Crop', value: (o) => o.crop },
+                      { header: 'Variety', value: (o) => o.variety ?? '' },
+                      { header: 'Quantity', value: (o) => o.quantity },
+                      { header: 'Seller', value: (o) => o.sellerName },
+                      { header: 'Status', value: (o) => o.status },
+                      { header: 'Payment', value: (o) => o.paymentStatus ?? '' },
+                      { header: 'Total (INR)', value: (o) => o.totalAmount },
+                      { header: 'Delivery', value: (o) => o.deliveryLocation },
+                      { header: 'ETA', value: (o) => o.eta ?? '' },
+                      { header: 'Ordered', value: (o) => o.orderedAt },
+                    ],
+                    'buyer-orders-selection.csv',
+                  );
+                  toast.success(`Exported ${saved} order${saved === 1 ? '' : 's'}.`);
+                  clearSelection();
+                }}
                 className="h-8 rounded-lg border border-border bg-white px-3 text-xs font-medium text-foreground hover:border-brand-primary"
                 data-testid="orders-bulk-export"
               >
                 Export
               </button>
               <button
-                onClick={() => { toast.success(`Tracking ${summary.count} order(s)`); clearSelection(); }}
+                onClick={() => {
+                  const picked = filtered.filter((o) => selectedSet.has(o.id));
+                  if (!picked.length) {
+                    toast.error('Select at least one order to track.');
+                    return;
+                  }
+                  // Tracking lives on the traceability screen, which reads the
+                  // same store — so this opens the real shipment history.
+                  navigate('/buyer/traceability');
+                }}
                 className="h-8 rounded-lg bg-brand-deep px-3 text-xs font-medium text-white hover:bg-brand-primary"
                 data-testid="orders-bulk-track"
               >

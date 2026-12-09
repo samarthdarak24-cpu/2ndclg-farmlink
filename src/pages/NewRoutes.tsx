@@ -23,6 +23,31 @@ import { DashboardLayout } from '../components/dashboard/DashboardLayout';
 import { Panel, MetricCard, Recommendation } from '../components/dashboard/parts';
 import { strictGet, strictPost, ApiError } from '../system/http';
 
+// Quantity in batch/traceability rows may be stored in kg or quintals (qtl).
+// 1 qtl = 100 kg. These helpers normalise so the UI always shows the right unit.
+function quantityFactor(unit: string | undefined): number {
+  const u = String(unit ?? '').toLowerCase();
+  if (u.includes('qtl') || u.includes('quintal')) return 100;
+  if (u.includes('kg')) return 1;
+  if (u.includes('ton') || u.includes('tonne')) return 1000;
+  return 1;
+}
+
+function quantityKg(qty: number, unit?: string): number {
+  return qty * quantityFactor(unit);
+}
+
+function formatQuantity(qty: number, unit?: string): string {
+  const kg = quantityKg(qty, unit);
+  if (unit && (unit.toLowerCase().includes('qtl') || unit.toLowerCase().includes('quintal'))) {
+    return `${qty} qtl (${kg.toLocaleString('en-IN')} kg)`;
+  }
+  if (unit && (unit.toLowerCase().includes('ton') || unit.toLowerCase().includes('tonne'))) {
+    return `${qty} T (${kg.toLocaleString('en-IN')} kg)`;
+  }
+  return kg >= 1000 ? `${(kg / 1000).toFixed(1)} T` : `${kg.toLocaleString('en-IN')} kg`;
+}
+
 // ---------------------------------------------------------------------------
 // Shared loading / error / empty plumbing (Phase 19).
 // ---------------------------------------------------------------------------
@@ -179,7 +204,7 @@ export const FpoLotsPage: React.FC = () => {
         <>
           <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
             <MetricCard label="Aggregated lots" value={num(batches.length)} icon={<Layers className="h-4 w-4" />} />
-            <MetricCard label="Pooled quantity" value={`${num(totalQty)} qtl`} icon={<Boxes className="h-4 w-4" />} accent />
+            <MetricCard label="Pooled quantity" value={`${num(formatQuantity(totalQty, 'kg'))} kg`} icon={<Boxes className="h-4 w-4" />} accent />
             <MetricCard label="Pool value" value={money(totalValue)} icon={<IndianRupee className="h-4 w-4" />} />
             <MetricCard label="Supplying farmers" value={num(new Set(batches.flatMap((b) => (b.items ?? []).map((i: any) => i.farmerId))).size)} icon={<Users className="h-4 w-4" />} />
           </div>
@@ -207,7 +232,7 @@ export const FpoLotsPage: React.FC = () => {
                         </p>
                       </div>
                       <div className="text-right">
-                        <div className="font-display text-lg font-bold text-foreground">{num(b.totalQuantity)} qtl</div>
+                        <div className="font-display text-lg font-bold text-foreground">{formatQuantity(b.totalQuantity, b.unit)}</div>
                         <div className="text-xs text-brand-deep">{money(b.value)}</div>
                       </div>
                     </div>
@@ -227,7 +252,7 @@ export const FpoLotsPage: React.FC = () => {
                             {items.map((i: any, idx: number) => (
                               <tr key={i.id ?? `${b.id}-${idx}`}>
                                 <td className="px-3 py-2 text-foreground">{i.farmer?.name ?? i.farmerName ?? '—'}</td>
-                                <td className="px-3 py-2 font-mono text-foreground">{num(i.quantity)} qtl</td>
+                                <td className="px-3 py-2 font-mono text-foreground">{formatQuantity(i.quantity, i.unit)}</td>
                                 <td className="px-3 py-2">{i.qualityGrade ? <Pill tone={gradeTone(i.qualityGrade)}>{i.qualityGrade}</Pill> : '—'}</td>
                                 <td className="px-3 py-2 font-mono text-foreground-secondary">{i.pricePerKg ? `${money(i.pricePerKg)}/kg` : '—'}</td>
                               </tr>
@@ -1081,9 +1106,9 @@ export const BuyerLogisticsPage: React.FC = () => {
                       <p className="mt-1.5 text-xs text-foreground-secondary">{s.cropName} · {num(s.loadKg)} kg</p>
                     </div>
                     <div className="text-right text-xs">
-                      <div className="font-mono font-bold text-foreground">{s.distanceKm != null ? `${s.distanceKm} km` : '—'}</div>
+                      <div className="font-mono font-bold text-foreground">{s.distanceKm != null ? `${Number(s.distanceKm).toFixed(1)} km` : '—'}</div>
                       <div className="text-foreground-muted">
-                        {s.etaMinutes != null ? `~${Math.round(Number(s.etaMinutes) / 60)} h ${Number(s.etaMinutes) % 60} m` : '—'}
+                        {s.etaMinutes != null ? `~${Math.floor(Number(s.etaMinutes) / 60)} h ${Math.round(Number(s.etaMinutes)) % 60} m` : '—'}
                       </div>
                     </div>
                   </div>
