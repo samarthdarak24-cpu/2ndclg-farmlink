@@ -775,9 +775,12 @@ export const FarmerAIIntelligencePage: React.FC = () => {
               )}
 
               {qualityResult.certificateUrl && (
-                <button className="w-full px-4 py-2.5 text-sm font-medium text-white bg-brand-deep hover:bg-brand-deep/90 rounded-xl transition-colors">
-                  Download Quality Certificate
-                </button>
+                <button
+                    onClick={() => window.open(qualityResult.certificateUrl, '_blank', 'noopener,noreferrer')}
+                    className="w-full px-4 py-2.5 text-sm font-medium text-white bg-brand-deep hover:bg-brand-deep/90 rounded-xl transition-colors"
+                  >
+                    Download Quality Certificate
+                  </button>
               )}
             </>
           )}
