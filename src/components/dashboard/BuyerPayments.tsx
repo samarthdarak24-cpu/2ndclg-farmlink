@@ -277,7 +277,7 @@ const BuyerPayments: React.FC = () => {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-lg font-semibold text-[#18221C]">Payments</h2>
+          <h1 className="text-lg font-semibold text-[#18221C]">Payments</h1>
           <p className="text-xs text-[#687268]">Manage procurement payments and track spending</p>
         </div>
         <button onClick={() => { downloadPaymentsCsv(payments, 'kisannexus-payment-statement.csv'); toast.success('Payment statement downloaded.'); }} className="h-10 px-4 rounded-xl border border-[rgba(30,50,30,0.12)] bg-white text-sm font-medium text-[#18221C] hover:border-[#3F6B3F] flex items-center gap-2">

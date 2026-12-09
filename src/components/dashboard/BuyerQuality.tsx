@@ -183,7 +183,7 @@ const BuyerQuality: React.FC = () => {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-lg font-semibold text-[#18221C]">Quality Verification</h2>
+          <h1 className="text-lg font-semibold text-[#18221C]">Quality Verification</h1>
           <p className="text-xs text-[#687268]">Review AI quality assessments and batch certifications</p>
         </div>
         <button

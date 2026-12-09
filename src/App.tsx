@@ -96,8 +96,10 @@ const subRoutes: Record<string, { seg: string; label: string }[]> = {
   ],
   fpo: [
     { seg: 'farmers', label: 'Farmers' }, { seg: 'produce', label: 'Produce' },
-    { seg: 'stock-hub', label: 'Stock Hub' }, { seg: 'lots', label: 'Aggregated Lots' },
-    { seg: 'inventory', label: 'Inventory' },
+    { seg: 'stock-hub', label: 'Stock Hub' }, { seg: 'aggregation', label: 'Aggregation' },
+    { seg: 'lots', label: 'Aggregated Lots' }, { seg: 'listings', label: 'Listings' },
+    { seg: 'inventory', label: 'Inventory' }, { seg: 'notifications', label: 'Notifications' },
+    { seg: 'profile', label: 'Profile' }, { seg: 'settlements', label: 'Settlements' },
     { seg: 'orders', label: 'Orders' }, { seg: 'buyers', label: 'Buyers' },
     { seg: 'marketplace', label: 'Marketplace' },
     { seg: 'requirements', label: 'Buyer Requirements' },
@@ -113,6 +115,8 @@ const subRoutes: Record<string, { seg: string; label: string }[]> = {
   buyer: [
     { seg: 'marketplace', label: 'Marketplace' }, { seg: 'orders', label: 'Orders' },
     { seg: 'suppliers', label: 'Suppliers' }, { seg: 'procurement', label: 'Procurement Hub' },
+    { seg: 'bulk-procurement', label: 'Bulk Procurement' }, { seg: 'insights', label: 'Insights' },
+    { seg: 'profile', label: 'Profile' },
     { seg: 'requirements', label: 'Requirements' }, { seg: 'matches', label: 'Supplier Matches' },
     { seg: 'bids', label: 'Supplier Bids' },
     { seg: 'quality', label: 'Quality' }, { seg: 'traceability', label: 'Traceability' },
@@ -332,6 +336,11 @@ export const AppContent: React.FC = () => {
     fpo: {
       farmers: <DashboardZone zone="fpo" page="Farmers" />, produce: <DashboardZone zone="fpo" page="Produce" />,
       'stock-hub': <DashboardZone zone="fpo" page="Aggregation" />,
+      aggregation: <DashboardZone zone="fpo" page="Aggregation" />,
+      listings: <DashboardZone zone="fpo" page="Produce" />,
+      notifications: <DashboardZone zone="fpo" page="Dashboard" />,
+      profile: <DashboardZone zone="fpo" page="Settings" />,
+      settlements: <DashboardZone zone="fpo" page="Settlements" />,
       lots: <FpoLotsPage />,
       orders: <DashboardZone zone="fpo" page="Orders" />, buyers: <DashboardZone zone="fpo" page="Buyers" />,
       analytics: <DashboardZone zone="fpo" page="Analytics" />,
@@ -352,6 +361,9 @@ export const AppContent: React.FC = () => {
     buyer: {
       marketplace: <DashboardZone zone="buyer" page="Marketplace" />, orders: <DashboardZone zone="buyer" page="Orders" />, suppliers: <DashboardZone zone="buyer" page="Suppliers" />,
       procurement: <DashboardZone zone="buyer" page="Procurement" />,
+      'bulk-procurement': <DashboardZone zone="buyer" page="Procurement" />,
+      insights: <DashboardZone zone="buyer" page="AiInsights" />,
+      profile: <DashboardZone zone="buyer" page="Settings" />,
       requirements: <DashboardZone zone="buyer" page="Requirements" />,
       matches: <BuyerMatchesPage />,
       bids: <BuyerBidsPage />,

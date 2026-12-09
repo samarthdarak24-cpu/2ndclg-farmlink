@@ -161,7 +161,7 @@ const FpoPayments: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-foreground">Payments</h2>
+          <h1 className="text-2xl font-bold text-foreground">Payments</h1>
           <p className="text-sm text-foreground-secondary mt-1">Track receivables, settlements, and platform fees</p>
         </div>
         <div className="flex items-center gap-2">

@@ -226,7 +226,7 @@ const FpoAiInsights: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-foreground">AI Insights</h2>
+          <h1 className="text-2xl font-bold text-foreground">AI Insights</h1>
           <p className="text-sm text-foreground-secondary mt-1">Demand forecasts, recommendations, and risk alerts</p>
         </div>
         <button onClick={() => setReloadKey((k) => k + 1)} className="px-4 py-2.5 bg-brand-deep text-white rounded-lg text-sm font-medium hover:bg-brand-primary transition-colors shadow-sm flex items-center gap-2">

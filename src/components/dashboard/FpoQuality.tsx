@@ -112,7 +112,7 @@ const FpoQuality: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-foreground">Quality Verification</h2>
+          <h1 className="text-2xl font-bold text-foreground">Quality Verification</h1>
           <p className="text-sm text-foreground-secondary mt-1">AI-powered quality scanning and certification</p>
         </div>
         <button onClick={openRealScanner} className="px-4 py-2.5 bg-brand-deep text-white rounded-lg text-sm font-medium hover:bg-brand-primary transition-colors shadow-sm flex items-center gap-2">

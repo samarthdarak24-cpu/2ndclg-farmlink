@@ -508,7 +508,7 @@ export const ProducePage: React.FC = () => {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-lg font-semibold text-[#18221C]">My Produce</h2>
+          <h1 className="text-lg font-semibold text-[#18221C]">My Produce</h1>
           <p className="text-xs text-[#687268]">Manage your crops, inventory, and marketplace listings</p>
         </div>
         <button onClick={() => setShowAddProduce(true)} className="h-10 px-4 rounded-xl bg-[#3F6B3F] text-white text-sm font-medium hover:bg-[#2d5a3d] flex items-center gap-2">

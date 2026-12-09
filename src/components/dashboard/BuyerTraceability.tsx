@@ -37,7 +37,7 @@ const BuyerTraceability: React.FC = () => {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-lg font-semibold text-[#18221C]">Traceability</h2>
+          <h1 className="text-lg font-semibold text-[#18221C]">Traceability</h1>
           <p className="text-xs text-[#687268]">Track produce from farm to delivery with full transparency</p>
         </div>
       </div>

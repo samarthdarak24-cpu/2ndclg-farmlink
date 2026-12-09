@@ -132,7 +132,7 @@ const BuyerOrders: React.FC = () => {
       {/* ------------------------------- header ------------------------------- */}
       <motion.div variants={item} className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h2 className="font-display text-xl font-bold tracking-tight text-foreground">Order Management</h2>
+          <h1 className="font-display text-xl font-bold tracking-tight text-foreground">Order Management</h1>
           <p className="mt-0.5 text-xs text-foreground-secondary">
             Track and manage every order placed on the marketplace.
           </p>

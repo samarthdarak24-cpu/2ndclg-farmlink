@@ -245,7 +245,7 @@ const BuyerAiInsights: React.FC = () => {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-lg font-semibold text-[#18221C]">AI Insights</h2>
+          <h1 className="text-lg font-semibold text-[#18221C]">AI Insights</h1>
           <p className="text-xs text-[#687268]">AI-powered procurement intelligence and recommendations</p>
         </div>
         <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-violet-50 border border-violet-200">

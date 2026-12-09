@@ -185,7 +185,7 @@ const BuyerSuppliers: React.FC = () => {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-lg font-semibold text-[#18221C]">Supplier / FPO Directory</h2>
+          <h1 className="text-lg font-semibold text-[#18221C]">Supplier / FPO Directory</h1>
           <p className="text-xs text-[#687268]">Manage your network of verified FPO suppliers</p>
         </div>
         <button onClick={() => setShowFavoritesOnly(!showFavoritesOnly)}

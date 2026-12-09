@@ -404,9 +404,28 @@ fpoModuleRouter.get(
             })
             .filter((i) => i.quantity > 0);
 
-          const eventValue = items.reduce((s, i) => s + i.quantity * i.pricePerKg, 0);
           const qtyKg = b.unit === 'kg' ? Number(b.quantity) : Number(b.quantity) * kgFactor(b.unit);
-          const marketValue = qtyKg * ((priceMap.get(b.cropId) ?? 0) / 100);
+          const marketPricePerKg = (priceMap.get(b.cropId) ?? 0) / 100;
+
+          // Legacy/seeded batches were created without AGGREGATED event
+          // metadata, so the contribution table was empty and the UI printed
+          // "No member lots recorded" on every batch. Fall back to the batch's
+          // own farmer + quantity, which is a real stored contribution.
+          if (!items.length && qtyKg > 0) {
+            items.push({
+              id: b.id,
+              farmerId: b.farmerId,
+              farmer: { name: farmerMap.get(b.farmerId) ?? b.farmerId },
+              produceId: '',
+              quantity: qtyKg,
+              qualityGrade: b.qualityGrade ?? 'B',
+              pricePerKg: marketPricePerKg,
+              crop: cropMap.get(b.cropId) ?? 'Unknown',
+            });
+          }
+
+          const eventValue = items.reduce((s, i) => s + i.quantity * i.pricePerKg, 0);
+          const marketValue = qtyKg * marketPricePerKg;
 
           return {
             id: b.id,
@@ -420,8 +439,8 @@ fpoModuleRouter.get(
             totalQuantity: qtyKg,
             qualityGrade: b.qualityGrade ?? 'B',
           };
-        }),
-        total: batches.length,
+        }).filter((b) => b.totalQuantity > 0),
+        total: batches.filter((b) => Number(b.quantity) > 0).length,
       })
     );
   })

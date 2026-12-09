@@ -319,6 +319,7 @@ export const PaymentsPage: React.FC = () => {
       animate="show"
       variants={container}
     >
+      <h1 className="sr-only">Payments</h1>
       {/* 1. Payment Overview */}
       <motion.div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" variants={container}>
         <motion.div variants={item}>

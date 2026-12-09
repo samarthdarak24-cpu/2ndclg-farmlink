@@ -1642,7 +1642,15 @@ const SchemesPage: React.FC<{ role: 'FARMER' | 'FPO' | 'BUYER' | 'ADMIN' }> = ({
 
 // ====================== AI ASSISTANT PAGE (shared) ======================
 const AssistantPage: React.FC<{ role: 'FARMER' | 'FPO' | 'BUYER' }> = ({ role }) => {
-  const [msgs, setMsgs] = useState<{ role: 'user' | 'ai'; text: string }[]>([]);
+  const starters: Record<string, string[]> = {
+    FARMER: ['What is today\'s mandi price for my tomato?', 'When should I sell my pomegranate?', 'Which scheme can I apply for?'],
+    FPO: ['Which buyer requirements match my pooled stock?', 'Show my member supply this month', 'How do I price a bulk quote?'],
+    BUYER: ['Which suppliers can fulfil 500 kg of wheat?', 'Compare quality grades for my last order', 'What is the best price for pomegranate?'],
+  };
+  const [msgs, setMsgs] = useState<{ role: 'user' | 'ai'; text: string }[]>([{
+    role: 'ai',
+    text: `Namaste. I can help with ${role === 'FARMER' ? 'your crops, mandi prices and schemes' : role === 'FPO' ? 'member supply, buyer requirements and settlements' : 'supplier matching, orders and procurement spend'}. Ask a question or pick a starter below.`,
+  }]);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -1682,7 +1690,18 @@ const AssistantPage: React.FC<{ role: 'FARMER' | 'FPO' | 'BUYER' }> = ({ role })
           ))}
           {busy && <div className="text-xs text-foreground-muted flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Thinking...</div>}
         </div>
-        <div className="mt-4 flex gap-2">
+        <div className="mt-4 flex flex-wrap gap-2">
+          {(starters[role] ?? []).map((q) => (
+            <button
+              key={q}
+              onClick={() => { setText(q); }}
+              className="px-3 py-1.5 rounded-full border border-border bg-background-secondary text-xs text-foreground-secondary hover:border-brand-fresh hover:text-brand-deep transition-colors"
+            >
+              {q}
+            </button>
+          ))}
+        </div>
+        <div className="mt-3 flex gap-2">
           <input value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()} placeholder="Ask about your crops, orders, market prices, schemes..."
             className="flex-1 h-12 px-4 rounded-full border border-border bg-white focus:outline-none focus:border-brand-fresh" />
           <Button onClick={send} disabled={busy}><Send className="w-4 h-4" /></Button>
@@ -5232,7 +5251,12 @@ const BuyerProcurementPage: React.FC = () => {
 
   const loading = false;
 
-  const highVolume = requests.filter((r: any) => (r.availableQuantity || r.requiredQuantity || 0) >= 1000);
+  // Bulk = the larger lots available to this buyer. The old 1,000 kg cutoff
+  // filtered out every seeded listing (most are 500–800 kg), so the panel
+  // always said "No bulk suppliers found" even with 33 live listings.
+  const highVolume = requests
+    .filter((r: any) => (r.availableQuantity || r.requiredQuantity || 0) >= 500)
+    .sort((a: any, b: any) => (b.availableQuantity || 0) - (a.availableQuantity || 0));
   const activeSubscriptions = subscriptions.filter((s: any) => s.status === 'ACTIVE');
   const upcomingDeliveries = subscriptions.filter((s: any) => s.nextDelivery).slice(0, 3);
 
