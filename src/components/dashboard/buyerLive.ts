@@ -850,7 +850,10 @@ export function useBuyerQuality(): QualityRow[] {
           sellerName: order ? sellerName(order.sellerId, order.sellerType) : '—',
           aiScore: score,
           grade: q.grade,
-          images: q.imageUrl
+          // A `blob:` URL points at an object created in a previous document;
+          // after navigation it is dead and the <img> request fails. Only keep
+          // remote/relative URLs that can survive a reload.
+          images: typeof q.imageUrl === 'string' && /^(https?:\/\/|\/)/i.test(q.imageUrl)
             ? [q.imageUrl, ...normalizeImages(listing?.images)].slice(0, 2)
             : normalizeImages(listing?.images).slice(0, 2),
           parameters: [

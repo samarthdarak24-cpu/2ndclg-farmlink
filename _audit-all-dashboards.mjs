@@ -23,10 +23,6 @@ for (const [role, segs] of Object.entries(routes)) {
     localStorage.setItem('kn_token', d.token);
     localStorage.setItem('kisanexus_user', JSON.stringify(d.user));
   }, login);
-  await page.goto('http://localhost:5173/', { waitUntil: 'domcontentloaded', timeout: 90000 });
-  await page.waitForFunction(() => (document.getElementById('root')?.innerHTML.length ?? 0) > 500, null, { timeout: 60000, polling: 250 }).catch(() => {});
-  await page.waitForTimeout(1200);
-
   for (const seg of segs) {
     const errors = [], pageErrors = [], bad = [], failed = [];
     page.removeAllListeners('console'); page.removeAllListeners('pageerror');
@@ -38,8 +34,7 @@ for (const [role, segs] of Object.entries(routes)) {
 
     const route = `/${role}/${seg}`;
     await page.goto(`http://localhost:5173${route}`, { waitUntil: 'domcontentloaded', timeout: 90000 });
-    await page.waitForFunction(() => (document.getElementById('root')?.innerHTML.length ?? 0) > 500, null, { timeout: 60000, polling: 250 }).catch(() => {});
-    await page.waitForTimeout(1400);
+    await page.waitForTimeout(4000);
 
     const health = await page.evaluate(() => {
       const body = document.body ? document.body.innerText : '';

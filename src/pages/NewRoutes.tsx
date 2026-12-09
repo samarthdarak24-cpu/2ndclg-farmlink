@@ -190,8 +190,19 @@ export const FpoLotsPage: React.FC = () => {
   const { data, loading, error, reload } = useAsync(() => strictGet<any>('/fpo/aggregation'));
 
   const batches: any[] = data?.batches ?? [];
-  const totalQty = batches.reduce((s, b) => s + Number(b.totalQuantity ?? 0), 0);
+  // Batches carry mixed units (kg / qtl / T). Normalise before summing, then
+  // render the total as plain kg — `formatQuantity()` returns a display string
+  // such as "1,000 T (1,000,000 kg)", which `num()` turns into NaN.
+  const totalQtyKg = batches.reduce(
+    (s, b) => s + quantityKg(Number(b.totalQuantity) || 0, b.unit), 0,
+  );
   const totalValue = batches.reduce((s, b) => s + Number(b.value ?? 0), 0);
+  const supplyingFarmers = new Set(
+    batches.flatMap((b) => [
+      ...(b.supplier?.id ? [b.supplier.id] : []),
+      ...(b.items ?? []).map((i: any) => i.farmerId ?? i.farmer?.id).filter(Boolean),
+    ]),
+  ).size;
 
   return (
     <DashboardLayout role="fpo">
@@ -204,9 +215,9 @@ export const FpoLotsPage: React.FC = () => {
         <>
           <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
             <MetricCard label="Aggregated lots" value={num(batches.length)} icon={<Layers className="h-4 w-4" />} />
-            <MetricCard label="Pooled quantity" value={`${num(formatQuantity(totalQty, 'kg'))} kg`} icon={<Boxes className="h-4 w-4" />} accent />
+            <MetricCard label="Pooled quantity" value={formatQuantity(totalQtyKg, 'kg')} icon={<Boxes className="h-4 w-4" />} accent />
             <MetricCard label="Pool value" value={money(totalValue)} icon={<IndianRupee className="h-4 w-4" />} />
-            <MetricCard label="Supplying farmers" value={num(new Set(batches.flatMap((b) => (b.items ?? []).map((i: any) => i.farmerId))).size)} icon={<Users className="h-4 w-4" />} />
+            <MetricCard label="Supplying farmers" value={num(supplyingFarmers)} icon={<Users className="h-4 w-4" />} />
           </div>
 
           {batches.length === 0 ? (
