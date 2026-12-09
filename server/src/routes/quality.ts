@@ -7,6 +7,7 @@ import type { AuthRequest } from '../middleware/auth.js';
 import { prisma, PUBLIC_USER_SELECT } from '../lib/prisma.js';
 import { httpFetch } from '../lib/http.js';
 import { gradeQualityImage, persistDetections } from '../services/quality-vision.js';
+import { blockchainService } from '../services/blockchain.service.js';
 
 const router = Router();
 
@@ -100,7 +101,7 @@ router.post(
   '/onion/scan',
   authenticate,
   asyncHandler(async (req: AuthRequest, res) => {
-    const { crop, variety, imageUrl, imageBase64, modelId, confidence } = req.body;
+    const { crop, variety, imageUrl, imageBase64, modelId, confidence, listingId } = req.body;
 
     if (!crop) return res.status(400).json(fail('Crop name is required', 'VALIDATION'));
     if (!imageUrl && !imageBase64) {
@@ -149,13 +150,26 @@ router.post(
       ? vision.recommendations.map(String)
       : ['Re-grade after sorting'];
 
-    const farmer = await prisma.farmerProfile.findUnique({ where: { userId: req.user!.id } });
+    let farmer = await prisma.farmerProfile.findUnique({ where: { userId: req.user!.id } });
+    if (!farmer && (req.user!.role === 'FPO' || req.user!.role === 'ADMIN')) {
+      const targetListing = listingId
+        ? await prisma.produceListing.findUnique({ where: { id: String(listingId) }, select: { farmerId: true } })
+        : null;
+      const memberListing = targetListing ?? await prisma.produceListing.findFirst({
+        where: { fpoId: req.user!.id },
+        select: { farmerId: true },
+      });
+      if (memberListing?.farmerId) {
+        farmer = await prisma.farmerProfile.findUnique({ where: { id: memberListing.farmerId } });
+      }
+    }
     if (!farmer) return res.status(403).json(fail('Farmer profile not found', 'FORBIDDEN'));
 
     const scan = await prisma.qualityScan.create({
       data: {
         farmerId: farmer.id,
         cropId: await resolveCropId(crop),
+        listingId: listingId ? String(listingId) : null,
         imageUrl: imageUrl || (imageBase64 ? 'data:image/jpeg;base64,' + String(imageBase64).replace(/^data:[^,]+,/, '') : cropImage(crop)),
         status: 'COMPLETED',
         overallScore: avgScore,
@@ -173,6 +187,13 @@ router.post(
         rejectedPercentage: Number(vision.rejectedPercentage || 0),
       },
     });
+
+    if (listingId) {
+      await prisma.produceListing.update({
+        where: { id: String(listingId) },
+        data: { qualityGrade: grade, qualityScore: avgScore },
+      }).catch(() => null);
+    }
 
     await prisma.qualityResult.create({
       data: {
@@ -268,9 +289,18 @@ router.post(
       },
     });
 
+    const block = await blockchainService.createRecord('QUALITY_CERTIFICATE', cert.id, {
+      certificateNumber: cert.certificateNumber,
+      scanId: scan.id,
+      grade: scan.grade,
+      score: scan.overallScore,
+      verificationHash: cert.verificationHash,
+    }).catch(() => null);
+
     res.json(ok({
       certificateId: cert.certificateNumber,
       blockchainHash: cert.verificationHash,
+      blockNumber: block?.blockNumber ?? null,
       qrCode: `KNXCERT-${certificateId}`,
       scan: { ...scan, certificateId: cert.certificateNumber, blockchainHash: cert.verificationHash },
     }, 'Blockchain certificate generated'));
@@ -282,11 +312,47 @@ router.get(
   authenticate,
   asyncHandler(async (req: AuthRequest, res) => {
     const farmer = await prisma.farmerProfile.findUnique({ where: { userId: req.user!.id } });
-    if (!farmer) return res.json(ok([]));
+    let where: any = null;
+    if (farmer) {
+      where = { farmerId: farmer.id };
+    } else if (req.user!.role === 'FPO') {
+      const members = await prisma.produceListing.findMany({
+        where: { fpoId: req.user!.id },
+        select: { farmerId: true },
+        distinct: ['farmerId'],
+      });
+      const memberIds = members.map((m) => m.farmerId).filter(Boolean);
+      where = {
+        OR: [
+          { listing: { fpoId: req.user!.id } },
+          ...(memberIds.length ? [{ farmerId: { in: memberIds } }] : []),
+        ],
+      };
+    } else if (req.user!.role === 'BUYER') {
+      const user = await prisma.user.findUnique({ where: { id: req.user!.id }, select: { email: true } });
+      const buyer = user?.email
+        ? await prisma.buyer.findFirst({ where: { email: user.email }, select: { id: true } })
+        : null;
+      where = {
+        OR: [
+          ...(buyer ? [{ listing: { orderItems: { some: { order: { buyerId: buyer.id } } } } }] : []),
+          { listing: { status: 'ACTIVE' } },
+          { listingId: null, certificate: { isNot: null } },
+        ],
+      };
+    } else if (req.user!.role === 'ADMIN') {
+      where = {};
+    }
+    if (!where) return res.json(ok([]));
     const scans = await prisma.qualityScan.findMany({
-      where: { farmerId: farmer.id },
+      where,
       orderBy: { createdAt: 'desc' },
-      include: { result: true, certificate: true },
+      include: {
+        result: true,
+        certificate: true,
+        farmer: { include: { user: { select: PUBLIC_USER_SELECT } } },
+        listing: { select: { id: true, cropName: true, fpoId: true, unit: true, availableQuantity: true } },
+      },
     });
     // QualityScan stores cropId without a Prisma relation, so resolve display
     // names here. Legacy rows may point at old ids (`crop-tomato`) that no
@@ -302,7 +368,11 @@ router.get(
       const legacy = s.cropId?.startsWith('crop-')
         ? s.cropId.slice(5).replace(/^./, (c) => c.toUpperCase())
         : null;
-      return { ...publicScan(s), cropName: known ?? legacy ?? 'Unknown crop' };
+      return {
+        ...publicScan(s),
+        cropName: s.listing?.cropName ?? known ?? legacy ?? 'Unknown crop',
+        farmerName: s.farmer?.user?.name ?? s.farmer?.farmerId ?? undefined,
+      };
     });
     res.json(ok(labeled));
   })

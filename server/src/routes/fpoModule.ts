@@ -14,9 +14,9 @@
 
 import { Router } from 'express';
 import { z } from 'zod';
-import { prisma } from '../lib/prisma.js';
+import { prisma, PUBLIC_USER_SELECT } from '../lib/prisma.js';
 import { authMiddleware, requireRole, type AuthRequest } from '../middleware/auth.js';
-import { listingsWithImages } from '../lib/images.js';
+import { cropImage, listingsWithImages } from '../lib/images.js';
 import { asyncHandler, ok, fail } from '../config/response.js';
 import { blockchainService } from '../services/blockchain.service.js';
 
@@ -110,6 +110,8 @@ fpoModuleRouter.get(
           district: f.district,
           state: f.state,
           verificationStatus: f.verificationStatus,
+          totalLandArea: f.totalLandArea,
+          landUnit: f.landUnit,
           totalSupplied: contrib.get(f.id)?._sum.quantity ?? 0,
           listingCount: contrib.get(f.id)?._count ?? 0,
         })),
@@ -159,7 +161,27 @@ fpoModuleRouter.get(
   asyncHandler(async (req: AuthRequest, res) => {
     const listings = await prisma.produceListing.findMany({
       where: { fpoId: req.userId! },
-      include: { crop: true },
+      include: {
+        crop: true,
+        farmer: { include: { user: { select: PUBLIC_USER_SELECT } } },
+        qualityScans: {
+          include: { result: true, certificate: true },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+        },
+        orderItems: {
+          include: {
+            order: {
+              select: {
+                id: true,
+                orderNumber: true,
+                status: true,
+                buyer: { select: { companyName: true } },
+              },
+            },
+          },
+        },
+      },
       orderBy: { createdAt: 'desc' },
     });
     res.json(ok(listingsWithImages(listings)));
@@ -190,6 +212,7 @@ fpoModuleRouter.post(
         qualityGrade: z.string().nullish(),
         harvestDate: z.string().nullish(),
         status: z.string().nullish(),
+        description: z.string().max(2000).optional(),
       })
       .safeParse(req.body);
     if (!parsed.success) {
@@ -252,6 +275,7 @@ fpoModuleRouter.post(
         qualityGrade: b.qualityGrade || 'A',
         status: (b.status as any) || 'ACTIVE',
         harvestDate: b.harvestDate || null,
+        description: b.description || null,
         location: b.location || '',
         images: '[]',
       },
@@ -261,32 +285,220 @@ fpoModuleRouter.post(
   })
 );
 
+const DEFAULT_GRADE_SCORE: Record<string, number> = {
+  'A+': 94,
+  A: 88,
+  'B+': 82,
+  B: 76,
+  C: 65,
+};
+
+fpoModuleRouter.patch(
+  '/listings/:listingId',
+  asyncHandler(async (req: AuthRequest, res) => {
+    const parsed = z
+      .object({
+        expectedPrice: z.number().positive().optional(),
+        availableQuantity: z.number().min(0).optional(),
+        minimumOrderQuantity: z.number().positive().optional(),
+        qualityGrade: z.enum(['A+', 'A', 'B+', 'B', 'C']).optional(),
+        status: z.enum(['ACTIVE', 'DRAFT', 'RESERVED', 'SOLD_OUT', 'CANCELLED']).optional(),
+        location: z.string().max(200).optional(),
+        description: z.string().max(2000).optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json(fail(parsed.error.issues.map((i) => i.message).join('; '), 'VALIDATION_ERROR'));
+    }
+
+    const listing = await prisma.produceListing.findFirst({
+      where: { id: req.params.listingId, fpoId: req.userId! },
+    });
+    if (!listing) {
+      return res.status(404).json(fail('FPO listing not found', 'NOT_FOUND'));
+    }
+
+    const data: Record<string, unknown> = {};
+    if (parsed.data.expectedPrice !== undefined) data.expectedPrice = parsed.data.expectedPrice;
+    if (parsed.data.minimumOrderQuantity !== undefined) data.minimumOrderQuantity = parsed.data.minimumOrderQuantity;
+    if (parsed.data.qualityGrade !== undefined) data.qualityGrade = parsed.data.qualityGrade;
+    if (parsed.data.location !== undefined) data.location = parsed.data.location.trim();
+    if (parsed.data.description !== undefined) data.description = parsed.data.description.trim() || null;
+    if (parsed.data.availableQuantity !== undefined) {
+      data.availableQuantity = parsed.data.availableQuantity;
+      if (parsed.data.availableQuantity > listing.quantity) {
+        data.quantity = parsed.data.availableQuantity;
+      }
+      if (parsed.data.availableQuantity <= 0 && parsed.data.status === undefined) {
+        data.status = 'SOLD_OUT';
+      } else if (parsed.data.availableQuantity > 0 && listing.status === 'SOLD_OUT' && parsed.data.status === undefined) {
+        data.status = 'ACTIVE';
+      }
+    }
+    if (parsed.data.status !== undefined) data.status = parsed.data.status;
+
+    const updated = await prisma.produceListing.update({
+      where: { id: listing.id },
+      data,
+      include: { crop: true, farmer: { include: { user: { select: PUBLIC_USER_SELECT } } } },
+    });
+
+    res.json(ok(updated, 'Listing updated'));
+  })
+);
+
+fpoModuleRouter.put(
+  '/listings/:listingId/grade',
+  asyncHandler(async (req: AuthRequest, res) => {
+    const parsed = z
+      .object({
+        grade: z.enum(['A+', 'A', 'B+', 'B', 'C']),
+        score: z.number().min(0).max(100).optional(),
+        colorScore: z.number().min(0).max(100).optional(),
+        sizeScore: z.number().min(0).max(100).optional(),
+        freshnessScore: z.number().min(0).max(100).optional(),
+        damagePercent: z.number().min(0).max(100).optional(),
+        notes: z.string().max(1000).optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json(fail('A valid grade is required', 'VALIDATION_ERROR'));
+    }
+
+    const listing = await prisma.produceListing.findFirst({
+      where: { id: req.params.listingId, fpoId: req.userId! },
+      include: { crop: true },
+    });
+    if (!listing) {
+      return res.status(404).json(fail('FPO listing not found', 'NOT_FOUND'));
+    }
+
+    const resolvedScore = Math.round(
+      parsed.data.score ?? DEFAULT_GRADE_SCORE[parsed.data.grade] ?? 80,
+    );
+    const colorScore = Math.round(parsed.data.colorScore ?? resolvedScore);
+    const sizeScore = Math.round(parsed.data.sizeScore ?? Math.max(60, resolvedScore - 2));
+    const freshnessScore = Math.round(parsed.data.freshnessScore ?? Math.min(99, resolvedScore + 1));
+    const damagePercent = Math.round(
+      parsed.data.damagePercent ?? Math.max(0, Math.min(25, Math.round((100 - resolvedScore) * 0.35))),
+    );
+
+    const marker = '\n\n--- FPO QUALITY REVIEW ---';
+    const description = listing.description?.split(marker)[0].trim() ?? '';
+    const review = [
+      '--- FPO QUALITY REVIEW ---',
+      `Grade ${parsed.data.grade} (${resolvedScore}/100) · reviewed ${new Date().toISOString().slice(0, 10)}`,
+      parsed.data.notes?.trim() ? `Buyer-visible note: ${parsed.data.notes.trim()}` : '',
+    ].filter(Boolean).join('\n');
+
+    const [updated, scan] = await prisma.$transaction(async (tx) => {
+      const updatedListing = await tx.produceListing.update({
+        where: { id: listing.id },
+        data: {
+          qualityGrade: parsed.data.grade,
+          qualityScore: resolvedScore,
+          description: [description, review].filter(Boolean).join('\n\n'),
+        },
+      });
+
+      const createdScan = await tx.qualityScan.create({
+        data: {
+          farmerId: listing.farmerId,
+          cropId: listing.cropId,
+          listingId: listing.id,
+          imageUrl: cropImage(listing.crop?.name ?? listing.cropName),
+          status: 'COMPLETED',
+          overallScore: resolvedScore,
+          grade: parsed.data.grade,
+          confidence: 0.96,
+          variety: listing.crop?.variety ?? null,
+          detectionMode: 'FPO_INSPECTION',
+          modelVersion: 'fpo-inspector-v1',
+          result: {
+            create: {
+              appearance: resolvedScore,
+              color: colorScore,
+              size: sizeScore,
+              // QualityResult.damage stores soundness (0-100, higher is better)
+              // so backend-sync inverts 100 - damage to compute damagePercent.
+              damage: Math.max(0, 100 - damagePercent),
+              freshness: freshnessScore,
+              issues: JSON.stringify(parsed.data.notes?.trim() ? [parsed.data.notes.trim()] : []),
+              recommendation: parsed.data.notes?.trim() || `FPO quality inspection passed as Grade ${parsed.data.grade}`,
+            },
+          },
+        },
+        include: { result: true, certificate: true },
+      });
+
+      return [updatedListing, createdScan];
+    });
+
+    res.json(ok({ listing: updated, scan }, 'Listing grade & inspection saved'));
+  })
+);
+
 // GET /api/fpo/inventory
 fpoModuleRouter.get(
   '/inventory',
   asyncHandler(async (req: AuthRequest, res) => {
     const listings = await prisma.produceListing.findMany({
-      where: { fpoId: req.userId! },
+      where: { fpoId: req.userId!, status: { in: ['ACTIVE', 'RESERVED', 'SOLD_OUT'] } },
       select: {
         id: true,
         cropId: true,
+        farmerId: true,
         quantity: true,
+        availableQuantity: true,
         expectedPrice: true,
         status: true,
         unit: true,
+        qualityGrade: true,
+        farmer: {
+          select: {
+            id: true,
+            farmerId: true,
+            user: { select: { name: true } },
+          },
+        },
+        orderItems: {
+          select: {
+            quantity: true,
+            unit: true,
+            order: { select: { status: true } },
+          },
+        },
       },
     });
 
     const crops = await prisma.crop.findMany({
       where: { id: { in: [...new Set(listings.map((l) => l.cropId))] } },
-      select: { id: true, name: true, category: true },
+      select: { id: true, name: true, category: true, variety: true },
     });
     const cropMap = new Map(crops.map((c) => [c.id, c]));
 
     const rows = new Map<
       string,
-      { cropId: string; cropName: string; category: string | null; available: number; sold: number; value: number }
+      {
+        cropId: string;
+        cropName: string;
+        variety: string | null;
+        category: string | null;
+        available: number;
+        reserved: number;
+        sold: number;
+        value: number;
+        activeLots: number;
+        totalLots: number;
+        farmerNames: Set<string>;
+        gradeWeights: Map<string, number>;
+      }
     >();
+    const deliveredStatuses = new Set([
+      'DELIVERED', 'BUYER_CONFIRMATION', 'PAYMENT_RELEASED', 'COMPLETED', 'RESOLVED',
+    ]);
+    const cancelledStatuses = new Set(['CANCELLED', 'REFUNDED']);
+
     for (const l of listings) {
       const crop = cropMap.get(l.cropId);
       const key = l.cropId;
@@ -295,33 +507,86 @@ fpoModuleRouter.get(
         {
           cropId: key,
           cropName: crop?.name ?? 'Unknown',
+          variety: crop?.variety ?? null,
           category: crop?.category ?? null,
           available: 0,
+          reserved: 0,
           sold: 0,
           value: 0,
+          activeLots: 0,
+          totalLots: 0,
+          farmerNames: new Set<string>(),
+          gradeWeights: new Map<string, number>(),
         };
-      // Inventory screens label quantities in KG. Listings are seeded in a mix
-      // of quintals and kilograms, so convert before summing or a 180 qtl lot
-      // was displayed as 180 kg and the stock/value cards were wrong by 100x.
       const factor = kgFactor(l.unit);
-      const qtyKg = Number(l.quantity) * factor;
-      if (l.status === 'ACTIVE') {
-        row.available += qtyKg;
-        // `expectedPrice` is per listing unit, so quantity * price is already
-        // the rupee value of the lot regardless of the unit.
-        row.value += Number(l.quantity) * Number(l.expectedPrice);
-      } else {
-        row.sold += qtyKg;
+      const totalKg = Number(l.quantity) * factor;
+      const availableKg = l.status === 'ACTIVE'
+        ? Number(l.availableQuantity) * factor
+        : 0;
+      const depletedKg = Math.max(0, totalKg - availableKg);
+
+      let deliveredOrdersKg = 0;
+      let outstandingOrdersKg = 0;
+      for (const item of l.orderItems) {
+        if (cancelledStatuses.has(item.order.status)) continue;
+        const itemKg = Number(item.quantity) * kgFactor(item.unit ?? l.unit);
+        if (deliveredStatuses.has(item.order.status)) {
+          deliveredOrdersKg += itemKg;
+        } else {
+          outstandingOrdersKg += itemKg;
+        }
       }
+
+      // Attribute delivered orders to sold stock first, then in-flight orders to
+      // reserved stock, and any remaining unrecorded depletion to sold.
+      const deliveredSoldKg = Math.min(depletedKg, deliveredOrdersKg);
+      const reservedKg = Math.min(
+        Math.max(0, depletedKg - deliveredSoldKg),
+        l.status === 'RESERVED' && outstandingOrdersKg === 0
+          ? Math.max(0, depletedKg - deliveredSoldKg)
+          : outstandingOrdersKg,
+      );
+      const soldKg = Math.max(0, depletedKg - reservedKg);
+
+      row.available += availableKg;
+      row.reserved += reservedKg;
+      row.sold += soldKg;
+      row.totalLots += 1;
+      if (l.status === 'ACTIVE' && availableKg > 0) {
+        row.activeLots += 1;
+        row.value += Number(l.availableQuantity) * Number(l.expectedPrice);
+      }
+      const farmerDisplay = l.farmer?.user?.name ?? l.farmer?.farmerId;
+      if (farmerDisplay) row.farmerNames.add(farmerDisplay);
+
+      const gradeWeight = availableKg > 0 ? availableKg : totalKg;
+      row.gradeWeights.set(
+        l.qualityGrade,
+        (row.gradeWeights.get(l.qualityGrade) ?? 0) + gradeWeight,
+      );
       rows.set(key, row);
     }
 
-    const inventory = [...rows.values()].sort((a, b) => b.available - a.available);
+    const inventory = [...rows.values()]
+      .map((row) => {
+        const { gradeWeights, farmerNames, ...item } = row;
+        const avgGrade = [...gradeWeights.entries()]
+          .sort((a, b) => b[1] - a[1])[0]?.[0];
+        return {
+          ...item,
+          avgGrade,
+          pricePerKg: item.available > 0 ? Math.round((item.value / item.available) * 100) / 100 : 0,
+          farmers: [...farmerNames],
+        };
+      })
+      .sort((a, b) => b.available - a.available);
     res.json(
       ok({
         inventory,
         total: inventory.length,
         totalAvailable: inventory.reduce((s, r) => s + r.available, 0),
+        totalReserved: inventory.reduce((s, r) => s + r.reserved, 0),
+        totalSold: inventory.reduce((s, r) => s + r.sold, 0),
         totalValue: inventory.reduce((s, r) => s + r.value, 0),
       })
     );
@@ -430,6 +695,8 @@ fpoModuleRouter.get(
           return {
             id: b.id,
             batchCode: b.batchCode,
+            cropId: b.cropId,
+            cropName: cropMap.get(b.cropId) ?? 'Produce',
             status: b.verified ? 'GRADED' : 'LISTED',
             value: Math.round(eventValue || marketValue),
             createdAt: b.createdAt,

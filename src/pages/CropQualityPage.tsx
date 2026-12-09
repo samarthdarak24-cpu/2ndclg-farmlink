@@ -59,6 +59,7 @@ const gradeConfig: Record<string, { label: string; color: string; bg: string; te
   'REJECTED': { label: 'Below Standard', color: 'from-red-500 to-red-700', bg: 'bg-red-50', textColor: 'text-red-700', border: 'border-red-200' },
   'A+': { label: 'Premium', color: 'from-emerald-400 to-emerald-600', bg: 'bg-emerald-50', textColor: 'text-emerald-700', border: 'border-emerald-200' },
   'A': { label: 'Excellent', color: 'from-blue-500 to-blue-700', bg: 'bg-blue-50', textColor: 'text-blue-700', border: 'border-blue-200' },
+  'B+': { label: 'Very Good', color: 'from-teal-500 to-teal-700', bg: 'bg-teal-50', textColor: 'text-teal-700', border: 'border-teal-200' },
   'B': { label: 'Good', color: 'from-amber-500 to-amber-700', bg: 'bg-amber-50', textColor: 'text-amber-700', border: 'border-amber-200' },
   'C': { label: 'Fair', color: 'from-orange-500 to-orange-700', bg: 'bg-orange-50', textColor: 'text-orange-700', border: 'border-orange-200' },
   'D': { label: 'Poor', color: 'from-red-500 to-red-700', bg: 'bg-red-50', textColor: 'text-red-700', border: 'border-red-200' },

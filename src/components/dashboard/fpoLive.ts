@@ -115,6 +115,7 @@ function shortDate(iso: string): string {
 
 export interface MemberFarmerRow {
   id: string;
+  code: string;
   name: string;
   location: string;
   village: string;
@@ -122,7 +123,7 @@ export interface MemberFarmerRow {
   totalQuantity: number;
   quality: string;
   joinDate: string;
-  status: 'Active' | 'Inactive' | 'Pending';
+  status: 'Active' | 'Pending' | 'Rejected';
   phone: string;
   landArea: string;
   lastCollection: string;
@@ -147,16 +148,21 @@ export function useFpoFarmers(): MemberFarmerRow[] {
 
         return {
           id: m.farmerId,
+          code: profile?.code ?? profile?.id ?? m.farmerId,
           name: user?.name ?? profile?.code ?? m.farmerId,
           location: [profile?.village, profile?.district].filter(Boolean).join(', ') || '—',
           village: profile?.village ?? '—',
           crops: [...new Set(listings.map((l) => l.cropName))],
-          totalQuantity: listings.reduce((s, l) => s + l.quantity, 0),
+          totalQuantity: listings.reduce((s, l) => s + l.quantity * listingKgFactor(l.unit), 0),
           quality: best,
-          joinDate: user?.createdAt ?? '',
-          status: (profile?.verificationStatus === 'VERIFIED' ? 'Active' : 'Pending') as MemberFarmerRow['status'],
+          joinDate: shortDate(user?.createdAt ?? ''),
+          status: profile?.verificationStatus === 'VERIFIED'
+            ? 'Active'
+            : profile?.verificationStatus === 'REJECTED' ? 'Rejected' : 'Pending',
           phone: user?.phone ?? '',
-          landArea: farm?.landArea ? `${farm.landArea} acres` : '—',
+          landArea: profile?.landArea
+            ? `${profile.landArea} ${profile.landUnit ?? 'acres'}`
+            : farm?.landArea ? `${farm.landArea} acres` : '—',
           lastCollection: listings.map((l) => l.harvestDate).sort().at(-1) ?? '',
         };
       });
@@ -499,6 +505,8 @@ export interface QualityScanRow {
   freshness: number;
   color: string;
   size: string;
+  colorScore?: number;
+  sizeScore?: number;
   status: 'Verified' | 'Pending' | 'Rejected';
   certificateNo?: string;
 }
@@ -509,19 +517,27 @@ export function useFpoQuality(): QualityScanRow[] {
 
   return useMemo(() => {
     const members = new Set(db.fpoFarmers.filter((f) => f.fpoId === currentFpoId()).map((f) => f.farmerId));
+    const memberNames = new Set(
+      db.farmers
+        .filter((f) => members.has(f.id))
+        .map((f) => db.users.find((u) => u.id === f.userId)?.name?.toLowerCase())
+        .filter((name): name is string => Boolean(name)),
+    );
 
     return db.quality
       .filter((q) => {
-        const p = db.produce.find((x) => x.id === q.produceId);
-        return !!p && (isOwnFpoListing(p.fpoId) || (!!p.farmerId && members.has(p.farmerId)));
+        const p = q.produceId ? db.produce.find((x) => x.id === q.produceId) : undefined;
+        if (p && (isOwnFpoListing(p.fpoId) || (!!p.farmerId && members.has(p.farmerId)))) return true;
+        if (q.farmerName && memberNames.has(q.farmerName.toLowerCase())) return true;
+        return false;
       })
       .map((q) => {
-        const p = db.produce.find((x) => x.id === q.produceId);
+        const p = q.produceId ? db.produce.find((x) => x.id === q.produceId) : undefined;
         const score = q.qualityScore ?? q.score ?? 0;
         return {
           id: q.id,
           crop: q.crop ?? p?.cropName ?? 'Produce',
-          batchNo: `BATCH-${q.produceId}`,
+          batchNo: q.produceId ? `LOT-${q.produceId.slice(-6).toUpperCase()}` : (q.certificateId ?? `SCAN-${q.id.slice(-6).toUpperCase()}`),
           scanDate: (q.producedAt ?? p?.harvestDate ?? '').slice(0, 10),
           grade: q.grade,
           score,
@@ -529,6 +545,8 @@ export function useFpoQuality(): QualityScanRow[] {
           freshness: q.freshnessScore ?? Math.round(score * 0.97),
           color: q.color ?? '—',
           size: q.size ?? '—',
+          colorScore: q.colorQuality,
+          sizeScore: q.sizeUniformity,
           status: (score >= 85 ? 'Verified' : score >= 70 ? 'Pending' : 'Rejected') as QualityScanRow['status'],
           certificateNo: q.certificateId,
         };
@@ -578,7 +596,7 @@ export function useFpoRevenueTrend(): { month: string; revenue: number; expenses
 /* ============================ requirements (RFQ) =========================== */
 
 /** Listings quote some crops in quintals and others in kilograms. */
-function listingKgFactor(unit: string | null | undefined): number {
+export function listingKgFactor(unit: string | null | undefined): number {
   const u = String(unit ?? 'kg').toLowerCase();
   if (u.includes('qtl') || u.includes('quintal')) return 100;
   if (u.includes('ton') || u.includes('tonne')) return 1000;

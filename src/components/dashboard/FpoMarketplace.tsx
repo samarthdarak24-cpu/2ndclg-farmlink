@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { useFpoRequirements, type RequirementRow } from './fpoLive';
 import { httpFpo } from '../../system/http';
+import { syncNow } from '../../system/backend-sync';
 import { CheckAllBar, CheckAllCheckbox, CheckAllStatus, Checkbox } from '../selection/CheckboxUI';
 import { useSelection } from '../selection/useSelection';
 
@@ -240,10 +241,11 @@ const FpoMarketplace: React.FC = () => {
         qualityGrade: qualityGrade || 'A',
         unit: unit || 'qtl',
       });
-      if (!res || res.error) {
-        setListingError(res?.error ?? 'Could not create listing.');
+      if (!res || res.error || res.success === false) {
+        setListingError(res?.message ?? res?.error ?? 'Could not create listing.');
         return;
       }
+      await syncNow();
       setListingSuccess(true);
       setListingForm({ cropName: '', quantity: '', expectedPrice: '', location: '', qualityGrade: 'A', unit: 'qtl' });
       setTimeout(() => { setShowCreateListing(false); setListingSuccess(false); }, 1200);

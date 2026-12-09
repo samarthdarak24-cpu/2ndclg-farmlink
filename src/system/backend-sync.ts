@@ -179,6 +179,11 @@ function dayOrEmpty(v: unknown): string {
   try { return new Date(v as string).toISOString().slice(0, 10); } catch { return ''; }
 }
 
+function normalizeVerificationStatus(value: unknown): FarmerProfile['verificationStatus'] {
+  const status = String(value ?? '').toUpperCase();
+  return status === 'VERIFIED' || status === 'REJECTED' ? status : 'PENDING';
+}
+
 /** Replace a table's contents wholesale, then let the store flush once. */
 function replaceTable<T>(table: T[], rows: T[]) {
   // `table` is a PArr table instance; mutating its length directly bypasses the
@@ -270,7 +275,7 @@ export async function syncFromBackend(): Promise<SyncResult> {
         landArea: p.totalLandArea ?? undefined,
         landUnit: p.landUnit ?? undefined,
         phone: p.user?.phone ?? p.phone ?? undefined,
-        verificationStatus: (String(p.verificationStatus ?? '').toUpperCase() === 'VERIFIED' ? 'VERIFIED' : 'PENDING'),
+        verificationStatus: normalizeVerificationStatus(p.verificationStatus),
       };
       const i = db.farmers.findIndex((f) => f.id === fp.id);
       if (i >= 0) db.farmers[i] = fp; else db.farmers.push(fp);
@@ -382,6 +387,10 @@ export async function syncFromBackend(): Promise<SyncResult> {
       const sellerId = isFpo
         ? (l.farmer?.userId ?? l.farmerId)
         : (l.farmerId ?? l.farmer?.id);
+      const linkedFpoId = l.fpoId ?? (isFpo ? sellerId : undefined);
+      const storeFpoId = role === 'FPO' && linkedFpoId === currentUser.id && fpoId
+        ? fpoId
+        : linkedFpoId;
 
       // The listing is the only payload that carries the seller's *profile*
       // (name, village, district, phone). Persist it before returning so orders
@@ -409,8 +418,7 @@ export async function syncFromBackend(): Promise<SyncResult> {
           village: l.farmer.village ?? '',
           district: l.farmer.district ?? '',
           state: l.farmer.state ?? '',
-          verificationStatus: String(l.farmer.verificationStatus ?? '').toUpperCase() === 'VERIFIED'
-            ? 'VERIFIED' : 'PENDING',
+          verificationStatus: normalizeVerificationStatus(l.farmer.verificationStatus),
         });
       }
 
@@ -418,7 +426,7 @@ export async function syncFromBackend(): Promise<SyncResult> {
         id: l.id,
         // For FPO stock the offering entity is the FPO, not the member profile.
         farmerId: isFpo ? '' : sellerId,
-        fpoId: isFpo ? (sellerId ?? l.fpoId) : undefined,
+        fpoId: storeFpoId,
         cropId: l.cropId,
         cropName: l.cropName ?? l.crop?.name ?? 'Produce',
         variety: l.crop?.variety ?? l.variety ?? undefined,
@@ -439,6 +447,9 @@ export async function syncFromBackend(): Promise<SyncResult> {
         createdAt: day(l.createdAt),
         sellerType: isFpo ? 'FPO' : 'FARMER',
         sellerName: farmerName || (isFpo ? 'FPO Collective' : 'Farmer'),
+        fpoName: l.fpoName ?? undefined,
+        latestCertificate: l.latestCertificate ?? l.qualityScans?.[0]?.certificate?.certificateNumber ?? undefined,
+        ordersCount: l.ordersCount ?? undefined,
       };
     });
     replaceTable(db.produce, mapped);
@@ -519,8 +530,9 @@ export async function syncFromBackend(): Promise<SyncResult> {
           village: f?.village ?? existingFarmer?.village ?? '',
           district: f?.district ?? existingFarmer?.district ?? '',
           state: f?.state ?? existingFarmer?.state ?? '',
-          verificationStatus: (String(f?.verificationStatus ?? '').toUpperCase() === 'VERIFIED'
-            ? 'VERIFIED' : existingFarmer?.verificationStatus ?? 'PENDING') as 'VERIFIED' | 'PENDING',
+          verificationStatus: f?.verificationStatus
+            ? normalizeVerificationStatus(f.verificationStatus)
+            : existingFarmer?.verificationStatus ?? 'PENDING',
         };
         if (existingFarmer) Object.assign(existingFarmer, profilePatch);
         else db.farmers.push({ id: sellerId, ...profilePatch });
@@ -661,7 +673,7 @@ export async function syncFromBackend(): Promise<SyncResult> {
   // ---- quality scans ------------------------------------------------------
   const scans = await apiGet<any>('/quality/scans');
   const scanList = scans?.scans ?? scans ?? [];
-  if (Array.isArray(scanList) && scanList.length) {
+  if (Array.isArray(scanList) && (scanList.length > 0 || role === 'FPO')) {
     replaceTable(db.quality, scanList.map((s: any) => ({
       id: s.id,
       produceId: s.listingId ?? '',
@@ -670,9 +682,13 @@ export async function syncFromBackend(): Promise<SyncResult> {
       qualityScore: Number(s.overallScore ?? 0),
       confidence: Number(s.confidence ?? 0),
       crop: s.crop?.name ?? s.cropName,
+      variety: s.variety ?? undefined,
       certificateId: s.certificate?.certificateNumber,
       blockchainHash: s.certificate?.verificationHash,
       producedAt: day(s.createdAt),
+      farmerName: s.farmerName ?? s.farmer?.user?.name ?? undefined,
+      detectionMode: s.detectionMode ?? undefined,
+      modelVersion: s.modelVersion ?? undefined,
       // Per-parameter metrics live on the scan's result row. They were not
       // carried across at all, so every quality card rendered Colour / Size /
       // Freshness as "—" and Damage as 0% even though the backend had graded
@@ -696,11 +712,13 @@ export async function syncFromBackend(): Promise<SyncResult> {
   if (Array.isArray(prices) && prices.length) {
     replaceTable(db.marketPrices, prices.map((m: any) => ({
       id: m.id ?? `${m.cropId}-${m.marketId}-${m.date}`,
-      crop: m.crop?.name ?? m.cropName ?? '',
-      region: m.market?.state ?? m.state ?? '',
-      mandi: m.market?.name ?? m.marketName ?? '',
+      crop: m.crop?.name ?? m.cropName ?? m.commodity ?? '',
+      region: m.market?.state ?? m.state ?? m.region ?? '',
+      mandi: typeof m.market === 'string' ? m.market : m.market?.name ?? m.marketName ?? '',
+      district: m.market?.district ?? m.district ?? '',
       price: Number(m.modalPrice ?? m.price ?? 0),
-      date: day(m.date),
+      unit: String(m.unit ?? 'qtl'),
+      date: day(m.arrivalDate ?? m.date),
     })) as MarketPrice[]);
     counts.marketPrices = db.marketPrices.length;
   }
@@ -770,7 +788,9 @@ export async function syncFromBackend(): Promise<SyncResult> {
             village: m.village ?? '',
             district: m.district ?? '',
             state: m.state ?? '',
-            verificationStatus: (String(m.verificationStatus ?? '').toUpperCase() === 'VERIFIED' ? 'VERIFIED' : 'PENDING'),
+            landArea: Number(m.totalLandArea ?? m.landArea ?? 0) || undefined,
+            landUnit: m.landUnit ?? undefined,
+            verificationStatus: normalizeVerificationStatus(m.verificationStatus),
           });
         }
       }
@@ -791,7 +811,7 @@ export async function syncFromBackend(): Promise<SyncResult> {
         reserved: Number(i.reserved ?? 0),
         sold: Number(i.sold ?? 0),
         damaged: Number(i.damaged ?? 0),
-        avgGrade: i.avgGrade ?? i.category,
+        avgGrade: i.avgGrade ?? undefined,
         // `/fpo/inventory` returns the total stock value but not a unit price.
         // Derive the per-kg rate so screens that multiply quantity by
         // `pricePerKg` (Produce overview, inventory table) show real money
@@ -802,6 +822,11 @@ export async function syncFromBackend(): Promise<SyncResult> {
         // had no way to show what the stock is worth.
         value: i.value !== undefined ? Number(i.value) : undefined,
         storageLocation: i.storageLocation ?? i.storageType ?? undefined,
+        variety: i.variety ?? undefined,
+        category: i.category ?? undefined,
+        activeLots: i.activeLots ?? undefined,
+        totalLots: i.totalLots ?? undefined,
+        farmers: Array.isArray(i.farmers) ? i.farmers : undefined,
       })));
       counts.inventory = db.inventory.length;
     }
@@ -879,6 +904,7 @@ export async function syncFromBackend(): Promise<SyncResult> {
       deliveryLocation: s.dropName ?? '',
       status: normalizeShipmentStatus(s.status),
       estimatedDelivery: day(s.scheduledFor ?? s.createdAt),
+      pickedUpAt: s.pickedUpAt ? iso(s.pickedUpAt) : undefined,
       actualDelivery: s.deliveredAt ? day(s.deliveredAt) : undefined,
     })));
     counts.shipments = db.shipments.length;

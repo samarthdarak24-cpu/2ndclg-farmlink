@@ -22,7 +22,7 @@ export interface FarmerProfile {
   village: string;
   district: string;
   state: string;
-  verificationStatus: 'VERIFIED' | 'PENDING';
+  verificationStatus: 'VERIFIED' | 'PENDING' | 'REJECTED';
   /** Optional profile fields the backend sends and the UI displays. */
   pincode?: string;
   landArea?: number;
@@ -105,6 +105,12 @@ export interface ProduceListing {
   description?: string;
   /** Free-text area/region the seller listed from. */
   sellerLocation?: string;
+  /** Display name of the linked FPO collective when managed by an FPO. */
+  fpoName?: string;
+  /** Latest quality certificate number linked to this listing, if any. */
+  latestCertificate?: string;
+  /** Count of orders placed against this listing. */
+  ordersCount?: number;
 }
 
 export interface QualityAssessment {
@@ -133,6 +139,8 @@ export interface QualityAssessment {
   damagePercent?: number;
   recommendations?: string[];
   producedAt?: string;
+  farmerName?: string;
+  detectionMode?: string;
 }
 
 export type OrderStatus =
@@ -248,6 +256,11 @@ export interface Inventory {
   value?: number;
   /** Storage hint when the backend provides one (it usually does not). */
   storageLocation?: string;
+  variety?: string;
+  category?: string;
+  activeLots?: number;
+  totalLots?: number;
+  farmers?: string[];
 }
 
 export type ShipmentStatus =
@@ -260,6 +273,7 @@ export interface Shipment {
   deliveryLocation: string;
   status: ShipmentStatus;
   estimatedDelivery: string;
+  pickedUpAt?: string;
   actualDelivery?: string;
 }
 
@@ -386,7 +400,9 @@ export interface MarketPrice {
   crop: string;
   region: string;
   mandi: string;
+  district?: string;
   price: number;
+  unit?: string;
   date: string;
 }
 

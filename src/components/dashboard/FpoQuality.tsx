@@ -16,9 +16,25 @@ import { CheckAllBar, CheckAllStatus, Checkbox, useSelection } from '../selectio
 const GRADE_CONFIG: Record<string, { color: string; bg: string; ring: string }> = {
   'A+': { color: 'text-emerald-700', bg: 'bg-emerald-50 border-emerald-200', ring: 'ring-emerald-500' },
   'A': { color: 'text-blue-700', bg: 'bg-blue-50 border-blue-200', ring: 'ring-blue-500' },
+  'GRADE A': { color: 'text-blue-700', bg: 'bg-blue-50 border-blue-200', ring: 'ring-blue-500' },
+  'B+': { color: 'text-teal-700', bg: 'bg-teal-50 border-teal-200', ring: 'ring-teal-500' },
   'B': { color: 'text-amber-700', bg: 'bg-amber-50 border-amber-200', ring: 'ring-amber-500' },
-  'C': { color: 'text-red-700', bg: 'bg-red-50 border-red-200', ring: 'ring-red-500' },
+  'URS': { color: 'text-amber-700', bg: 'bg-amber-50 border-amber-200', ring: 'ring-amber-500' },
+  'C': { color: 'text-orange-700', bg: 'bg-orange-50 border-orange-200', ring: 'ring-orange-500' },
+  'D': { color: 'text-red-700', bg: 'bg-red-50 border-red-200', ring: 'ring-red-500' },
+  'REJECTED': { color: 'text-red-700', bg: 'bg-red-50 border-red-200', ring: 'ring-red-500' },
 };
+
+const DEFAULT_GRADE_STYLE = {
+  color: 'text-slate-700',
+  bg: 'bg-slate-50 border-slate-200',
+  ring: 'ring-slate-400',
+};
+
+function gradeStyle(grade?: string | null) {
+  const key = String(grade ?? '').trim().toUpperCase();
+  return GRADE_CONFIG[key] ?? DEFAULT_GRADE_STYLE;
+}
 
 const FpoQuality: React.FC = () => {
   const navigate = useNavigate();
@@ -29,10 +45,10 @@ const FpoQuality: React.FC = () => {
   // and its member farmers, so a new assessment appears here without a reload.
   const scans = useFpoQuality();
 
-  // The previous panel faked a scan with a 2-second timer and a hardcoded
-  // "Grade A+ / 94" result. Real scanning lives in CropQualityPage (YOLO +
-  // OpenCV). Send the FPO there instead of inventing a result on screen.
-  const openRealScanner = () => navigate('/farmer/quality-verify');
+  // Real scanning & lot grading for FPOs live in Produce -> Quality Grading
+  // (/fpo/produce?tab=quality). Sending an FPO to /farmer/quality-verify
+  // bounced them via RoleRoute.
+  const openRealScanner = () => navigate('/fpo/produce?tab=quality');
 
   /** Real CSV export built from the scan rows currently on screen. */
   const exportScans = (rows: QualityScanRow[], filename: string) => {
@@ -160,18 +176,21 @@ const FpoQuality: React.FC = () => {
 
       {/* Score Rings */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        {scans.slice(0, 6).map((scan) => (
+        {scans.slice(0, 6).map((scan) => {
+          const gs = gradeStyle(scan.grade);
+          return (
           <div key={scan.id} className="bg-white rounded-xl p-4 border border-border/70 shadow-card text-center">
-            <div className={`w-16 h-16 mx-auto rounded-full ring-4 ${GRADE_CONFIG[scan.grade].ring} ring-opacity-20 grid place-items-center mb-2`}>
-              <span className={`text-lg font-bold ${GRADE_CONFIG[scan.grade].color}`}>{scan.score}</span>
+            <div className={`w-16 h-16 mx-auto rounded-full ring-4 ${gs.ring} ring-opacity-20 grid place-items-center mb-2`}>
+              <span className={`text-lg font-bold ${gs.color}`}>{scan.score}</span>
             </div>
             <p className="text-sm font-medium text-foreground">{scan.crop}</p>
             <p className="text-[10px] text-foreground-secondary">{scan.batchNo}</p>
-            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium mt-1 border ${GRADE_CONFIG[scan.grade].bg} ${GRADE_CONFIG[scan.grade].color}`}>
+            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium mt-1 border ${gs.bg} ${gs.color}`}>
               {scan.grade}
             </span>
           </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Check-all selection state: raw tri-state, counts and live ids, so the
@@ -240,6 +259,7 @@ const FpoQuality: React.FC = () => {
                 <tr><td colSpan={9} className="p-8 text-center text-sm">No scans recorded yet.</td></tr>
               ) : scans.map((scan) => {
                 const checked = selectedSet.has(scan.id);
+                const gs = gradeStyle(scan.grade);
                 return (
                 <tr
                   key={scan.id}
@@ -270,7 +290,7 @@ const FpoQuality: React.FC = () => {
                   </td>
                   <td className="p-4 whitespace-nowrap text-sm">{scan.batchNo}</td>
                   <td className="p-4">
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border ${GRADE_CONFIG[scan.grade].bg} ${GRADE_CONFIG[scan.grade].color}`}>
+                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border ${gs.bg} ${gs.color}`}>
                       {scan.grade}
                     </span>
                   </td>
@@ -302,7 +322,13 @@ const FpoQuality: React.FC = () => {
       </div>
 
       {/* Scan Detail Modal */}
-      {selectedScan && (
+      {selectedScan && (() => {
+        const gs = gradeStyle(selectedScan.grade);
+        const colorPct = Math.max(0, Math.min(100, Math.round(selectedScan.colorScore ?? selectedScan.score ?? 75)));
+        const sizePct = Math.max(0, Math.min(100, Math.round(selectedScan.sizeScore ?? selectedScan.score ?? 75)));
+        const defectFreePct = Math.max(0, Math.min(100, Math.round(100 - (selectedScan.defects ?? 0))));
+        const freshnessPct = Math.max(0, Math.min(100, Math.round(selectedScan.freshness ?? selectedScan.score ?? 75)));
+        return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/30 backdrop-blur-sm" onClick={() => setSelectedScan(null)}>
           <div className="w-full max-w-lg bg-white rounded-3xl shadow-2xl max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
             <div className="p-5 border-b border-border flex justify-between items-center">
@@ -315,10 +341,10 @@ const FpoQuality: React.FC = () => {
             <div className="p-5 space-y-4">
               {/* Grade Display */}
               <div className="text-center p-4 rounded-xl bg-[#F5F6EF]">
-                <div className={`w-20 h-20 mx-auto rounded-full ring-4 ${GRADE_CONFIG[selectedScan.grade].ring} ring-opacity-20 grid place-items-center mb-2`}>
-                  <span className={`text-2xl font-bold ${GRADE_CONFIG[selectedScan.grade].color}`}>{selectedScan.score}</span>
+                <div className={`w-20 h-20 mx-auto rounded-full ring-4 ${gs.ring} ring-opacity-20 grid place-items-center mb-2`}>
+                  <span className={`text-2xl font-bold ${gs.color}`}>{selectedScan.score}</span>
                 </div>
-                <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-semibold border ${GRADE_CONFIG[selectedScan.grade].bg} ${GRADE_CONFIG[selectedScan.grade].color}`}>
+                <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-semibold border ${gs.bg} ${gs.color}`}>
                   Grade {selectedScan.grade}
                 </span>
               </div>
@@ -336,10 +362,10 @@ const FpoQuality: React.FC = () => {
                 <h4 className="text-sm font-semibold text-foreground mb-3">Quality Metrics</h4>
                 <div className="space-y-2">
                   {[
-                    { label: 'Color Score', value: selectedScan.grade === 'A+' ? 95 : selectedScan.grade === 'A' ? 85 : 75 },
-                    { label: 'Size Uniformity', value: selectedScan.grade === 'A+' ? 92 : selectedScan.grade === 'A' ? 82 : 70 },
-                    { label: 'Defect-Free', value: 100 - selectedScan.defects * 10 },
-                    { label: 'Freshness', value: selectedScan.grade === 'A+' ? 96 : selectedScan.grade === 'A' ? 88 : 78 },
+                    { label: 'Color Score', value: colorPct },
+                    { label: 'Size Uniformity', value: sizePct },
+                    { label: 'Defect-Free', value: defectFreePct },
+                    { label: 'Freshness', value: freshnessPct },
                   ].map((metric) => (
                     <div key={metric.label}>
                       <div className="flex justify-between text-xs mb-1">
@@ -375,19 +401,22 @@ const FpoQuality: React.FC = () => {
               )}
 
               <div className="flex gap-2">
-                <button
-                  onClick={() => { if (selectedScan) void downloadCertificate(selectedScan); }}
-                  disabled={busy === selectedScan?.id}
-                  className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground hover:border-brand-fresh flex items-center justify-center gap-2 disabled:opacity-60"
-                >
-                  <Download className="w-4 h-4" /> {busy === selectedScan?.id ? 'Downloading…' : 'Download Certificate'}
-                </button>
+                {selectedScan.certificateNo && (
+                  <button
+                    onClick={() => { if (selectedScan) void downloadCertificate(selectedScan); }}
+                    disabled={busy === selectedScan?.id}
+                    className="flex-1 h-10 rounded-xl border border-border text-sm font-medium text-foreground hover:border-brand-fresh flex items-center justify-center gap-2 disabled:opacity-60"
+                  >
+                    <Download className="w-4 h-4" /> {busy === selectedScan?.id ? 'Downloading…' : 'Download Certificate'}
+                  </button>
+                )}
                 <button onClick={() => setSelectedScan(null)} className="flex-1 h-10 rounded-xl bg-brand-deep text-white text-sm font-medium hover:bg-brand-primary">Close</button>
               </div>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
     </div>
   );

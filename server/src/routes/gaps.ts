@@ -107,7 +107,14 @@ router.get('/marketplace', authMiddleware, asyncHandler(async (req: any, res) =>
   // Only stock that can actually be bought. Without the quantity floor a
   // sold-out listing stayed in the marketplace and "Buy Now" opened an order
   // modal quoting 0 available.
-  const where: any = { status: 'ACTIVE', availableQuantity: { gt: 0 } };
+  const where: any = req.user?.role === 'FPO'
+    ? {
+        OR: [
+          { status: 'ACTIVE', availableQuantity: { gt: 0 } },
+          { fpoId: req.userId! },
+        ],
+      }
+    : { status: 'ACTIVE', availableQuantity: { gt: 0 } };
   if (crop) where.cropName = { contains: String(crop) };
   if (location) where.location = { contains: String(location) };
   if (quality) where.qualityGrade = String(quality);
@@ -119,7 +126,16 @@ router.get('/marketplace', authMiddleware, asyncHandler(async (req: any, res) =>
   const [listings, total] = await Promise.all([
     prisma.produceListing.findMany({
       where,
-      include: { farmer: { include: { user: { select: PUBLIC_USER_SELECT } } }, crop: true },
+      include: {
+        farmer: { include: { user: { select: PUBLIC_USER_SELECT } } },
+        crop: true,
+        qualityScans: {
+          select: { id: true, grade: true, overallScore: true, certificate: { select: { certificateNumber: true } } },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+        },
+        _count: { select: { orderItems: true } },
+      },
       orderBy: { createdAt: 'desc' },
       skip: (Number(page) - 1) * take,
       take,
@@ -127,9 +143,21 @@ router.get('/marketplace', authMiddleware, asyncHandler(async (req: any, res) =>
     prisma.produceListing.count({ where }),
   ]);
 
+  const fpoIds = [...new Set(listings.map((l) => l.fpoId).filter(Boolean))] as string[];
+  const fpoUsers = fpoIds.length
+    ? await prisma.user.findMany({ where: { id: { in: fpoIds } }, select: { id: true, name: true } })
+    : [];
+  const fpoNameById = new Map(fpoUsers.map((u) => [u.id, u.name]));
+  const enriched = listingsWithImages(listings).map((l: any) => ({
+    ...l,
+    fpoName: l.fpoId ? fpoNameById.get(l.fpoId) ?? null : null,
+    latestCertificate: l.qualityScans?.[0]?.certificate?.certificateNumber ?? null,
+    ordersCount: l._count?.orderItems ?? 0,
+  }));
+
   res.json(ok({
-    listings: listingsWithImages(listings),
-    produce: listingsWithImages(listings), // alias: some screens read `data.produce`
+    listings: enriched,
+    produce: enriched, // alias: some screens read `data.produce`
     total,
     page: Number(page),
     limit: take,

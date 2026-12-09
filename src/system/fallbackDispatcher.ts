@@ -646,6 +646,33 @@ export async function fallbackDispatcher<T>(method: string, path: string, body?:
     return ok({ inventory: list, total: list.length });
   }
 
+  const gradeListingMatch = cleanPath.match(/^\/fpo\/listings\/([^/]+)\/grade$/);
+  if (gradeListingMatch && method === 'PUT') {
+    const grade = String(body?.grade ?? '');
+    if (!['A+', 'A', 'B+', 'B', 'C'].includes(grade)) {
+      return err('A valid grade is required', 'VALIDATION_ERROR');
+    }
+    const listingId = decodeURIComponent(gradeListingMatch[1]);
+    const listing = db.produce.find(p => p.id === listingId && p.fpoId === fpoId);
+    if (!listing) return err('FPO listing not found', 'NOT_FOUND');
+
+    const marker = '\n\n--- FPO QUALITY REVIEW ---';
+    const description = listing.description?.split(marker)[0].trim() ?? '';
+    const review = [
+      '--- FPO QUALITY REVIEW ---',
+      `Grade ${grade} · reviewed ${new Date().toISOString().slice(0, 10)}`,
+      body?.notes?.trim() ? `Buyer-visible note: ${String(body.notes).trim()}` : '',
+    ].filter(Boolean).join('\n');
+
+    listing.qualityGrade = grade;
+    listing.qualityScore = Number(body?.score) || listing.qualityScore || 85;
+    listing.description = [description, review].filter(Boolean).join('\n\n');
+    const inventory = db.inventory.find(i => i.fpoId === fpoId && i.cropId === listing.cropId);
+    if (inventory) inventory.avgGrade = grade;
+    emit();
+    return ok(listing);
+  }
+
   if (cleanPath === '/fpo/aggregation' && method === 'POST') {
     const cropId = body?.cropId ?? '';
     const crop = db.crops.find(c => c.id === cropId || c.name === body?.cropName);

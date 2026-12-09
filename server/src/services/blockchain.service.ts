@@ -18,13 +18,12 @@ export class BlockchainService {
 
   // Create a new blockchain record
   async createRecord(entityType: string, entityId: string, data: any) {
-    const previousHash = await this.getLastHash();
+    const lastBlock = await prisma.blockchainRecord.findFirst({ orderBy: { blockNumber: 'desc' } });
+    const previousHash = lastBlock?.hash || null;
+    const blockNumber = (lastBlock?.blockNumber || 0) + 1;
     const timestamp = new Date().toISOString();
     const dataStr = JSON.stringify(data);
     const hash = this.calculateHash(dataStr, previousHash, timestamp);
-    
-    const lastBlock = await prisma.blockchainRecord.findFirst({ orderBy: { blockNumber: 'desc' } });
-    const blockNumber = (lastBlock?.blockNumber || 0) + 1;
 
     return prisma.blockchainRecord.create({
       data: {
@@ -40,24 +39,38 @@ export class BlockchainService {
   }
 
   // Verify chain integrity
-  async verifyChain(): Promise<{ valid: boolean; brokenAt?: number }> {
+  async verifyChain(): Promise<{ valid: boolean; brokenAt?: number; totalBlocks: number; latestHash: string | null }> {
     const records = await prisma.blockchainRecord.findMany({ orderBy: { blockNumber: 'asc' } });
-    
+
     for (let i = 1; i < records.length; i++) {
       const current = records[i];
       const previous = records[i - 1];
-      
+
       if (current.previousHash !== previous.hash) {
-        return { valid: false, brokenAt: current.blockNumber };
+        return {
+          valid: false,
+          brokenAt: current.blockNumber,
+          totalBlocks: records.length,
+          latestHash: records[records.length - 1]?.hash ?? null,
+        };
       }
-      
+
       const expectedHash = this.calculateHash(current.data, current.previousHash, current.timestamp.toISOString());
       if (current.hash !== expectedHash) {
-        return { valid: false, brokenAt: current.blockNumber };
+        return {
+          valid: false,
+          brokenAt: current.blockNumber,
+          totalBlocks: records.length,
+          latestHash: records[records.length - 1]?.hash ?? null,
+        };
       }
     }
-    
-    return { valid: true };
+
+    return {
+      valid: true,
+      totalBlocks: records.length,
+      latestHash: records[records.length - 1]?.hash ?? null,
+    };
   }
 
   // Get records for an entity
@@ -82,18 +95,26 @@ export class BlockchainService {
     cropId: string;
     farmerId: string;
     quantity: number;
+    unit?: string;
     origin: string;
     harvestDate: string;
     qualityGrade?: string;
   }) {
+    const unit = data.unit || 'qtl';
     const batch = await prisma.traceabilityBatch.create({
       data: {
-        ...data,
-        unit: 'qtl',
+        batchCode: data.batchCode,
+        cropId: data.cropId,
+        farmerId: data.farmerId,
+        quantity: data.quantity,
+        unit,
+        origin: data.origin,
+        harvestDate: data.harvestDate,
+        qualityGrade: data.qualityGrade,
         events: {
           create: {
             eventType: 'HARVESTED',
-            description: `${data.quantity} qtl harvested at ${data.origin}`,
+            description: `${data.quantity} ${unit} harvested at ${data.origin}`,
             location: data.origin,
             timestamp: new Date(data.harvestDate),
           },

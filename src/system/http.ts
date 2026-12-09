@@ -590,6 +590,20 @@ export const httpFpo = {
   // Listings (produce the FPO offers on the marketplace)
   getListings: () => get<any>('/fpo/listings'),
   createListing: (data: any) => post<any>('/fpo/listings', data),
+  updateListing: (listingId: string, data: any) =>
+    patch<any>(`/fpo/listings/${encodeURIComponent(listingId)}`, data),
+  gradeListing: (
+    listingId: string,
+    data: {
+      grade: string;
+      score?: number;
+      colorScore?: number;
+      sizeScore?: number;
+      freshnessScore?: number;
+      damagePercent?: number;
+      notes?: string;
+    },
+  ) => put<any>(`/fpo/listings/${encodeURIComponent(listingId)}/grade`, data),
 
   // Aggregation
   getAggregation: () => get<any>('/fpo/aggregation'),
@@ -816,8 +830,10 @@ export const httpMandi = {
 };
 
 export const httpQuality = {
-  scan: (data: { crop: string; variety?: string; imageUrl?: string }) =>
+  scan: (data: { crop: string; variety?: string; imageUrl?: string; imageBase64?: string; listingId?: string }) =>
     post<any>('/quality/scan', data),
+  analyze: (data: { cropName: string; listingId?: string; variety?: string; imageUrl?: string; imageBase64?: string; batch?: string }) =>
+    post<any>('/quality/analyze', data),
   getCertificate: (scanId: string) =>
     post<any>(`/quality/${scanId}/certificate`, {}),
   getScans: () => get<any>('/quality/scans'),
@@ -843,9 +859,13 @@ export const httpBlockchain = {
   getDashboard: () => get<any>('/blockchain/dashboard'),
   getTraces: () => get<any>('/blockchain/trace'),
   getTrace: (batchCode: string) => get<any>(`/blockchain/trace/${encodeURIComponent(batchCode)}`),
-  createTrace: (data: { product: string; farmerName?: string; origin: string; harvestDate?: string; qualityGrade?: string }) =>
+  createTrace: (data: { product: string; farmerName?: string; farmerId?: string; quantity?: number; unit?: string; origin: string; harvestDate?: string; qualityGrade?: string }) =>
     post<any>('/blockchain/trace', data),
+  addTraceEvent: (batchCode: string, data: { eventType: string; location?: string; description: string }) =>
+    post<any>(`/blockchain/trace/${encodeURIComponent(batchCode)}/events`, data),
   verifyTrace: (batchCode: string) => post<any>(`/blockchain/trace/${encodeURIComponent(batchCode)}/verify`, {}),
+  lookup: (query: string) => get<any>(`/blockchain/lookup/${encodeURIComponent(query)}`),
+  getCertificates: () => get<any>('/blockchain/certificates'),
   getContracts: () => get<any>('/blockchain/contracts'),
   getContract: (id: string) => get<any>(`/blockchain/contracts/${id}`),
   getPayments: () => get<any>('/blockchain/payments'),

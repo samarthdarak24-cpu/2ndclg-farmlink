@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Sprout, ShoppingBag, TrendingUp, Users, Package, BarChart3, DollarSign,
@@ -8,6 +8,7 @@ import {
   Star, ArrowRight, Landmark, Settings, Eye, EyeOff, Edit3, Save, ThumbsUp,
   Layers, Boxes, ChevronRight, Loader2, AlertCircle, RefreshCw, BellOff, TrendingDown, Phone,
   Store, Warehouse, BadgeCheck, SlidersHorizontal, FileText, CheckCircle,
+  Camera, Download, ShieldCheck, Pause, Play,
 } from 'lucide-react';
 import { DashboardLayout } from '../components/dashboard/DashboardLayout';
 import { cropImage, imagesFor } from '../system/cropImages';
@@ -19,8 +20,9 @@ import { decorateOrder, fpoOrderScope, resolveCropName, resolveSellerLocation, r
 import { getActorIds } from '../system/session';
 import {
   httpFarmer, httpMarketplace, httpOrders, httpPayments,
-  httpAI, httpTrace, httpSchemes, httpAdmin, httpBuyer, httpFpo, httpMandi, httpCrops, httpEscrow, httpLogistics,
+  httpAI, httpTrace, httpSchemes, httpAdmin, httpBuyer, httpFpo, httpMandi, httpCrops, httpEscrow, httpLogistics, httpQuality,
 } from '../system/http';
+import { downloadDocument } from '../system/api-client';
 import { syncNow } from '../system/backend-sync';
 import { CropQualityPage } from './CropQualityPage';
 import { SettingsPage } from './SettingsPage';
@@ -34,6 +36,7 @@ import FpoInventory from '../components/dashboard/FpoInventory';
 import FpoPayments from '../components/dashboard/FpoPayments';
 import FpoQuality from '../components/dashboard/FpoQuality';
 import FpoFarmers from '../components/dashboard/FpoFarmers';
+import { listingKgFactor } from '../components/dashboard/fpoLive';
 import FpoAiInsights from '../components/dashboard/FpoAiInsights';
 import BuyerDashboard from '../components/dashboard/BuyerDashboard';
 import BuyerRequirements from '../components/dashboard/BuyerRequirements';
@@ -1785,7 +1788,7 @@ export const BuyerMarketplacePage: React.FC = () => {
   const fetchListings = useCallback(async () => {
     setLoading(true);
     setError('');
-    const res: any = await ds.getListings();
+    const res: any = await ds.getListings({ limit: 100 });
     // The listings endpoint answers with a paginated envelope
     // ({listings, produce, total, page, limit, totalPages}) rather than a bare
     // array, so unwrap it before mapping — calling .map on the envelope throws.
@@ -1793,7 +1796,7 @@ export const BuyerMarketplacePage: React.FC = () => {
     const raw: any[] = Array.isArray(payload)
       ? payload
       : (payload.listings ?? payload.produce ?? payload.items ?? []);
-    const rows = raw.map((l: any) => ({ ...l, farmerName: l.farmerName ?? l.sellerName }));
+    const rows = raw.map((l: any) => ({ ...l, farmerName: l.farmerName ?? l.sellerName ?? l.farmer?.user?.name ?? 'Supplier' }));
     const data = cropFilter !== 'All' ? rows.filter((l) => l.cropName === cropFilter) : rows;
     setListings(data);
     setTotal(data.length);
@@ -1883,7 +1886,8 @@ export const BuyerMarketplacePage: React.FC = () => {
     setOrdering(false);
     if (!res || res.error) { setError(res?.error ?? 'Could not place the order.'); return; }
     const placed = res.data ?? res;
-    setOrderSuccess(`Order placed! Order ID: ${placed?.id ?? ''}`);
+    setOrderSuccess(`Order placed! Order ID: ${placed?.orderNumber ?? placed?.id ?? ''}`);
+    await syncNow();
     await fetchListings();
     setTimeout(() => { setSelectedItem(null); setOrderSuccess(''); }, 3000);
   };
@@ -1948,7 +1952,7 @@ export const BuyerMarketplacePage: React.FC = () => {
               {['All', 'Solapur', 'Sangli', 'Nashik', 'Nagpur'].map((l) => <option key={l}>{l === 'All' ? 'All locations' : l}</option>)}
             </select>
             <select value={qualityFilter} onChange={(e) => setQualityFilter(e.target.value)} className="h-10 px-3 rounded-xl border border-border bg-white text-sm">
-              {['All', 'A', 'B', 'C'].map((q) => <option key={q}>{q === 'All' ? 'Any grade' : `Grade ${q}`}</option>)}
+              {['All', 'A+', 'A', 'B+', 'B', 'C'].map((q) => <option key={q} value={q}>{q === 'All' ? 'Any grade' : `Grade ${q}`}</option>)}
             </select>
             <div className="flex items-center gap-2 px-3 h-10 rounded-xl border border-border bg-white shrink-0">
               <SlidersHorizontal className="w-4 h-4 text-foreground-muted" />
@@ -2050,24 +2054,42 @@ export const BuyerMarketplacePage: React.FC = () => {
                         <div className="flex items-start justify-between">
                           <div>
                             <div className="font-semibold text-foreground">{l.cropName}{l.variety ? ` (${l.variety})` : ''}</div>
-                            <div className="text-xs text-foreground-secondary">{l.farmerName} · {l.farmLocation || l.location}</div>
-                            <div className="flex items-center gap-1 mt-1">
+                            <div className="text-xs text-foreground-secondary">
+                              {l.fpoName ? `${l.fpoName} · ` : ''}{l.farmerName} · {l.farmLocation || l.location}
+                            </div>
+                            <div className="flex items-center gap-1.5 mt-1">
                               <div className="flex items-center gap-0.5">
                                 {[1, 2, 3, 4, 5].map((s) => (
                                   <div key={s} className={`w-3 h-3 rounded-full ${s <= (l.rating || 4) ? 'bg-brand-fresh' : 'bg-border'}`} />
                                 ))}
                               </div>
                               <span className="text-[10px] text-foreground-muted">({l.reviewCount || 0})</span>
+                              {l.latestCertificate && (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-semibold border border-emerald-200">
+                                  Certified
+                                </span>
+                              )}
                             </div>
                           </div>
                           {l.qualityGrade && <span className="px-2 py-0.5 rounded-full bg-brand-fresh/15 text-brand-primary text-[11px] font-bold">Grade {l.qualityGrade}</span>}
                         </div>
                         <div className="mt-3 space-y-1 text-xs text-foreground-secondary">
-                          <div className="flex justify-between"><span>Available:</span><span className="font-mono font-semibold">{l.availableQuantity} KG</span></div>
-                          <div className="flex justify-between"><span>Price:</span><span className="font-mono text-brand-deep font-semibold">₹{l.expectedPrice}/Qtl</span></div>
+                          <div className="flex justify-between">
+                            <span>Available:</span>
+                            <span className="font-mono font-semibold">
+                              {Number(l.availableQuantity || 0).toLocaleString('en-IN')} {l.unit || 'qtl'}
+                              {String(l.unit || 'qtl').toLowerCase() !== 'kg' ? ` (${Math.round(Number(l.availableQuantity || 0) * listingKgFactor(l.unit)).toLocaleString('en-IN')} kg)` : ''}
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>Price:</span>
+                            <span className="font-mono text-brand-deep font-semibold">
+                              ₹{Number(l.expectedPrice || 0).toLocaleString('en-IN')}/{l.unit || 'qtl'}
+                            </span>
+                          </div>
                           <div className="flex justify-between"><span>Harvest:</span><span>{l.harvestDate ? new Date(l.harvestDate).toLocaleDateString() : 'N/A'}</span></div>
                         </div>
-                        <Button onClick={() => { setSelectedItem(l); setQty(Math.min(500, l.availableQuantity)); }} className="mt-3 w-full" variant="lime">
+                        <Button onClick={() => { setSelectedItem(l); setQty(Math.min(String(l.unit || 'qtl').toLowerCase() === 'kg' ? 500 : 10, l.availableQuantity)); }} className="mt-3 w-full" variant="lime">
                           <ShoppingBag className="w-3.5 h-3.5" /> Buy Now
                         </Button>
                       </div>
@@ -2172,12 +2194,12 @@ export const BuyerMarketplacePage: React.FC = () => {
             <div className="p-3 rounded-xl bg-brand-subtle border border-brand-fresh/30">
               <div className="font-semibold">{selectedItem.cropName}</div>
               <div className="text-xs text-foreground-secondary mt-1">
-                {selectedItem.farmerName} · {selectedItem.farmLocation || selectedItem.location}<br />
-                Available: {selectedItem.availableQuantity} KG · ₹{selectedItem.expectedPrice}/Qtl
+                {selectedItem.fpoName ? `${selectedItem.fpoName} · ` : ''}{selectedItem.farmerName} · {selectedItem.farmLocation || selectedItem.location}<br />
+                Available: {Number(selectedItem.availableQuantity || 0).toLocaleString('en-IN')} {selectedItem.unit || 'qtl'} · ₹{Number(selectedItem.expectedPrice || 0).toLocaleString('en-IN')}/{selectedItem.unit || 'qtl'}
               </div>
             </div>
-            <Field label="Order Quantity (KG)">
-              <input type="number" value={qty} onChange={(e) => setQty(Math.min(selectedItem.availableQuantity, +e.target.value))} min={100} max={selectedItem.availableQuantity} step={50}
+            <Field label={`Order Quantity (${selectedItem.unit || 'qtl'})`}>
+              <input type="number" value={qty} onChange={(e) => setQty(Math.min(selectedItem.availableQuantity, Math.max(1, +e.target.value)))} min={1} max={selectedItem.availableQuantity} step={1}
                 className="w-full h-11 px-3 rounded-xl border border-border bg-white" />
             </Field>
             <Field label="Delivery Location">
@@ -2779,7 +2801,7 @@ const FpoAggregationPage: React.FC = () => {
       .filter((p) => p.status === 'ACTIVE' && p.availableQuantity > 0 && memberFarmerIds.has(p.farmerId))
       .forEach((p) => {
         const cur = map.get(p.cropId) ?? { id: p.cropId, name: p.cropName, category: '', available: 0, lots: 0 };
-        cur.available += p.availableQuantity;
+        cur.available += p.availableQuantity * listingKgFactor(p.unit);
         cur.lots += 1;
         map.set(p.cropId, cur);
       });
@@ -2794,7 +2816,12 @@ const FpoAggregationPage: React.FC = () => {
     setError('');
     const items = db.produce
       .filter((p) => p.cropId === selectedCrop.id && p.status === 'ACTIVE' && p.availableQuantity > 0 && memberFarmerIds.has(p.farmerId))
-      .map((p) => ({ farmerId: p.farmerId, produceId: p.id, quantity: p.availableQuantity, qualityGrade: p.qualityGrade ?? 'A' }));
+      .map((p) => ({
+        farmerId: p.farmerId,
+        produceId: p.id,
+        quantity: p.availableQuantity * listingKgFactor(p.unit),
+        qualityGrade: p.qualityGrade ?? 'A',
+      }));
 
     const created: any = await httpFpo.createBatch({
       cropId: selectedCrop.id,
@@ -5022,17 +5049,102 @@ const AdminReportsPage: React.FC = () => {
 };
 
 // ====================== FPO PRODUCE PAGE ======================
+const FPO_DEFAULT_GRADE_SCORES: Record<string, number> = {
+  'A+': 94,
+  A: 88,
+  'B+': 82,
+  B: 76,
+  C: 65,
+};
+
 const FpoProducePage: React.FC = () => {
   const { version } = useSystem();
-  const [tab, setTab] = useState<'overview' | 'quality' | 'listings'>('overview');
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [tab, setTab] = useState<'overview' | 'quality' | 'listings'>(() => {
+    const q = new URLSearchParams(location.search).get('tab');
+    return q === 'quality' || q === 'listings' ? q : 'overview';
+  });
+
+  useEffect(() => {
+    const q = new URLSearchParams(location.search).get('tab');
+    if (q === 'quality' || q === 'listings' || q === 'overview') {
+      setTab(q);
+    }
+  }, [location.search]);
+  const [invSearch, setInvSearch] = useState('');
+  const [listingStatusFilter, setListingStatusFilter] = useState<'ACTIVE' | 'SOLD_OUT' | 'DRAFT' | 'ALL'>('ACTIVE');
+  const [listingSearch, setListingSearch] = useState('');
+  const [listingCropFilter, setListingCropFilter] = useState('All');
+  const [scanFilter, setScanFilter] = useState<'ALL' | 'CERTIFIED' | 'PENDING'>('ALL');
+  const [syncing, setSyncing] = useState(false);
+  const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  // Grade / Manual Inspection Modal
   const [showGradeModal, setShowGradeModal] = useState(false);
   const [selectedItem, setSelectedItem] = useState<any>(null);
-  const [gradeForm, setGradeForm] = useState({ grade: '', notes: '' });
+  const [gradeForm, setGradeForm] = useState({
+    listingId: '',
+    grade: '',
+    score: '88',
+    colorScore: '88',
+    sizeScore: '86',
+    freshnessScore: '90',
+    damagePercent: '4',
+    notes: '',
+  });
+  const [gradeSaving, setGradeSaving] = useState(false);
+  const [gradeError, setGradeError] = useState('');
 
-  // Inventory, listings and quality certificates all come from the shared
-  // store, scoped to the acting FPO, so what this screen shows is exactly what
-  // the FPO's marketplace, dashboard and buyers see.
-  const fpoId = getActorIds('FPO').fpoId;
+  // AI Vision Scan Modal
+  const [showScanModal, setShowScanModal] = useState(false);
+  const [scanForm, setScanForm] = useState({
+    listingId: '',
+    cropName: '',
+    variety: '',
+    imageUrl: '',
+    imageBase64: '',
+  });
+  const [scanRunning, setScanRunning] = useState(false);
+  const [scanError, setScanError] = useState('');
+  const [certBusyId, setCertBusyId] = useState<string | null>(null);
+
+  // Publish Listing Modal
+  const [showPublishModal, setShowPublishModal] = useState(false);
+  const [publishForm, setPublishForm] = useState({
+    cropName: 'Tomato',
+    farmerId: '',
+    quantity: '',
+    unit: 'qtl',
+    expectedPrice: '',
+    qualityGrade: 'A',
+    harvestDate: new Date().toISOString().slice(0, 10),
+    location: '',
+    description: '',
+  });
+  const [publishSaving, setPublishSaving] = useState(false);
+  const [publishError, setPublishError] = useState('');
+
+  // Edit Listing Modal
+  const [editListing, setEditListing] = useState<any>(null);
+  const [editForm, setEditForm] = useState({
+    expectedPrice: '',
+    availableQuantity: '',
+    qualityGrade: 'A',
+    status: 'ACTIVE',
+    location: '',
+    description: '',
+  });
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState('');
+  const [toggleBusyId, setToggleBusyId] = useState<string | null>(null);
+
+  const actor = getActorIds('FPO');
+  const fpoId = actor.fpoId;
+  const fpoRecord = useMemo(
+    () => db.fpos.find((f) => f.id === fpoId || f.userId === actor.userId || f.backendId === fpoId),
+    [fpoId, actor.userId, version],
+  );
 
   const inventory = useMemo(
     () => (fpoId ? db.inventory.filter((i) => i.fpoId === fpoId) : []),
@@ -5041,173 +5153,1298 @@ const FpoProducePage: React.FC = () => {
   );
 
   const listings = useMemo(
-    () => (fpoId ? db.produce.filter((p) => p.sellerType === 'FPO' && p.fpoId === fpoId) : []),
+    () => (fpoId ? db.produce.filter((p) => p.fpoId === fpoId) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [fpoId, version],
   );
 
-  const saveGrade = () => {
-    if (!selectedItem || !gradeForm.grade) return;
-    const row = db.inventory.find((i) => i.fpoId === selectedItem.fpoId && i.cropId === selectedItem.cropId);
-    if (row) {
-      row.avgGrade = gradeForm.grade;
-      const cert = db.quality.find((q) => q.produceId === selectedItem.produceId);
-      if (cert) {
-        cert.grade = gradeForm.grade;
-        if (gradeForm.notes) cert.recommendations = [gradeForm.notes, ...(cert.recommendations ?? []).slice(0, 1)];
+  const memberFarmers = useMemo(() => {
+    const ids = new Set(db.fpoFarmers.filter((m) => m.fpoId === fpoId).map((m) => m.farmerId));
+    return db.farmers
+      .filter((f) => ids.has(f.id))
+      .map((f) => {
+        const u = db.users.find((x) => x.id === f.userId);
+        return {
+          id: f.id,
+          code: f.code,
+          name: u?.name ?? f.code,
+          location: [f.village, f.district].filter(Boolean).join(', '),
+        };
+      });
+  }, [fpoId, version]);
+
+  const fpoOrders = useMemo(
+    () => (fpoId ? fpoOrderScope(fpoId) : []),
+    [fpoId, version],
+  );
+
+  const orderCountByListing = useMemo(() => {
+    const counts = new Map<string, number>();
+    fpoOrders.forEach((o) => {
+      o.items.forEach((it) => {
+        if (it.produceId) counts.set(it.produceId, (counts.get(it.produceId) ?? 0) + 1);
+      });
+    });
+    return counts;
+  }, [fpoOrders]);
+
+  const openRfqsByCrop = useMemo(() => {
+    const counts = new Map<string, number>();
+    db.requirements
+      .filter((r) => r.status !== 'Closed')
+      .forEach((r) => {
+        const key = r.crop.trim().toLowerCase();
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      });
+    return counts;
+  }, [version]);
+
+  const activeListings = useMemo(
+    () => listings.filter((l) => l.status === 'ACTIVE' && l.availableQuantity > 0),
+    [listings],
+  );
+
+  const gradeableListings = useMemo(() => {
+    if (!selectedItem) return activeListings;
+    return activeListings.filter((l) => l.cropId === selectedItem.cropId);
+  }, [activeListings, selectedItem]);
+  const currentGradeListing = gradeableListings.find((l) => l.id === gradeForm.listingId);
+
+  const qualityDistribution = useMemo(() => {
+    const groups = new Map<string, { lots: number; quantityKg: number; scoreSum: number; scoreCount: number }>();
+    activeListings.forEach((l) => {
+      const grade = l.qualityGrade || 'Ungraded';
+      const group = groups.get(grade) ?? { lots: 0, quantityKg: 0, scoreSum: 0, scoreCount: 0 };
+      group.lots += 1;
+      group.quantityKg += Number(l.availableQuantity) * listingKgFactor(l.unit);
+      if (l.qualityScore > 0) {
+        group.scoreSum += Number(l.qualityScore);
+        group.scoreCount += 1;
       }
-      db.produce
-        .filter((p) => p.sellerType === 'FPO' && p.fpoId === row.fpoId && p.cropId === row.cropId)
-        .forEach((p) => { p.qualityGrade = gradeForm.grade; });
-      emit();
-    }
-    setGradeForm({ grade: '', notes: '' });
-    setShowGradeModal(false);
-    setSelectedItem(null);
+      groups.set(grade, group);
+    });
+    const gradeOrder = ['A+', 'A', 'B+', 'B', 'C', 'Ungraded'];
+    return [...groups.entries()].sort((a, b) => {
+      const ai = gradeOrder.indexOf(a[0]);
+      const bi = gradeOrder.indexOf(b[0]);
+      return (ai < 0 ? gradeOrder.length : ai) - (bi < 0 ? gradeOrder.length : bi);
+    });
+  }, [activeListings]);
+
+  const qualityChecks = useMemo(() => {
+    const listingById = new Map(listings.map((l) => [l.id, l]));
+    const memberNames = new Set(memberFarmers.map((m) => m.name.toLowerCase()));
+    const fpoCrops = new Set(listings.map((l) => l.cropName.toLowerCase()));
+    return db.quality
+      .filter((q) => {
+        if (q.produceId && listingById.has(q.produceId)) return true;
+        if (q.farmerName && memberNames.has(q.farmerName.toLowerCase())) return true;
+        if (!q.produceId && q.crop && fpoCrops.has(q.crop.toLowerCase())) return true;
+        return false;
+      })
+      .sort((a, b) => (b.producedAt || '').localeCompare(a.producedAt || ''))
+      .map((quality) => ({
+        quality,
+        listing: quality.produceId ? listingById.get(quality.produceId) : undefined,
+      }));
+  }, [listings, memberFarmers, version]);
+
+  const certByListingId = useMemo(() => {
+    const map = new Map<string, string>();
+    db.quality.forEach((q) => {
+      if (q.produceId && q.certificateId && !map.has(q.produceId)) {
+        map.set(q.produceId, q.certificateId);
+      }
+    });
+    return map;
+  }, [version]);
+
+  const filteredQualityChecks = useMemo(() => {
+    if (scanFilter === 'CERTIFIED') return qualityChecks.filter((x) => Boolean(x.quality.certificateId));
+    if (scanFilter === 'PENDING') return qualityChecks.filter((x) => !x.quality.certificateId);
+    return qualityChecks;
+  }, [qualityChecks, scanFilter]);
+
+  const filteredInventory = useMemo(() => {
+    const q = invSearch.trim().toLowerCase();
+    if (!q) return inventory;
+    return inventory.filter((i) =>
+      i.cropName.toLowerCase().includes(q)
+      || (i.farmers ?? []).some((f) => f.toLowerCase().includes(q)),
+    );
+  }, [inventory, invSearch]);
+
+  const listingCounts = useMemo(() => ({
+    ACTIVE: listings.filter((l) => l.status === 'ACTIVE').length,
+    SOLD_OUT: listings.filter((l) => l.status === 'SOLD_OUT').length,
+    DRAFT: listings.filter((l) => l.status === 'DRAFT' || l.status === 'RESERVED' || l.status === 'CANCELLED').length,
+    ALL: listings.length,
+  }), [listings]);
+
+  const filteredListings = useMemo(() => {
+    const q = listingSearch.trim().toLowerCase();
+    return listings.filter((l) => {
+      if (listingStatusFilter === 'ACTIVE' && l.status !== 'ACTIVE') return false;
+      if (listingStatusFilter === 'SOLD_OUT' && l.status !== 'SOLD_OUT') return false;
+      if (listingStatusFilter === 'DRAFT' && !['DRAFT', 'RESERVED', 'CANCELLED', 'EXPIRED'].includes(l.status)) return false;
+      if (listingCropFilter !== 'All' && l.cropName !== listingCropFilter) return false;
+      if (!q) return true;
+      return (
+        l.cropName.toLowerCase().includes(q)
+        || (l.sellerName || '').toLowerCase().includes(q)
+        || (l.location || '').toLowerCase().includes(q)
+      );
+    });
+  }, [listings, listingStatusFilter, listingCropFilter, listingSearch]);
+
+  const totalAvailableKg = inventory.reduce((s, i) => s + Number(i.available || 0), 0);
+  const totalReservedKg = inventory.reduce((s, i) => s + Number(i.reserved || 0), 0);
+  const totalSoldKg = inventory.reduce((s, i) => s + Number(i.sold || 0), 0);
+  const totalValue = inventory.reduce(
+    (s, i) => s + Number(i.value ?? (i.available || 0) * (i.pricePerKg || 0)),
+    0,
+  );
+
+  const handleRefresh = async () => {
+    setSyncing(true);
+    setBanner(null);
+    const res = await syncNow();
+    setSyncing(false);
+    setBanner(res.ok ? { kind: 'ok', text: 'Synced latest inventory, quality scans, and listings from database.' } : { kind: 'err', text: 'Could not reach backend; showing cached store data.' });
   };
 
-  const totalValue = inventory.reduce((s, i) => s + ((i.available || 0) * (i.pricePerKg || 0)), 0);
+  const openGradeModal = (item: any, preselectedListing?: any) => {
+    setSelectedItem(item);
+    const targetListing = preselectedListing
+      ?? (item ? activeListings.find((l) => l.cropId === item.cropId) : activeListings[0]);
+    const grade = targetListing?.qualityGrade || 'A';
+    const score = String(
+      targetListing?.qualityScore && targetListing.qualityScore > 0
+        ? Math.round(targetListing.qualityScore)
+        : (FPO_DEFAULT_GRADE_SCORES[grade] ?? 85),
+    );
+    setGradeForm({
+      listingId: targetListing?.id ?? '',
+      grade,
+      score,
+      colorScore: score,
+      sizeScore: String(Math.max(60, Number(score) - 2)),
+      freshnessScore: String(Math.min(99, Number(score) + 1)),
+      damagePercent: String(Math.max(0, Math.round((100 - Number(score)) * 0.35))),
+      notes: '',
+    });
+    setGradeError('');
+    setShowGradeModal(true);
+  };
+
+  const saveGrade = async () => {
+    if (!gradeForm.listingId || !gradeForm.grade) return;
+    setGradeSaving(true);
+    setGradeError('');
+    try {
+      const result = await httpFpo.gradeListing(gradeForm.listingId, {
+        grade: gradeForm.grade,
+        score: Number(gradeForm.score) || undefined,
+        colorScore: Number(gradeForm.colorScore) || undefined,
+        sizeScore: Number(gradeForm.sizeScore) || undefined,
+        freshnessScore: Number(gradeForm.freshnessScore) || undefined,
+        damagePercent: Number(gradeForm.damagePercent) >= 0 ? Number(gradeForm.damagePercent) : undefined,
+        notes: gradeForm.notes.trim() || undefined,
+      });
+      if (!result?.success) {
+        throw new Error(result?.message ?? (result as any)?.error ?? 'Could not save this quality grade.');
+      }
+      await syncNow();
+      setShowGradeModal(false);
+      setSelectedItem(null);
+      setBanner({ kind: 'ok', text: `Saved Grade ${gradeForm.grade} (${gradeForm.score}/100) — updated across Inventory, Quality, and Buyer Marketplace.` });
+    } catch (error) {
+      setGradeError(error instanceof Error ? error.message : 'Could not save this quality grade.');
+    } finally {
+      setGradeSaving(false);
+    }
+  };
+
+  const openScanModal = (listing?: any) => {
+    const target = listing ?? activeListings[0];
+    setScanForm({
+      listingId: target?.id ?? '',
+      cropName: target?.cropName ?? 'Tomato',
+      variety: target?.variety ?? '',
+      imageUrl: target ? (imagesFor(target)[0] ?? cropImage(target.cropName)) : cropImage('Tomato'),
+      imageBase64: '',
+    });
+    setScanError('');
+    setShowScanModal(true);
+  };
+
+  const handleScanImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setScanForm((prev) => ({ ...prev, imageBase64: reader.result as string }));
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const runQualityScan = async () => {
+    if (!scanForm.cropName.trim()) {
+      setScanError('Select a lot or enter a crop name.');
+      return;
+    }
+    if (!scanForm.imageBase64 && !scanForm.imageUrl.trim()) {
+      setScanError('Upload a lot image or provide an image URL.');
+      return;
+    }
+    setScanRunning(true);
+    setScanError('');
+    try {
+      const res: any = await httpQuality.analyze({
+        cropName: scanForm.cropName.trim(),
+        listingId: scanForm.listingId || undefined,
+        variety: scanForm.variety.trim() || undefined,
+        imageBase64: scanForm.imageBase64 || undefined,
+        imageUrl: scanForm.imageBase64 ? undefined : scanForm.imageUrl.trim(),
+      });
+      if (res?.success === false || res?.error) {
+        throw new Error(res?.message ?? res?.error ?? 'AI quality scan failed.');
+      }
+      await syncNow();
+      setShowScanModal(false);
+      const scanGrade = res?.data?.result?.grade ?? res?.result?.grade ?? res?.data?.scan?.grade ?? '';
+      const scanScore = res?.data?.result?.score ?? res?.result?.score ?? res?.data?.scan?.overallScore ?? '';
+      setBanner({
+        kind: 'ok',
+        text: `AI quality scan completed${scanGrade ? `: Grade ${scanGrade} (${scanScore}/100)` : ''}. Linked to FPO & Buyer quality records.`,
+      });
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : 'AI quality scan failed.');
+    } finally {
+      setScanRunning(false);
+    }
+  };
+
+  const issueCertificate = async (scanId: string) => {
+    setCertBusyId(scanId);
+    try {
+      const res: any = await httpQuality.getCertificate(scanId);
+      const already = res?.success === false && (
+        res?.errorCode === 'ALREADY_EXISTS' || /already generated/i.test(res?.message || '')
+      );
+      if (res?.success === false && !already) {
+        throw new Error(res?.message || 'Certificate generation failed.');
+      }
+      await syncNow();
+      setBanner({ kind: 'ok', text: already ? 'Quality certificate already on record.' : 'Blockchain quality certificate issued and synced to buyers.' });
+    } catch (err) {
+      setBanner({ kind: 'err', text: err instanceof Error ? err.message : 'Certificate generation failed.' });
+    } finally {
+      setCertBusyId(null);
+    }
+  };
+
+  const downloadCertPdf = async (scanId: string, certNo?: string) => {
+    setCertBusyId(scanId);
+    try {
+      await downloadDocument(
+        `/quality/${encodeURIComponent(scanId)}/certificate.pdf`,
+        `quality-certificate-${certNo || scanId}.pdf`,
+      );
+    } catch (err) {
+      setBanner({ kind: 'err', text: err instanceof Error ? err.message : 'Could not download certificate PDF.' });
+    } finally {
+      setCertBusyId(null);
+    }
+  };
+
+  const openPublishModal = () => {
+    setPublishForm({
+      cropName: db.crops[0]?.name ?? 'Tomato',
+      farmerId: memberFarmers[0]?.id ?? '',
+      quantity: '',
+      unit: 'qtl',
+      expectedPrice: '',
+      qualityGrade: 'A',
+      harvestDate: new Date().toISOString().slice(0, 10),
+      location: fpoRecord?.location || memberFarmers[0]?.location || 'Nashik, Maharashtra',
+      description: '',
+    });
+    setPublishError('');
+    setShowPublishModal(true);
+  };
+
+  const publishListing = async () => {
+    if (!publishForm.cropName.trim() || !Number(publishForm.quantity) || !Number(publishForm.expectedPrice)) {
+      setPublishError('Crop, quantity, and expected price are required.');
+      return;
+    }
+    setPublishSaving(true);
+    setPublishError('');
+    try {
+      const res: any = await httpFpo.createListing({
+        cropName: publishForm.cropName.trim(),
+        farmerId: publishForm.farmerId || undefined,
+        quantity: Number(publishForm.quantity),
+        unit: publishForm.unit,
+        expectedPrice: Number(publishForm.expectedPrice),
+        qualityGrade: publishForm.qualityGrade,
+        harvestDate: publishForm.harvestDate || undefined,
+        location: publishForm.location.trim() || undefined,
+        description: publishForm.description.trim() || undefined,
+        status: 'ACTIVE',
+      });
+      if (!res?.success || res?.error) {
+        throw new Error(res?.message ?? res?.error ?? 'Could not publish listing.');
+      }
+      await syncNow();
+      setShowPublishModal(false);
+      setListingStatusFilter('ACTIVE');
+      setTab('listings');
+      setBanner({ kind: 'ok', text: `Published ${publishForm.quantity} ${publishForm.unit} of ${publishForm.cropName} — now live in Buyer Marketplace.` });
+    } catch (err) {
+      setPublishError(err instanceof Error ? err.message : 'Could not publish listing.');
+    } finally {
+      setPublishSaving(false);
+    }
+  };
+
+  const openEditModal = (listing: any) => {
+    setEditListing(listing);
+    setEditForm({
+      expectedPrice: String(listing.expectedPrice ?? ''),
+      availableQuantity: String(listing.availableQuantity ?? ''),
+      qualityGrade: listing.qualityGrade || 'A',
+      status: listing.status || 'ACTIVE',
+      location: listing.location || '',
+      description: listing.description || '',
+    });
+    setEditError('');
+  };
+
+  const saveEditListing = async () => {
+    if (!editListing) return;
+    const price = Number(editForm.expectedPrice);
+    const avail = Number(editForm.availableQuantity);
+    if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(avail) || avail < 0) {
+      setEditError('Enter a valid price (> 0) and available quantity (>= 0).');
+      return;
+    }
+    setEditSaving(true);
+    setEditError('');
+    try {
+      const res: any = await httpFpo.updateListing(editListing.id, {
+        expectedPrice: price,
+        availableQuantity: avail,
+        qualityGrade: editForm.qualityGrade,
+        status: editForm.status,
+        location: editForm.location,
+        description: editForm.description,
+      });
+      if (!res?.success) {
+        throw new Error(res?.message ?? res?.error ?? 'Could not update listing.');
+      }
+      await syncNow();
+      setEditListing(null);
+      setBanner({ kind: 'ok', text: `Updated ${editListing.cropName} listing — synced with Inventory and Buyer Marketplace.` });
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Could not update listing.');
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  const toggleListingStatus = async (listing: any) => {
+    const nextStatus = listing.status === 'ACTIVE' ? 'DRAFT' : 'ACTIVE';
+    setToggleBusyId(listing.id);
+    try {
+      const res: any = await httpFpo.updateListing(listing.id, { status: nextStatus });
+      if (!res?.success) {
+        throw new Error(res?.message ?? 'Could not update listing status.');
+      }
+      await syncNow();
+      setBanner({
+        kind: 'ok',
+        text: nextStatus === 'ACTIVE'
+          ? `${listing.cropName} is now LIVE for buyers in the marketplace.`
+          : `${listing.cropName} paused (hidden from buyers).`,
+      });
+    } catch (err) {
+      setBanner({ kind: 'err', text: err instanceof Error ? err.message : 'Could not update listing status.' });
+    } finally {
+      setToggleBusyId(null);
+    }
+  };
+
+  const cropFilterOptions = useMemo(
+    () => ['All', ...new Set(listings.map((l) => l.cropName))],
+    [listings],
+  );
 
   return (
     <DashboardLayout role="fpo">
-      <div className="flex items-end justify-between">
-        <div><h1 className="font-display font-bold text-2xl text-foreground">Produce</h1><p className="text-foreground-secondary text-sm">Manage aggregated inventory, quality grading, and marketplace listings.</p></div>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display font-bold text-2xl text-foreground">Produce</h1>
+          <p className="text-foreground-secondary text-sm">
+            Manage aggregated inventory, quality grading, and marketplace listings linked across farmers and buyers.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button variant="ghost" onClick={handleRefresh} loading={syncing}>
+            <RefreshCw className="w-4 h-4" /> Sync DB
+          </Button>
+          <Button variant="lime" onClick={openPublishModal}>
+            <Plus className="w-4 h-4" /> Publish Listing
+          </Button>
+        </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-3 mt-5">
+      {banner && (
+        <div className={`mt-4 rounded-xl border px-4 py-2.5 text-sm flex items-center justify-between gap-3 ${
+          banner.kind === 'ok'
+            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+            : 'border-red-200 bg-red-50 text-red-700'
+        }`}>
+          <span>{banner.text}</span>
+          <button type="button" onClick={() => setBanner(null)} className="opacity-70 hover:opacity-100">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      <div className="grid sm:grid-cols-3 gap-3 mt-5">
         <div className="rounded-2xl bg-white border border-border p-5">
-          <div className="text-2xl font-display font-extrabold text-brand-deep">{inventory.reduce((s, i) => s + (i.available || 0), 0).toLocaleString()}</div>
-          <div className="text-xs text-foreground-secondary mt-1">Total Available KG</div>
+          <div className="text-2xl font-display font-extrabold text-brand-deep">{totalAvailableKg.toLocaleString('en-IN')}</div>
+          <div className="text-xs text-foreground-secondary mt-1">Available Stock (kg)</div>
+          <div className="text-[11px] text-foreground-muted mt-1">
+            {(totalAvailableKg / 1000).toFixed(2)} T · {totalReservedKg.toLocaleString('en-IN')} kg reserved · {totalSoldKg.toLocaleString('en-IN')} kg sold
+          </div>
         </div>
         <div className="rounded-2xl bg-white border border-border p-5">
           <div className="text-2xl font-display font-extrabold text-brand-deep">{inventory.length}</div>
           <div className="text-xs text-foreground-secondary mt-1">Crop Types</div>
+          <div className="text-[11px] text-foreground-muted mt-1">
+            {activeListings.length} active buyer-ready lot{activeListings.length === 1 ? '' : 's'} · {memberFarmers.length} member farmer{memberFarmers.length === 1 ? '' : 's'}
+          </div>
         </div>
         <div className="rounded-2xl bg-white border border-border p-5">
           <div className="text-2xl font-display font-extrabold text-brand-deep">₹{(totalValue / 100000).toFixed(2)}L</div>
           <div className="text-xs text-foreground-secondary mt-1">Estimated Value</div>
+          <div className="text-[11px] text-foreground-muted mt-1">
+            ₹{Math.round(totalValue).toLocaleString('en-IN')} across available FPO stock
+          </div>
         </div>
       </div>
 
-      <div className="flex gap-2 mt-5">
-        {([['overview', 'Inventory'], ['quality', 'Quality Grading'], ['listings', 'Listings']] as const).map(([t, label]) => (
-          <button key={t} onClick={() => setTab(t)} className={`px-5 py-2.5 rounded-full text-sm font-semibold transition-colors ${tab === t ? 'bg-brand-deep text-white' : 'bg-white border border-border text-foreground hover:bg-background-secondary'}`}>{label}</button>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-3 mt-5">
+        <div className="flex gap-2">
+          {([['overview', 'Inventory'], ['quality', 'Quality Grading'], ['listings', 'Listings']] as const).map(([t, label]) => (
+            <button key={t} onClick={() => setTab(t)} className={`px-5 py-2.5 rounded-full text-sm font-semibold transition-colors ${tab === t ? 'bg-brand-deep text-white' : 'bg-white border border-border text-foreground hover:bg-background-secondary'}`}>{label}</button>
+          ))}
+        </div>
+        <div className="flex items-center gap-2 text-xs text-foreground-secondary">
+          <button type="button" onClick={() => navigate('/fpo/farmers')} className="hover:text-brand-deep underline">Farmers ({memberFarmers.length})</button>
+          <span>→</span>
+          <button type="button" onClick={() => navigate('/fpo/stock-hub')} className="hover:text-brand-deep underline">Stock Hub</button>
+          <span>→</span>
+          <button type="button" onClick={() => navigate('/fpo/orders')} className="hover:text-brand-deep underline">Buyer Orders ({fpoOrders.length})</button>
+        </div>
       </div>
 
       {tab === 'overview' && (
-        <div className="mt-5 rounded-2xl border border-border overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
-                <th className="py-3 px-4">Crop</th><th className="py-3 px-4">Available</th><th className="py-3 px-4">Reserved</th><th className="py-3 px-4">Sold</th><th className="py-3 px-4">Avg Grade</th><th className="py-3 px-4">Value (₹)</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60">
-              {inventory.length === 0 ? <tr><td colSpan={6} className="py-8 text-center text-foreground-secondary">No inventory. Aggregate produce from farmers first.</td></tr>
-                : inventory.map((i: any) => (
-                  <tr key={`${i.fpoId}-${i.cropId}`} className="hover:bg-background-secondary/30 cursor-pointer" onClick={() => { setSelectedItem(i); setShowGradeModal(true); }}>
-                    <td className="py-3 px-4 font-medium text-foreground">{i.cropName}</td>
-                    <td className="py-3 px-4 font-mono text-green-600 font-semibold">{i.available?.toLocaleString()}</td>
-                    <td className="py-3 px-4 font-mono text-amber-600">{i.reserved || 0}</td>
-                    <td className="py-3 px-4 font-mono text-red-500">{i.sold || 0}</td>
-                    <td className="py-3 px-4">{i.avgGrade ? <span className="px-2 py-0.5 rounded-full bg-brand-fresh/15 text-brand-primary text-[11px] font-bold">Grade {i.avgGrade}</span> : <span className="text-foreground-muted text-xs">Ungraded</span>}</td>
-                    <td className="py-3 px-4 font-mono">₹{((i.available || 0) * (i.pricePerKg || 0)).toLocaleString()}</td>
+        <div className="mt-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="relative flex-1 min-w-[220px] max-w-sm">
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-foreground-muted" />
+              <input
+                value={invSearch}
+                onChange={(e) => setInvSearch(e.target.value)}
+                placeholder="Search crop or member farmer..."
+                className="w-full h-10 pl-10 pr-4 rounded-xl border border-border bg-white text-sm focus:outline-none focus:border-brand-fresh"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <Button variant="ghost" onClick={() => navigate('/fpo/stock-hub')}>
+                <Layers className="w-4 h-4" /> Stock Hub Aggregation
+              </Button>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-border bg-white overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-[11px] uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
+                  <th className="py-3 px-4">Crop &amp; Contributing Farmers</th>
+                  <th className="py-3 px-4">Available (kg)</th>
+                  <th className="py-3 px-4">Reserved (kg)</th>
+                  <th className="py-3 px-4">Sold (kg)</th>
+                  <th className="py-3 px-4">Avg Grade</th>
+                  <th className="py-3 px-4">Rate (₹/kg)</th>
+                  <th className="py-3 px-4">Available Value (₹)</th>
+                  <th className="py-3 px-4">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/60">
+                {filteredInventory.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-8 text-center text-foreground-secondary">
+                      {inventory.length === 0
+                        ? 'No FPO stock yet. Aggregate available produce from member farmers first.'
+                        : 'No crops match your search.'}
+                    </td>
                   </tr>
-                ))}
-            </tbody>
-          </table>
+                ) : filteredInventory.map((i: any) => {
+                  const rowValue = Number(i.value ?? ((i.available || 0) * (i.pricePerKg || 0)));
+                  const rate = Number(i.pricePerKg || (i.available > 0 ? rowValue / i.available : 0));
+                  const hasActiveLots = listings.some((l) => l.cropId === i.cropId && l.status === 'ACTIVE' && l.availableQuantity > 0);
+                  return (
+                    <tr key={`${i.fpoId}-${i.cropId}`} className="hover:bg-background-secondary/30">
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-foreground">{i.cropName}</div>
+                        <div className="text-[11px] text-foreground-secondary">
+                          {i.farmers?.length ? i.farmers.join(', ') : 'Member collective'}
+                          {i.totalLots ? ` · ${i.activeLots ?? 0}/${i.totalLots} active lots` : ''}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 font-mono text-green-600 font-semibold">{Number(i.available || 0).toLocaleString('en-IN')}</td>
+                      <td className="py-3 px-4 font-mono text-amber-600">{Number(i.reserved || 0).toLocaleString('en-IN')}</td>
+                      <td className="py-3 px-4 font-mono text-red-500">{Number(i.sold || 0).toLocaleString('en-IN')}</td>
+                      <td className="py-3 px-4">
+                        {i.avgGrade
+                          ? <span className="px-2 py-0.5 rounded-full bg-brand-fresh/15 text-brand-primary text-[11px] font-bold">Grade {i.avgGrade}</span>
+                          : <span className="text-foreground-muted text-xs">Ungraded</span>}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-foreground-secondary">
+                        {rate > 0 ? `₹${rate.toLocaleString('en-IN', { maximumFractionDigits: 2 })}` : '—'}
+                      </td>
+                      <td className="py-3 px-4 font-mono font-medium">₹{Math.round(rowValue).toLocaleString('en-IN')}</td>
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => openGradeModal(i)}
+                            disabled={!hasActiveLots}
+                            className="text-xs font-semibold text-brand-deep hover:underline disabled:text-foreground-muted disabled:no-underline"
+                          >
+                            Grade lot
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setListingCropFilter(i.cropName);
+                              setListingStatusFilter('ALL');
+                              setTab('listings');
+                            }}
+                            className="text-xs font-medium text-foreground-secondary hover:text-brand-deep hover:underline"
+                          >
+                            View lots
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              {filteredInventory.length > 0 && (
+                <tfoot>
+                  <tr className="bg-background-secondary/50 border-t border-border font-semibold text-xs">
+                    <td className="py-3 px-4 text-foreground">Total ({filteredInventory.length} crops)</td>
+                    <td className="py-3 px-4 font-mono text-green-700">
+                      {filteredInventory.reduce((s, i) => s + Number(i.available || 0), 0).toLocaleString('en-IN')}
+                    </td>
+                    <td className="py-3 px-4 font-mono text-amber-700">
+                      {filteredInventory.reduce((s, i) => s + Number(i.reserved || 0), 0).toLocaleString('en-IN')}
+                    </td>
+                    <td className="py-3 px-4 font-mono text-red-600">
+                      {filteredInventory.reduce((s, i) => s + Number(i.sold || 0), 0).toLocaleString('en-IN')}
+                    </td>
+                    <td className="py-3 px-4" />
+                    <td className="py-3 px-4" />
+                    <td className="py-3 px-4 font-mono text-brand-deep">
+                      ₹{Math.round(filteredInventory.reduce((s, i) => s + Number(i.value ?? (i.available || 0) * (i.pricePerKg || 0)), 0)).toLocaleString('en-IN')}
+                    </td>
+                    <td className="py-3 px-4" />
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
         </div>
       )}
 
-          {tab === 'quality' && (
-            <div className="mt-5 space-y-4">
-              <Panel title="Quality Distribution">
-                <div className="grid sm:grid-cols-3 gap-4">
-                  {['A', 'B', 'C'].map((g) => {
-                    const count = inventory.filter((i: any) => i.avgGrade === g).length;
-                    return (
-                      <div key={g} className={`rounded-2xl border p-4 ${g === 'A' ? 'border-green-300 bg-green-50/50' : g === 'B' ? 'border-blue-300 bg-blue-50/50' : 'border-amber-300 bg-amber-50/50'}`}>
-                        <div className="text-3xl font-display font-extrabold text-foreground">Grade {g}</div>
-                        <div className="text-sm text-foreground-secondary mt-1">{count} crop{count !== 1 ? 's' : ''}</div>
-                        <div className="mt-2 h-2 bg-white/70 rounded-full overflow-hidden">
-                          <div className={`h-full rounded-full ${g === 'A' ? 'bg-green-500' : g === 'B' ? 'bg-blue-500' : 'bg-amber-500'}`} style={{ width: `${inventory.length > 0 ? (count / inventory.length) * 100 : 0}%` }} />
+      {tab === 'quality' && (
+        <div className="mt-5 space-y-5">
+          <Panel
+            title="Quality Distribution"
+            action={
+              <div className="flex items-center gap-2">
+                <Button variant="ghost" onClick={() => openGradeModal(null)} disabled={activeListings.length === 0} className="text-xs py-1.5 px-3.5">
+                  <Edit3 className="w-3.5 h-3.5" /> Grade Lot
+                </Button>
+                <Button variant="lime" onClick={() => openScanModal()} disabled={activeListings.length === 0} className="text-xs py-1.5 px-3.5">
+                  <Camera className="w-3.5 h-3.5" /> AI Quality Scan
+                </Button>
+              </div>
+            }
+          >
+            <p className="text-xs text-foreground-secondary mb-4">
+              Live quality grade distribution across active FPO-linked buyer-ready stock ({activeListings.length} active lot{activeListings.length === 1 ? '' : 's'}).
+            </p>
+            {qualityDistribution.length === 0 ? (
+              <Empty text="No available FPO stock to grade. Aggregate produce from member farmers or publish a listing first." />
+            ) : (
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {qualityDistribution.map(([grade, data]) => {
+                  const topGrade = grade.startsWith('A');
+                  const middleGrade = grade.startsWith('B');
+                  const tone = topGrade
+                    ? 'border-green-300 bg-green-50/50'
+                    : middleGrade
+                      ? 'border-blue-300 bg-blue-50/50'
+                      : grade === 'C'
+                        ? 'border-amber-300 bg-amber-50/50'
+                        : 'border-border bg-background-secondary/40';
+                  const bar = topGrade
+                    ? 'bg-green-500'
+                    : middleGrade
+                      ? 'bg-blue-500'
+                      : grade === 'C'
+                        ? 'bg-amber-500'
+                        : 'bg-gray-400';
+                  const totalGradedKg = qualityDistribution.reduce((sum, [, value]) => sum + value.quantityKg, 0);
+                  const pct = totalGradedKg ? Math.round((data.quantityKg / totalGradedKg) * 100) : 0;
+                  const avgScore = data.scoreCount > 0 ? Math.round(data.scoreSum / data.scoreCount) : null;
+                  return (
+                    <div key={grade} className={`rounded-2xl border p-4 ${tone}`}>
+                      <div className="flex items-center justify-between">
+                        <div className="text-2xl font-display font-extrabold text-foreground">
+                          {grade === 'Ungraded' ? grade : `Grade ${grade}`}
                         </div>
+                        <span className="text-xs font-mono font-semibold text-foreground-secondary">{pct}% of stock</span>
                       </div>
-                    );
-                  })}
-                </div>
-              </Panel>
-              <Panel title="Quality Certificates">
-                <div className="space-y-3">
-                  {db.quality.filter((q: any) => listings.some((l: any) => l.id === q.produceId)).length === 0 ? (
-                    <Empty text="No certificates yet. Publish stock to generate a quality scan." />
-                  ) : (
-                    db.quality
-                      .filter((q: any) => listings.some((l: any) => l.id === q.produceId))
-                      .map((q: any) => (
-                        <div key={q.id} className="flex items-center justify-between p-3 rounded-xl border border-border bg-white">
-                          <div>
-                            <div className="font-semibold text-foreground">{q.crop} · Grade {q.grade}</div>
-                            <div className="text-xs text-foreground-secondary">
-                              CV score {q.qualityScore ?? q.score ?? '—'}/100 · {q.certificateId}
-                            </div>
-                          </div>
-                          <span className="text-xs font-mono text-brand-deep">
-                            {q.confidence != null ? `${Math.round(q.confidence * 100)}%` : '—'} confidence
-                          </span>
-                        </div>
-                      ))
-                  )}
-                </div>
-              </Panel>
-            </div>
-          )}
-
-          {tab === 'listings' && (
-            <div className="mt-5 grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {listings.length === 0 ? <div className="col-span-full"><Empty text="No marketplace listings. Create an aggregation batch on the Stock Hub to publish stock." /></div>
-                : listings.map((l: any) => (
-                  <div key={l.id} className="rounded-2xl border border-border bg-white overflow-hidden">
-                    <div className="aspect-[16/10] bg-brand-light flex items-center justify-center">
-                      {imagesFor(l)[0] ? <img src={imagesFor(l)[0]} alt={l.cropName} className="w-full h-full object-cover" /> : <Sprout className="w-8 h-8 text-brand-fresh/40" />}
+                      <div className="text-sm text-foreground-secondary mt-1">
+                        {data.lots} lot{data.lots === 1 ? '' : 's'} · {Math.round(data.quantityKg).toLocaleString('en-IN')} kg
+                        {avgScore !== null ? ` · avg ${avgScore}/100` : ''}
+                      </div>
+                      <div className="mt-2.5 h-2 bg-white/80 rounded-full overflow-hidden">
+                        <div className={`h-full rounded-full ${bar}`} style={{ width: `${pct}%` }} />
+                      </div>
                     </div>
-                    <div className="p-4">
-                      <div className="flex items-start justify-between">
-                        <div className="font-semibold text-foreground">{l.cropName}</div>
-                        <StatusBadge status={l.status} />
+                  );
+                })}
+              </div>
+            )}
+          </Panel>
+
+          <Panel title="Active Lots — Grade &amp; Inspect">
+            <p className="text-xs text-foreground-secondary mb-3">
+              Update manual FPO inspection grades or run an AI vision scan on any active lot. Changes sync immediately to Buyer Marketplace and Quality Verification.
+            </p>
+            {activeListings.length === 0 ? (
+              <Empty text="No active FPO lots available." />
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-border">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-left uppercase tracking-wider text-foreground-muted border-b border-border bg-background-secondary/40">
+                      <th className="py-2.5 px-3">Crop &amp; Farmer</th>
+                      <th className="py-2.5 px-3">Available</th>
+                      <th className="py-2.5 px-3">Grade &amp; Score</th>
+                      <th className="py-2.5 px-3">Certificate</th>
+                      <th className="py-2.5 px-3">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/60">
+                    {activeListings.map((l) => {
+                      const cert = l.latestCertificate || certByListingId.get(l.id);
+                      const kg = Math.round(Number(l.availableQuantity || 0) * listingKgFactor(l.unit));
+                      return (
+                        <tr key={l.id} className="hover:bg-background-secondary/20">
+                          <td className="py-2.5 px-3">
+                            <div className="font-semibold text-foreground">{l.cropName}{l.variety ? ` (${l.variety})` : ''}</div>
+                            <div className="text-[11px] text-foreground-secondary">Farmer: {l.sellerName || 'Member'} · {l.location || 'Maharashtra'}</div>
+                          </td>
+                          <td className="py-2.5 px-3 font-mono">
+                            {Number(l.availableQuantity || 0).toLocaleString('en-IN')} {l.unit} ({kg.toLocaleString('en-IN')} kg)
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <span className="px-2 py-0.5 rounded-full bg-brand-fresh/15 text-brand-primary font-bold">
+                              Grade {l.qualityGrade || 'Ungraded'}
+                            </span>
+                            <span className="ml-2 font-mono text-foreground-secondary">
+                              {l.qualityScore > 0 ? `${Math.round(l.qualityScore)}/100` : 'Unscored'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            {cert ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono">
+                                <ShieldCheck className="w-3 h-3" /> {cert}
+                              </span>
+                            ) : (
+                              <span className="text-foreground-muted">Not certified</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="flex items-center gap-3">
+                              <button
+                                type="button"
+                                onClick={() => openGradeModal({ cropId: l.cropId, cropName: l.cropName }, l)}
+                                className="font-semibold text-brand-deep hover:underline"
+                              >
+                                Inspect / Grade
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openScanModal(l)}
+                                className="font-semibold text-emerald-700 hover:underline"
+                              >
+                                AI Scan
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Panel>
+
+          <Panel
+            title="Quality Checks &amp; Certificates"
+            action={
+              <div className="flex gap-1.5">
+                {(['ALL', 'CERTIFIED', 'PENDING'] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setScanFilter(f)}
+                    className={`px-3 py-1 rounded-full text-xs font-semibold ${
+                      scanFilter === f ? 'bg-brand-deep text-white' : 'bg-background-secondary text-foreground-secondary hover:text-foreground'
+                    }`}
+                  >
+                    {f === 'ALL' ? `All (${qualityChecks.length})` : f === 'CERTIFIED' ? 'Certified' : 'Needs Cert'}
+                  </button>
+                ))}
+              </div>
+            }
+          >
+            <div className="space-y-3">
+              {filteredQualityChecks.length === 0 ? (
+                <Empty text="No quality scans match this filter yet. Run an AI Vision Scan or Inspect/Grade a lot above." />
+              ) : (
+                filteredQualityChecks.map(({ quality, listing }) => (
+                  <div key={quality.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl border border-border bg-white">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-foreground">
+                          {quality.crop ?? listing?.cropName ?? 'Produce'}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-brand-fresh/15 text-brand-primary text-[11px] font-bold">
+                          Grade {quality.grade}
+                        </span>
+                        <span className="text-xs font-mono text-brand-deep font-semibold">
+                          {quality.qualityScore ?? quality.score ?? '—'}/100
+                        </span>
+                        {quality.detectionMode && (
+                          <span className="px-2 py-0.5 rounded-full bg-background-secondary text-foreground-secondary text-[10px] font-semibold">
+                            {quality.detectionMode === 'FPO_INSPECTION' ? 'FPO Inspection' : quality.detectionMode}
+                          </span>
+                        )}
                       </div>
-                      <div className="mt-2 space-y-1 text-xs text-foreground-secondary">
-                        <div className="flex justify-between"><span>Available:</span><span className="font-mono font-semibold">{l.availableQuantity} KG</span></div>
-                        <div className="flex justify-between"><span>Price:</span><span className="font-mono text-brand-deep">₹{l.expectedPrice}/Qtl</span></div>
-                        <div className="flex justify-between"><span>Grade:</span><span className="font-mono">{l.qualityGrade} · {l.qualityScore}/100</span></div>
+                      <div className="text-xs text-foreground-secondary">
+                        {quality.farmerName ? `Farmer: ${quality.farmerName} · ` : ''}
+                        {listing ? `Lot ${listing.id.slice(-8)} · ` : ''}
+                        {quality.producedAt || 'Date unavailable'}
+                        {quality.confidence != null ? ` · ${Math.round((quality.confidence > 1 ? quality.confidence / 100 : quality.confidence) * 100)}% confidence` : ''}
                       </div>
+                      <div className="flex flex-wrap gap-2 pt-1 text-[11px] text-foreground-secondary">
+                        <span>Color: <strong className="text-foreground">{quality.color ?? '—'}</strong></span>
+                        <span>·</span>
+                        <span>Size: <strong className="text-foreground">{quality.size ?? '—'}</strong></span>
+                        <span>·</span>
+                        <span>Freshness: <strong className="text-foreground">{quality.freshnessScore != null ? `${Math.round(quality.freshnessScore)}/100` : '—'}</strong></span>
+                        <span>·</span>
+                        <span>Damage: <strong className="text-foreground">{quality.damagePercent != null ? `${Math.round(quality.damagePercent)}%` : '0%'}</strong></span>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {quality.certificateId ? (
+                        <>
+                          <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-mono font-semibold">
+                            {quality.certificateId}
+                          </span>
+                          <Button
+                            variant="ghost"
+                            onClick={() => downloadCertPdf(quality.id, quality.certificateId)}
+                            loading={certBusyId === quality.id}
+                            className="text-xs py-1.5 px-3"
+                          >
+                            <Download className="w-3.5 h-3.5" /> PDF
+                          </Button>
+                          <Button
+                            variant="soft"
+                            onClick={() => navigate('/fpo/blockchain')}
+                            className="text-xs py-1.5 px-3"
+                          >
+                            <ShieldCheck className="w-3.5 h-3.5" /> Verify
+                          </Button>
+                        </>
+                      ) : (
+                        <Button
+                          variant="lime"
+                          onClick={() => issueCertificate(quality.id)}
+                          loading={certBusyId === quality.id}
+                          className="text-xs py-1.5 px-3.5"
+                        >
+                          <Award className="w-3.5 h-3.5" /> Issue Certificate
+                        </Button>
+                      )}
                     </div>
                   </div>
-                ))}
+                ))
+              )}
             </div>
-          )}
+          </Panel>
+        </div>
+      )}
 
-      <Modal open={showGradeModal} onClose={() => setShowGradeModal(false)} title={`Grade ${selectedItem?.cropName || ''}`} maxW="max-w-sm">
+      {tab === 'listings' && (
+        <div className="mt-5 space-y-4">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-2">
+              {([
+                ['ACTIVE', `Active (${listingCounts.ACTIVE})`],
+                ['SOLD_OUT', `Sold Out (${listingCounts.SOLD_OUT})`],
+                ['DRAFT', `Paused / Other (${listingCounts.DRAFT})`],
+                ['ALL', `All (${listingCounts.ALL})`],
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setListingStatusFilter(key)}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                    listingStatusFilter === key
+                      ? 'bg-brand-deep text-white'
+                      : 'bg-white border border-border text-foreground-secondary hover:text-foreground'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-[200px]">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-foreground-muted" />
+                <input
+                  value={listingSearch}
+                  onChange={(e) => setListingSearch(e.target.value)}
+                  placeholder="Search crop, farmer..."
+                  className="h-9 pl-8 pr-3 rounded-xl border border-border bg-white text-xs focus:outline-none focus:border-brand-fresh"
+                />
+              </div>
+              <select
+                value={listingCropFilter}
+                onChange={(e) => setListingCropFilter(e.target.value)}
+                className="h-9 px-3 rounded-xl border border-border bg-white text-xs"
+              >
+                {cropFilterOptions.map((c) => <option key={c} value={c}>{c === 'All' ? 'All crops' : c}</option>)}
+              </select>
+              <Button variant="ghost" onClick={() => navigate('/fpo/stock-hub')} className="text-xs py-2 px-3.5">
+                <Layers className="w-3.5 h-3.5" /> Stock Hub
+              </Button>
+              <Button variant="lime" onClick={openPublishModal} className="text-xs py-2 px-3.5">
+                <Plus className="w-3.5 h-3.5" /> Publish Listing
+              </Button>
+            </div>
+          </div>
+
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {filteredListings.length === 0 ? (
+              <div className="col-span-full">
+                <Empty text="No listings match this filter. Publish a new listing or aggregate member stock from Stock Hub." />
+              </div>
+            ) : filteredListings.map((l: any) => {
+              const unitFactor = listingKgFactor(l.unit);
+              const availableKg = Number(l.availableQuantity ?? 0) * unitFactor;
+              const pricePerKg = Number(l.expectedPrice ?? 0) / unitFactor;
+              const ordersForListing = l.ordersCount ?? orderCountByListing.get(l.id) ?? 0;
+              const matchingRfqs = openRfqsByCrop.get(String(l.cropName || '').toLowerCase()) ?? 0;
+              const certNo = l.latestCertificate || certByListingId.get(l.id);
+
+              return (
+                <div key={l.id} className="rounded-2xl border border-border bg-white overflow-hidden flex flex-col">
+                  <div className="aspect-[16/10] bg-brand-light flex items-center justify-center relative">
+                    {imagesFor(l)[0] ? (
+                      <img src={imagesFor(l)[0]} alt={l.cropName} className="w-full h-full object-cover" />
+                    ) : (
+                      <Sprout className="w-8 h-8 text-brand-fresh/40" />
+                    )}
+                    <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
+                      <StatusBadge status={l.status} />
+                      {certNo && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold flex items-center gap-1">
+                          <ShieldCheck className="w-3 h-3" /> Certified
+                        </span>
+                      )}
+                    </div>
+                    <div className="absolute top-2.5 right-2.5">
+                      <span className="px-2 py-0.5 rounded-full bg-white/95 text-brand-deep text-[11px] font-bold shadow-sm">
+                        Grade {l.qualityGrade || 'Ungraded'}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="p-4 flex-1 flex flex-col justify-between">
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="font-semibold text-foreground">
+                            {l.cropName}{l.variety ? ` (${l.variety})` : ''}
+                          </div>
+                          <div className="text-[11px] text-foreground-secondary mt-0.5">
+                            {l.location || fpoRecord?.location || 'Maharashtra'}
+                          </div>
+                        </div>
+                        <span className="text-[11px] font-mono text-foreground-muted">#{l.id.slice(-6)}</span>
+                      </div>
+
+                      <div className="mt-3 space-y-1.5 text-xs text-foreground-secondary">
+                        <div className="flex justify-between">
+                          <span>Available stock:</span>
+                          <span className="font-mono font-semibold text-foreground">
+                            {Number(l.availableQuantity || 0).toLocaleString('en-IN')} {l.unit} ({Math.round(availableKg).toLocaleString('en-IN')} kg)
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Asking price:</span>
+                          <span className="font-mono font-semibold text-brand-deep">
+                            ₹{Number(l.expectedPrice || 0).toLocaleString('en-IN')}/{l.unit} (₹{pricePerKg.toLocaleString('en-IN', { maximumFractionDigits: 2 })}/kg)
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Quality score:</span>
+                          <span className="font-mono">{l.qualityScore > 0 ? `${Math.round(l.qualityScore)}/100` : 'Pending scan'}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Source farmer:</span>
+                          <span className="font-medium text-foreground">{l.sellerName || 'Member farmer'}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>FPO collective:</span>
+                          <span className="font-medium text-brand-deep">{l.fpoName || fpoRecord?.name || 'FPO Collective'}</span>
+                        </div>
+                      </div>
+
+                      <div className="mt-3 pt-2.5 border-t border-border/60 flex items-center justify-between text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => navigate('/fpo/orders')}
+                          className="text-foreground-secondary hover:text-brand-deep font-medium"
+                        >
+                          {ordersForListing} buyer order{ordersForListing === 1 ? '' : 's'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => navigate('/fpo/marketplace')}
+                          className="text-brand-deep hover:underline font-semibold"
+                        >
+                          {matchingRfqs} matching buyer RFQ{matchingRfqs === 1 ? '' : 's'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 pt-3 border-t border-border/60 grid grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(l)}
+                        className="h-8 px-2 rounded-lg border border-border bg-white text-xs font-semibold text-foreground hover:bg-background-secondary flex items-center justify-center gap-1"
+                      >
+                        <Edit3 className="w-3 h-3" /> Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openGradeModal({ cropId: l.cropId, cropName: l.cropName }, l)}
+                        disabled={l.status !== 'ACTIVE' || l.availableQuantity <= 0}
+                        className="h-8 px-2 rounded-lg border border-border bg-white text-xs font-semibold text-brand-deep hover:bg-brand-subtle disabled:opacity-40 flex items-center justify-center gap-1"
+                      >
+                        <Award className="w-3 h-3" /> Grade
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleListingStatus(l)}
+                        disabled={toggleBusyId === l.id || l.status === 'SOLD_OUT'}
+                        className="h-8 px-2 rounded-lg border border-border bg-white text-xs font-semibold text-foreground-secondary hover:text-foreground disabled:opacity-40 flex items-center justify-center gap-1"
+                      >
+                        {l.status === 'ACTIVE' ? <><Pause className="w-3 h-3" /> Pause</> : <><Play className="w-3 h-3" /> Activate</>}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Grade & Quality Inspection Modal */}
+      <Modal open={showGradeModal} onClose={() => !gradeSaving && setShowGradeModal(false)} title={`Grade & Inspect ${selectedItem?.cropName || ''}`} maxW="max-w-md">
         <div className="space-y-4">
           <div className="p-3 rounded-xl bg-brand-subtle border border-brand-fresh/30">
-            <div className="font-semibold">{selectedItem?.cropName}</div>
-            <div className="text-xs text-foreground-secondary mt-1">{selectedItem?.available} KG available</div>
+            <div className="font-semibold">{currentGradeListing?.cropName || selectedItem?.cropName || 'FPO Lot'}</div>
+            <div className="text-xs text-foreground-secondary mt-1">
+              {currentGradeListing
+                ? `${Number(currentGradeListing.availableQuantity).toLocaleString('en-IN')} ${currentGradeListing.unit} · Farmer: ${currentGradeListing.sellerName || 'Member'}`
+                : `${Number(selectedItem?.available ?? totalAvailableKg).toLocaleString('en-IN')} kg currently available`}
+            </div>
           </div>
-          <Field label="Quality Grade">
-            <select value={gradeForm.grade} onChange={(e) => setGradeForm({ ...gradeForm, grade: e.target.value })} className="w-full h-11 px-3 rounded-xl border border-border bg-white">
-              <option value="">Select grade...</option>
-              <option value="A">Grade A — Premium</option>
-              <option value="B">Grade B — Standard</option>
-              <option value="C">Grade C — Basic</option>
+          <Field label="Stock lot">
+            <select
+              value={gradeForm.listingId}
+              onChange={(e) => {
+                const listing = gradeableListings.find((item) => item.id === e.target.value);
+                const g = listing?.qualityGrade || 'A';
+                const sc = String(listing?.qualityScore && listing.qualityScore > 0 ? Math.round(listing.qualityScore) : (FPO_DEFAULT_GRADE_SCORES[g] ?? 85));
+                setGradeForm({ ...gradeForm, listingId: e.target.value, grade: g, score: sc, colorScore: sc });
+              }}
+              className="w-full h-11 px-3 rounded-xl border border-border bg-white"
+            >
+              <option value="">Select a buyer-ready lot...</option>
+              {gradeableListings.map((listing) => (
+                <option key={listing.id} value={listing.id}>
+                  {listing.cropName} · #{listing.id.slice(-6)} · {Number(listing.availableQuantity).toLocaleString('en-IN')} {listing.unit} ({listing.sellerName}) · Grade {listing.qualityGrade || 'Ungraded'}
+                </option>
+              ))}
             </select>
           </Field>
-          <Field label="Quality Notes">
-            <textarea value={gradeForm.notes} onChange={(e) => setGradeForm({ ...gradeForm, notes: e.target.value })} rows={3} placeholder="Color, size, freshness details..."
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Quality Grade">
+              <select
+                value={gradeForm.grade}
+                onChange={(e) => {
+                  const g = e.target.value;
+                  const sc = String(FPO_DEFAULT_GRADE_SCORES[g] ?? 80);
+                  setGradeForm({
+                    ...gradeForm,
+                    grade: g,
+                    score: sc,
+                    colorScore: sc,
+                    sizeScore: String(Math.max(60, Number(sc) - 2)),
+                    freshnessScore: String(Math.min(99, Number(sc) + 1)),
+                    damagePercent: String(Math.max(0, Math.round((100 - Number(sc)) * 0.35))),
+                  });
+                }}
+                className="w-full h-11 px-3 rounded-xl border border-border bg-white"
+                disabled={!gradeForm.listingId}
+              >
+                <option value="">Select grade...</option>
+                <option value="A+">Grade A+ — Premium</option>
+                <option value="A">Grade A — High quality</option>
+                <option value="B+">Grade B+ — Good quality</option>
+                <option value="B">Grade B — Standard</option>
+                <option value="C">Grade C — Basic</option>
+              </select>
+            </Field>
+            <Field label="Overall Score (0–100)">
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={gradeForm.score}
+                onChange={(e) => setGradeForm({ ...gradeForm, score: e.target.value })}
+                className="w-full h-11 px-3 rounded-xl border border-border bg-white"
+              />
+            </Field>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <Field label="Color">
+              <input type="number" min={0} max={100} value={gradeForm.colorScore} onChange={(e) => setGradeForm({ ...gradeForm, colorScore: e.target.value })} className="w-full h-10 px-2.5 rounded-xl border border-border bg-white text-sm" />
+            </Field>
+            <Field label="Size">
+              <input type="number" min={0} max={100} value={gradeForm.sizeScore} onChange={(e) => setGradeForm({ ...gradeForm, sizeScore: e.target.value })} className="w-full h-10 px-2.5 rounded-xl border border-border bg-white text-sm" />
+            </Field>
+            <Field label="Freshness">
+              <input type="number" min={0} max={100} value={gradeForm.freshnessScore} onChange={(e) => setGradeForm({ ...gradeForm, freshnessScore: e.target.value })} className="w-full h-10 px-2.5 rounded-xl border border-border bg-white text-sm" />
+            </Field>
+            <Field label="Damage %">
+              <input type="number" min={0} max={100} value={gradeForm.damagePercent} onChange={(e) => setGradeForm({ ...gradeForm, damagePercent: e.target.value })} className="w-full h-10 px-2.5 rounded-xl border border-border bg-white text-sm" />
+            </Field>
+          </div>
+          <Field label="Buyer-visible quality note" hint="Creates an FPO inspection scan and updates buyer-visible listing quality.">
+            <textarea value={gradeForm.notes} onChange={(e) => setGradeForm({ ...gradeForm, notes: e.target.value })} rows={2} placeholder="Color, size, moisture, or handling details..."
               className="w-full p-3 rounded-xl border border-border bg-white text-sm" />
           </Field>
-          <Button onClick={saveGrade} className="w-full" variant="lime" disabled={!gradeForm.grade}>Save Grade</Button>
+          {gradeError && <div role="alert" className="p-3 rounded-xl bg-red-50 text-red-700 text-sm">{gradeError}</div>}
+          <Button onClick={saveGrade} className="w-full" variant="lime" disabled={!gradeForm.listingId || !gradeForm.grade} loading={gradeSaving}>Save Grade &amp; Inspection</Button>
         </div>
+      </Modal>
+
+      {/* AI Vision Quality Scan Modal */}
+      <Modal open={showScanModal} onClose={() => !scanRunning && setShowScanModal(false)} title="AI Quality Vision Scan" maxW="max-w-md">
+        <div className="space-y-4">
+          <Field label="Target FPO Lot">
+            <select
+              value={scanForm.listingId}
+              onChange={(e) => {
+                const l = activeListings.find((x) => x.id === e.target.value);
+                setScanForm({
+                  ...scanForm,
+                  listingId: e.target.value,
+                  cropName: l?.cropName ?? scanForm.cropName,
+                  variety: l?.variety ?? '',
+                  imageUrl: l ? (imagesFor(l)[0] ?? cropImage(l.cropName)) : scanForm.imageUrl,
+                });
+              }}
+              className="w-full h-11 px-3 rounded-xl border border-border bg-white"
+            >
+              <option value="">Select lot...</option>
+              {activeListings.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.cropName} · #{l.id.slice(-6)} · {l.availableQuantity} {l.unit} ({l.sellerName})
+                </option>
+              ))}
+            </select>
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Crop">
+              <input value={scanForm.cropName} onChange={(e) => setScanForm({ ...scanForm, cropName: e.target.value })} className="w-full h-11 px-3 rounded-xl border border-border bg-white" />
+            </Field>
+            <Field label="Variety">
+              <input value={scanForm.variety} onChange={(e) => setScanForm({ ...scanForm, variety: e.target.value })} placeholder="Optional" className="w-full h-11 px-3 rounded-xl border border-border bg-white" />
+            </Field>
+          </div>
+          <Field label="Upload Lot Photo">
+            <input type="file" accept="image/*" onChange={handleScanImageUpload} className="w-full text-xs text-foreground-secondary file:mr-3 file:py-2 file:px-3 file:rounded-full file:border-0 file:bg-brand-subtle file:text-brand-deep file:font-semibold" />
+          </Field>
+          <Field label="Or Image URL" hint="Used when no local photo is uploaded.">
+            <input value={scanForm.imageUrl} onChange={(e) => setScanForm({ ...scanForm, imageUrl: e.target.value })} className="w-full h-11 px-3 rounded-xl border border-border bg-white text-xs" />
+          </Field>
+          {(scanForm.imageBase64 || scanForm.imageUrl) && (
+            <div className="rounded-xl overflow-hidden border border-border aspect-[16/9] bg-background-secondary">
+              <img src={scanForm.imageBase64 || scanForm.imageUrl} alt={scanForm.cropName} className="w-full h-full object-cover" />
+            </div>
+          )}
+          {scanError && <div role="alert" className="p-3 rounded-xl bg-red-50 text-red-700 text-sm">{scanError}</div>}
+          <Button onClick={runQualityScan} className="w-full" variant="lime" loading={scanRunning}>
+            <Camera className="w-4 h-4" /> Run AI Quality Scan
+          </Button>
+        </div>
+      </Modal>
+
+      {/* Publish FPO Listing Modal */}
+      <Modal open={showPublishModal} onClose={() => !publishSaving && setShowPublishModal(false)} title="Publish FPO Marketplace Listing" maxW="max-w-lg">
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Crop">
+              <input
+                list="fpo-crop-suggestions"
+                value={publishForm.cropName}
+                onChange={(e) => setPublishForm({ ...publishForm, cropName: e.target.value })}
+                className="w-full h-11 px-3 rounded-xl border border-border bg-white"
+              />
+              <datalist id="fpo-crop-suggestions">
+                {(db.crops.length ? db.crops.map((c) => c.name) : crops).map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
+            </Field>
+            <Field label="Source Member Farmer">
+              <select
+                value={publishForm.farmerId}
+                onChange={(e) => setPublishForm({ ...publishForm, farmerId: e.target.value })}
+                className="w-full h-11 px-3 rounded-xl border border-border bg-white"
+              >
+                {memberFarmers.length === 0 ? (
+                  <option value="">Default FPO member</option>
+                ) : memberFarmers.map((f) => (
+                  <option key={f.id} value={f.id}>{f.name} ({f.code})</option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <Field label="Quantity">
+              <input type="number" min={1} value={publishForm.quantity} onChange={(e) => setPublishForm({ ...publishForm, quantity: e.target.value })} placeholder="e.g. 50" className="w-full h-11 px-3 rounded-xl border border-border bg-white" />
+            </Field>
+            <Field label="Unit">
+              <select value={publishForm.unit} onChange={(e) => setPublishForm({ ...publishForm, unit: e.target.value })} className="w-full h-11 px-3 rounded-xl border border-border bg-white">
+                <option value="qtl">qtl (100 kg)</option>
+                <option value="kg">kg</option>
+              </select>
+            </Field>
+            <Field label={`Price (₹/${publishForm.unit})`}>
+              <input type="number" min={1} value={publishForm.expectedPrice} onChange={(e) => setPublishForm({ ...publishForm, expectedPrice: e.target.value })} placeholder="e.g. 2400" className="w-full h-11 px-3 rounded-xl border border-border bg-white" />
+            </Field>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Quality Grade">
+              <select value={publishForm.qualityGrade} onChange={(e) => setPublishForm({ ...publishForm, qualityGrade: e.target.value })} className="w-full h-11 px-3 rounded-xl border border-border bg-white">
+                <option value="A+">Grade A+</option>
+                <option value="A">Grade A</option>
+                <option value="B+">Grade B+</option>
+                <option value="B">Grade B</option>
+                <option value="C">Grade C</option>
+              </select>
+            </Field>
+            <Field label="Harvest Date">
+              <input type="date" value={publishForm.harvestDate} onChange={(e) => setPublishForm({ ...publishForm, harvestDate: e.target.value })} className="w-full h-11 px-3 rounded-xl border border-border bg-white" />
+            </Field>
+          </div>
+          <Field label="Hub / Pickup Location">
+            <input value={publishForm.location} onChange={(e) => setPublishForm({ ...publishForm, location: e.target.value })} placeholder="e.g. Nashik, Maharashtra" className="w-full h-11 px-3 rounded-xl border border-border bg-white" />
+          </Field>
+          <Field label="Description (visible to buyers)">
+            <textarea value={publishForm.description} onChange={(e) => setPublishForm({ ...publishForm, description: e.target.value })} rows={2} placeholder="Packaging, moisture, cold storage details..." className="w-full p-3 rounded-xl border border-border bg-white text-sm" />
+          </Field>
+          {publishError && <div role="alert" className="p-3 rounded-xl bg-red-50 text-red-700 text-sm">{publishError}</div>}
+          <Button onClick={publishListing} className="w-full" variant="lime" loading={publishSaving}>Publish to Buyer Marketplace</Button>
+        </div>
+      </Modal>
+
+      {/* Edit FPO Listing Modal */}
+      <Modal open={!!editListing} onClose={() => !editSaving && setEditListing(null)} title={`Edit ${editListing?.cropName || ''} Listing`} maxW="max-w-md">
+        {editListing && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3">
+              <Field label={`Price (₹/${editListing.unit})`}>
+                <input type="number" min={1} value={editForm.expectedPrice} onChange={(e) => setEditForm({ ...editForm, expectedPrice: e.target.value })} className="w-full h-11 px-3 rounded-xl border border-border bg-white" />
+              </Field>
+              <Field label={`Available (${editListing.unit})`}>
+                <input type="number" min={0} value={editForm.availableQuantity} onChange={(e) => setEditForm({ ...editForm, availableQuantity: e.target.value })} className="w-full h-11 px-3 rounded-xl border border-border bg-white" />
+              </Field>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Quality Grade">
+                <select value={editForm.qualityGrade} onChange={(e) => setEditForm({ ...editForm, qualityGrade: e.target.value })} className="w-full h-11 px-3 rounded-xl border border-border bg-white">
+                  <option value="A+">Grade A+</option>
+                  <option value="A">Grade A</option>
+                  <option value="B+">Grade B+</option>
+                  <option value="B">Grade B</option>
+                  <option value="C">Grade C</option>
+                </select>
+              </Field>
+              <Field label="Status">
+                <select value={editForm.status} onChange={(e) => setEditForm({ ...editForm, status: e.target.value })} className="w-full h-11 px-3 rounded-xl border border-border bg-white">
+                  <option value="ACTIVE">ACTIVE (Live for buyers)</option>
+                  <option value="DRAFT">DRAFT (Paused)</option>
+                  <option value="RESERVED">RESERVED</option>
+                  <option value="SOLD_OUT">SOLD_OUT</option>
+                </select>
+              </Field>
+            </div>
+            <Field label="Location">
+              <input value={editForm.location} onChange={(e) => setEditForm({ ...editForm, location: e.target.value })} className="w-full h-11 px-3 rounded-xl border border-border bg-white" />
+            </Field>
+            <Field label="Description">
+              <textarea value={editForm.description} onChange={(e) => setEditForm({ ...editForm, description: e.target.value })} rows={2} className="w-full p-3 rounded-xl border border-border bg-white text-sm" />
+            </Field>
+            {editError && <div role="alert" className="p-3 rounded-xl bg-red-50 text-red-700 text-sm">{editError}</div>}
+            <Button onClick={saveEditListing} className="w-full" variant="lime" loading={editSaving}>Save Changes</Button>
+          </div>
+        )}
       </Modal>
     </DashboardLayout>
   );

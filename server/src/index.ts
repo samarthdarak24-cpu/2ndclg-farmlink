@@ -771,12 +771,31 @@ app.get('/api/marketplace/listings', async (req, res) => {
       // Select the seller's public fields explicitly. A bare `include: { user: { select: PUBLIC_USER_SELECT } }`
       // serialised every column of the User row — including the bcrypt password
       // hash — into a response that is readable without authentication.
-      include: { farmer: { include: { user: { select: PUBLIC_USER_SELECT } } }, crop: true },
+      include: {
+        farmer: { include: { user: { select: PUBLIC_USER_SELECT } } },
+        crop: true,
+        qualityScans: {
+          select: { id: true, grade: true, overallScore: true, certificate: { select: { certificateNumber: true } } },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+        },
+      },
       orderBy: { createdAt: 'desc' },
     });
-    
+
+    const fpoIds = [...new Set(listings.map((l) => l.fpoId).filter(Boolean))] as string[];
+    const fpoUsers = fpoIds.length
+      ? await prisma.user.findMany({ where: { id: { in: fpoIds } }, select: { id: true, name: true } })
+      : [];
+    const fpoNameById = new Map(fpoUsers.map((u) => [u.id, u.name]));
+    const enriched = listingsWithImages(listings).map((l: any) => ({
+      ...l,
+      fpoName: l.fpoId ? fpoNameById.get(l.fpoId) ?? null : null,
+      latestCertificate: l.qualityScans?.[0]?.certificate?.certificateNumber ?? null,
+    }));
+
     const total = await prisma.produceListing.count({ where });
-    res.json({ listings: listingsWithImages(listings), total, page: Number(page), totalPages: Math.ceil(total / Number(limit)) });
+    res.json({ listings: enriched, total, page: Number(page), totalPages: Math.ceil(total / Number(limit)) });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -905,6 +924,7 @@ app.get('/api/orders', authMiddleware, async (req, res) => {
         items: { include: { crop: true } },
         payment: true,
         escrow: true,
+        timeline: { orderBy: { createdAt: 'asc' } },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -991,9 +1011,14 @@ app.post('/api/orders', authMiddleware, async (req, res) => {
     // The listing is the authority on who is selling — never trust a
     // client-supplied farmerId (it also arrives wrong from some clients).
     const listingIds = items.map((i) => i.listingId).filter(Boolean) as string[];
+    const listingUnitById = new Map<string, string>();
     if (listingIds.length) {
-      const sellerListing = await prisma.produceListing.findFirst({ where: { id: { in: listingIds } } });
-      if (sellerListing) farmerId = sellerListing.farmerId;
+      const sellerListings = await prisma.produceListing.findMany({
+        where: { id: { in: listingIds } },
+        select: { id: true, farmerId: true, unit: true },
+      });
+      for (const sl of sellerListings) listingUnitById.set(sl.id, sl.unit);
+      if (sellerListings[0]) farmerId = sellerListings[0].farmerId;
     }
 
     if (!farmerId) return res.status(400).json({ error: 'farmerId could not be resolved' });
@@ -1053,6 +1078,7 @@ app.post('/api/orders', authMiddleware, async (req, res) => {
             cropId: i.cropId,
             listingId: i.listingId,
             quantity: i.quantity,
+            unit: (i.listingId && listingUnitById.get(i.listingId)) || 'kg',
             pricePerUnit: i.pricePerUnit,
             total: i.quantity * i.pricePerUnit,
           })),
@@ -1753,7 +1779,22 @@ app.post('/api/quality/analyze', authMiddleware, async (req, res) => {
       return res.status(400).json({ error: 'An image is required for quality analysis' });
     }
 
-    const farmer = await prisma.farmerProfile.findUnique({ where: { userId: req.userId! } });
+    let farmer = await prisma.farmerProfile.findUnique({ where: { userId: req.userId! } });
+    if (!farmer) {
+      const actingUser = await prisma.user.findUnique({ where: { id: req.userId! }, select: { role: true } });
+      if (actingUser && (actingUser.role === 'FPO' || actingUser.role === 'ADMIN')) {
+        const targetListing = data.listingId
+          ? await prisma.produceListing.findUnique({ where: { id: data.listingId }, select: { farmerId: true } })
+          : null;
+        const memberListing = targetListing ?? await prisma.produceListing.findFirst({
+          where: { fpoId: req.userId! },
+          select: { farmerId: true },
+        });
+        if (memberListing?.farmerId) {
+          farmer = await prisma.farmerProfile.findUnique({ where: { id: memberListing.farmerId } });
+        }
+      }
+    }
     if (!farmer) return res.status(403).json({ error: 'Farmer profile not found' });
 
     // Real OpenCV verification (Roboflow YOLO provider for onions). No random
@@ -1813,6 +1854,13 @@ app.post('/api/quality/analyze', authMiddleware, async (req, res) => {
     });
     await persistDetections(scan.id, vision.detections || []);
 
+    if (data.listingId) {
+      await prisma.produceListing.update({
+        where: { id: data.listingId },
+        data: { qualityGrade: grade, qualityScore: score },
+      }).catch(() => null);
+    }
+
     let certificate: any = null;
     if (score >= 80) {
       certificate = await prisma.qualityCertificate.create({
@@ -1822,6 +1870,13 @@ app.post('/api/quality/analyze', authMiddleware, async (req, res) => {
           verificationHash: `0x${Buffer.from(scan.id).toString('hex').slice(0, 32)}`,
         },
       });
+      await blockchainService.createRecord('QUALITY_CERTIFICATE', certificate.id, {
+        certificateNumber: certificate.certificateNumber,
+        scanId: scan.id,
+        grade,
+        score,
+        verificationHash: certificate.verificationHash,
+      }).catch(() => null);
     }
 
     await prisma.notification.create({
@@ -1852,35 +1907,8 @@ app.post('/api/quality/analyze', authMiddleware, async (req, res) => {
   }
 });
 
-app.get('/api/quality/scans', authMiddleware, async (req, res) => {
-  try {
-    const farmer = await prisma.farmerProfile.findUnique({ where: { userId: req.userId! } });
-    const scans = await prisma.qualityScan.findMany({
-      where: { farmerId: farmer?.id },
-      include: { result: true, certificate: true },
-      orderBy: { createdAt: 'desc' },
-    });
-    // QualityScan stores cropId without a Prisma relation, so resolve display
-    // names here. Legacy rows may point at old ids (`crop-tomato`) that no
-    // longer exist; present those as "Tomato" instead of a raw cuid.
-    const cropIds = [...new Set(scans.map((s) => s.cropId).filter(Boolean))];
-    const crops = await prisma.crop.findMany({
-      where: { id: { in: cropIds } },
-      select: { id: true, name: true },
-    });
-    const cropName = new Map(crops.map((c) => [c.id, c.name]));
-    const labeled = scans.map((s) => {
-      const known = cropName.get(s.cropId);
-      const legacy = s.cropId?.startsWith('crop-')
-        ? s.cropId.slice(5).replace(/^./, (c) => c.toUpperCase())
-        : null;
-      return { ...publicScan(s), cropName: known ?? legacy ?? 'Unknown crop' };
-    });
-    res.json({ success: true, data: labeled, timestamp: new Date().toISOString() });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
-  }
-});
+// GET /api/quality/scans is handled by qualityRouter (/api/quality/scans)
+// which scopes scans properly for FARMER, FPO, BUYER, and ADMIN roles.
 
 app.get('/api/quality/certificates/:certNumber', async (req, res) => {
   const cert = await prisma.qualityCertificate.findUnique({
